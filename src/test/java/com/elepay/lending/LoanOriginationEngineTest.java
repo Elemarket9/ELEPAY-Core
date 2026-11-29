@@ -28,6 +28,16 @@ class LoanOriginationEngineTest extends PostgresTestBase {
     @Autowired
     private com.elepay.ledger.Ledger ledger;
 
+    @Autowired
+    private LendingConfigService lendingConfig;
+
+    @org.junit.jupiter.api.AfterEach
+    void restorePolicy() {
+        // Live lending stays off by policy outside this test; never leak the switch to other tests.
+        lendingConfig.setLiveLendingEnabled(false);
+        SecurityContextHolder.clearContext();
+    }
+
     @Test
     @DisplayName("End-to-end loan origination, schedule generation, and disbursement into borrower account")
     void testOriginateAndDisburse() {
@@ -60,17 +70,21 @@ class LoanOriginationEngineTest extends PostgresTestBase {
                 com.elepay.ledger.Ledger.Leg.credit(LoanOriginationEngine.LENDING_FUNDING_ACCOUNT, 500_000L)
         )));
 
+        // Disbursement is gated on regulatory clearance; enable it explicitly for this test only.
+        lendingConfig.setLiveLendingEnabled(true);
         var result = originationEngine.originateAndDisburse(
                 app.id(),
                 AmortizationScheduleEngine.AmortizationMethod.EQUAL_INSTALLMENT_FRENCH
         );
 
         assertThat(result).isNotNull();
-        assertThat(result.status()).isEqualTo("DISBURSED");
+        // A disbursed loan is ACTIVE (performing); repayment sweeps only run on ACTIVE contracts.
+        assertThat(result.status()).isEqualTo("ACTIVE");
         assertThat(result.principalPesewas()).isEqualTo(500_000L);
         assertThat(result.disbursementJournalTxId()).isNotNull();
         assertThat(result.installmentCount()).isGreaterThan(0);
-        assertThat(ledger.balance(com.elepay.ledger.Ledger.code("customer", merchantId, "available", com.elepay.ledger.Ledger.GHS)))
+        // A MERCHANT applicant is paid into the merchant wallet.
+        assertThat(ledger.balance(com.elepay.ledger.Ledger.code("merchant", merchantId, "available", com.elepay.ledger.Ledger.GHS)))
                 .isEqualTo(500_000L);
     }
 }

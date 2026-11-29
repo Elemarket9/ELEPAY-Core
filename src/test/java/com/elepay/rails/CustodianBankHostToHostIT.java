@@ -110,7 +110,9 @@ class CustodianBankHostToHostIT extends PostgresTestBase {
             String ts = exchange.getRequestHeaders().getFirst("X-Custodian-Timestamp");
             String sig = exchange.getRequestHeaders().getFirst("X-Custodian-Signature");
             String path = exchange.getRequestURI().toString();
-            String expected = CustodianBankHostToHostClient.sign(ts, method, path, body, secret);
+            // The client binds X-Idempotency-Key into the signature, so the bank verifies it too.
+            String idem = exchange.getRequestHeaders().getFirst("X-Idempotency-Key");
+            String expected = CustodianBankHostToHostClient.sign(ts, method, path, idem, body, secret);
             if (!expected.equals(sig)) {
                 byte[] err = "{\"error\":\"bad_signature\"}".getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(401, err.length);

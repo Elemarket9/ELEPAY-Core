@@ -115,20 +115,32 @@ class NativeAuthAndVerificationIT extends PostgresTestBase {
                 .exchange((req, res) -> res.getStatusCode().value());
         assertThat(oldPwdStatus).isEqualTo(401);
 
-        int newPwdStatus = http.post().uri("/v1/auth/login")
+        JsonNode newLogin = http.post().uri("/v1/auth/login")
                 .body(Map.of("identifier", email, "password", "NewStrongPass456!"))
+                .retrieve().body(JsonNode.class);
+        var newLoginEmail = verificationDelivery.lastDispatchedForTest("email", email);
+        var newLoginSms = verificationDelivery.lastDispatchedForTest("sms", phone);
+        String freshToken = http.post().uri("/v1/auth/verify")
+                .body(Map.of("challengeId", newLogin.get("challengeId").asString(),
+                        "emailCode", newLoginEmail.code(), "smsCode", newLoginSms.code()))
+                .retrieve().body(JsonNode.class).get("accessToken").asString();
+        assertThat(freshToken).isNotBlank();
+
+        // Password reset revokes every session issued before it
+        int staleTokenStatus = http.get().uri("/v1/auth/me")
+                .headers(h -> h.setBearerAuth(token))
                 .exchange((req, res) -> res.getStatusCode().value());
-        assertThat(newPwdStatus).isEqualTo(200);
+        assertThat(staleTokenStatus).isEqualTo(401);
 
         // 8. /v1/auth/me returns authoritative caller profile & non-admin is blocked from /v1/auth/admin/accounts
         JsonNode me = http.get().uri("/v1/auth/me")
-                .headers(h -> h.setBearerAuth(token))
+                .headers(h -> h.setBearerAuth(freshToken))
                 .retrieve().body(JsonNode.class);
         assertThat(me.get("subject").asString()).isEqualTo(email);
         assertThat(me.get("isOps").asBoolean()).isFalse();
 
         int nonAdminStatus = http.get().uri("/v1/auth/admin/accounts")
-                .headers(h -> h.setBearerAuth(token))
+                .headers(h -> h.setBearerAuth(freshToken))
                 .exchange((req, res) -> res.getStatusCode().value());
         assertThat(nonAdminStatus).isEqualTo(403);
 

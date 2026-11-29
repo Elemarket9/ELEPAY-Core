@@ -141,8 +141,10 @@ public class CardInfrastructureTest extends PostgresTestBase {
         assertThat(overBalanceRes.declineReason()).contains("DECLINED_INSUFFICIENT_FUNDS");
 
         // 5. Invalid CVV2 Declined (dynamically verified via secret CVK)
+        // Derive a CVV2 that is guaranteed wrong; a fixed "999" matched the random real CVV2 ~1 run in 1,000.
+        String wrongCvv = String.format("%03d", (Integer.parseInt(card.cvv2()) + 1) % 1000);
         var badCvvReq = new CardProcessorContract.AuthorizationRequest(
-                card.fullPan(), "999", card.expiryMonth(), card.expiryYear(),
+                card.fullPan(), wrongCvv, card.expiryMonth(), card.expiryYear(),
                 "Shoprite Mall", "Accra", "5411", 5000L, "GHS"
         );
         var badCvvRes = authEngine.processAuthorization(badCvvReq);
