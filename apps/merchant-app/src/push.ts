@@ -1,3 +1,4 @@
+import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
@@ -24,8 +25,14 @@ Notifications.setNotificationHandler({
  * Android only for now: on Android the native device token IS the FCM token the server sends to. iOS
  * returns an APNs token instead, which needs the Firebase iOS SDK to exchange; iOS is skipped until then.
  */
+/** True only when this build was made with google-services.json, i.e. Firebase push can work. */
+export function isPushConfigured(): boolean {
+  return Platform.OS === "android" && Boolean(Constants.expoConfig?.android?.googleServicesFile);
+}
+
 export async function registerForPush(client: ElepayClient, merchantId: string): Promise<string | null> {
-  if (Platform.OS !== "android" || !Device.isDevice) return null;
+  // Without Firebase in the build, do nothing at all: no permission prompt, no network call.
+  if (!isPushConfigured() || !Device.isDevice) return null;
 
   await Notifications.setNotificationChannelAsync(SALES_CHANNEL, {
     name: "Sales and alerts",
@@ -56,7 +63,7 @@ async function sendToken(client: ElepayClient, merchantId: string, token: string
 
 /** Firebase can rotate the token; re-register whenever it changes. Returns an unsubscribe function. */
 export function onPushTokenRefresh(client: ElepayClient, merchantId: string, onToken: (t: string) => void): () => void {
-  if (Platform.OS !== "android") return () => {};
+  if (!isPushConfigured()) return () => {};
   const sub = Notifications.addPushTokenListener(({ data }) => {
     if (typeof data !== "string" || data.length < 20) return;
     onToken(data);
