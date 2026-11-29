@@ -115,7 +115,7 @@ public class FirebasePushService {
             @Value("${elepay.notifications.fcm.project-id:}") String projectId,
             @Value("${elepay.notifications.fcm.client-email:}") String clientEmail,
             @Value("${elepay.notifications.fcm.private-key:}") String privateKeyPem,
-            @Value("${elepay.notifications.fcm.token-uri:https://oauth2.googleapis.com/token}") String tokenUri,
+            @Value("${elepay.notifications.fcm.token-uri:}") String tokenUri,
             @Value("${elepay.notifications.fcm.base-url:https://fcm.googleapis.com}") String fcmBaseUrl) {
         this.db = db;
         this.json = json;

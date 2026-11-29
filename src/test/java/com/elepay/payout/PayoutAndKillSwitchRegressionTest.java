@@ -68,6 +68,22 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
     @Autowired EmtechCapture regulatory;
     @Autowired PayoutVelocityService velocityService;
     @Autowired LargePayoutHandler largePayoutHandler;
+    @Autowired KillSwitchService killSwitch;
+
+    /** Other suites share this context and may leave a global or merchant freeze on; start each test clean. */
+    @org.junit.jupiter.api.BeforeEach
+    void clearKillSwitches() {
+        // Payouts from earlier suites accumulate in the shared hourly/daily velocity windows and can trip the
+        // global auto-freeze mid-test; restore default ceilings, empty windows and unfreeze.
+        velocityService.resetWindowsForTesting();
+        killSwitch.resetForTesting();
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearSecurityContext() {
+        killSwitch.resetForTesting();
+        SecurityContextHolder.clearContext();
+    }
 
     @Test
     @DisplayName("Regression: KillSwitchService syncs module disable, global unfreeze, and merchant unfreeze via Redis and fails closed on Redis outage")
@@ -220,7 +236,11 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
             UUID proposalId = db.sql("SELECT id FROM maker_checker_proposal WHERE merchant_id = :m AND action_type = 'LARGE_PAYOUT' ORDER BY proposed_at DESC LIMIT 1")
                     .param("m", merchantId).query(UUID.class).single();
 
-            // Distinct checker approves -> LargePayoutHandler executes batch and submits after commit
+            // Distinct checker approves -> LargePayoutHandler executes batch and submits after commit.
+            // The approver is the authenticated caller, so switch the session to the checker first.
+            Jwt checkerJwt = Jwt.withTokenValue("tok").header("alg", "none").subject("checker-admin-" + s).build();
+            SecurityContextHolder.getContext().setAuthentication(
+                    new JwtAuthenticationToken(checkerJwt, List.of(() -> "ROLE_ops_admin")));
             var approved = makerChecker.approve(proposalId, "checker-admin-" + s, "Approved");
             assertThat(approved.status()).isEqualTo("APPROVED");
 

@@ -55,6 +55,32 @@ public class PosTerminalService {
                                     String latitude, String longitude, String connectionType, String manufacturer,
                                     Integer manufactureYear, String deviceName, String deviceDescription) {}
 
+    /** Values accepted by the pos_terminal connection_type check constraint (V52). */
+    static final java.util.Set<String> CONNECTION_TYPES = java.util.Set.of("NETWORK", "WIRED_PHONE", "WIRELESS_PHONE");
+
+    /** Normalizes and validates a connection type so bad input is a 400, not a constraint-violation 409. */
+    static String connectionType(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String value = raw.trim().toUpperCase(java.util.Locale.ROOT).replace('-', '_').replace(' ', '_');
+        if (!CONNECTION_TYPES.contains(value)) {
+            throw ApiException.badRequest("invalid_connection_type",
+                    "Connection type must be one of NETWORK, WIRED_PHONE or WIRELESS_PHONE");
+        }
+        return value;
+    }
+
+    /** Parses a latitude/longitude string, rejecting non-numeric or out-of-range values with a 400. */
+    static java.math.BigDecimal coordinate(String raw, String field, int limit) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            java.math.BigDecimal value = new java.math.BigDecimal(raw.trim());
+            if (value.abs().compareTo(java.math.BigDecimal.valueOf(limit)) > 0) throw new NumberFormatException();
+            return value;
+        } catch (NumberFormatException e) {
+            throw ApiException.badRequest("invalid_" + field, "Enter a valid " + field + " between -" + limit + " and " + limit);
+        }
+    }
+
     public record PosTerminal(
             UUID id,
             UUID merchantId,
@@ -125,6 +151,9 @@ public class PosTerminalService {
         String secretKey = UUID.randomUUID().toString().replace("-", "");
 
         var place = profile == null ? null : ServerSidePlaces.Place.of(profile.city(), profile.region(), profile.country(), "TERMINAL");
+        String connection = profile == null ? null : connectionType(profile.connectionType());
+        java.math.BigDecimal lat = profile == null ? null : coordinate(profile.latitude(), "latitude", 90);
+        java.math.BigDecimal lon = profile == null ? null : coordinate(profile.longitude(), "longitude", 180);
         db.sql("""
             INSERT INTO pos_terminal (
                 id, merchant_id, branch_id, serial_number, model,
@@ -155,9 +184,9 @@ public class PosTerminalService {
             .param("country", place == null ? "GH" : place.country())
             .param("address", profile == null ? null : profile.address())
             .param("location", profile == null ? null : profile.location())
-            .param("lat", profile == null || profile.latitude() == null ? null : new java.math.BigDecimal(profile.latitude()))
-            .param("lon", profile == null || profile.longitude() == null ? null : new java.math.BigDecimal(profile.longitude()))
-            .param("connection", profile == null ? null : profile.connectionType())
+            .param("lat", lat)
+            .param("lon", lon)
+            .param("connection", connection)
             .param("manufacturer", profile == null ? null : profile.manufacturer())
             .param("year", profile == null ? null : profile.manufactureYear())
             .param("deviceName", profile == null ? null : profile.deviceName())
@@ -175,7 +204,10 @@ public class PosTerminalService {
     @Transactional
     public PosTerminal saveRegulatory(UUID terminalId, RegulatoryProfile profile) {
         var place = ServerSidePlaces.Place.of(profile.city(), profile.region(), profile.country(), "TERMINAL");
-        if (place.city() == null || profile.latitude() == null || profile.longitude() == null || profile.connectionType() == null) {
+        String connection = connectionType(profile.connectionType());
+        java.math.BigDecimal lat = coordinate(profile.latitude(), "latitude", 90);
+        java.math.BigDecimal lon = coordinate(profile.longitude(), "longitude", 180);
+        if (place.city() == null || lat == null || lon == null || connection == null) {
             throw ApiException.badRequest("device_location_required",
                     "Device registration needs city, country, connection type and the shop's latitude and longitude");
         }
@@ -192,9 +224,9 @@ public class PosTerminalService {
                         ? GhanaLocalities.region(place.city()).orElse(null) : place.region())
                 .param("country", place.country()).param("address", profile.address())
                 .param("location", profile.location())
-                .param("lat", new java.math.BigDecimal(profile.latitude()))
-                .param("lon", new java.math.BigDecimal(profile.longitude()))
-                .param("connection", profile.connectionType())
+                .param("lat", lat)
+                .param("lon", lon)
+                .param("connection", connection)
                 .param("manufacturer", profile.manufacturer()).param("year", profile.manufactureYear())
                 .param("deviceName", profile.deviceName()).param("description", profile.deviceDescription())
                 .param("id", terminalId).update();

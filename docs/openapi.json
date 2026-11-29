@@ -641,6 +641,23 @@
         },
         "type" : "object"
       },
+      "CapabilitiesResponse" : {
+        "properties" : {
+          "enabledModules" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "modules" : {
+            "additionalProperties" : {
+              "$ref" : "#/components/schemas/ModuleCapability"
+            },
+            "type" : "object"
+          }
+        },
+        "type" : "object"
+      },
       "CardBin" : {
         "properties" : {
           "bin" : {
@@ -4448,6 +4465,17 @@
         },
         "type" : "object"
       },
+      "ModuleCapability" : {
+        "properties" : {
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "loaded" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ModuleKillSwitchRequest" : {
         "properties" : {
           "active" : {
@@ -4589,6 +4617,9 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "discountReason" : {
+            "type" : "string"
+          },
           "idempotencyKey" : {
             "type" : "string"
           },
@@ -4597,6 +4628,12 @@
               "$ref" : "#/components/schemas/OrderItemInput"
             },
             "type" : "array"
+          },
+          "managerBadgeNumber" : {
+            "type" : "string"
+          },
+          "managerPin" : {
+            "type" : "string"
           },
           "merchantId" : {
             "format" : "uuid",
@@ -4735,6 +4772,9 @@
           "accountNumber" : {
             "type" : "string"
           },
+          "approvedBy" : {
+            "type" : "string"
+          },
           "bankCode" : {
             "type" : "string"
           },
@@ -4753,6 +4793,9 @@
             "type" : "string"
           },
           "verifiedBy" : {
+            "type" : "string"
+          },
+          "verifiedByEmail" : {
             "type" : "string"
           }
         },
@@ -6498,6 +6541,20 @@
         "required" : [ "lines", "period" ],
         "type" : "object"
       },
+      "ReconcileMismatchRequest" : {
+        "properties" : {
+          "reason" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "resolution" : {
+            "minLength" : 1,
+            "type" : "string"
+          }
+        },
+        "required" : [ "reason", "resolution" ],
+        "type" : "object"
+      },
       "RedeemRequest" : {
         "properties" : {
           "points" : {
@@ -6612,6 +6669,24 @@
         "required" : [ "cellId", "displayName" ],
         "type" : "object"
       },
+      "RegisterDeviceRequest" : {
+        "properties" : {
+          "appId" : {
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "platform" : {
+            "type" : "string"
+          },
+          "token" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "RegisterOperatingAccountRequest" : {
         "properties" : {
           "accountName" : {
@@ -6627,6 +6702,9 @@
             "type" : "string"
           },
           "currency" : {
+            "type" : "string"
+          },
+          "reason" : {
             "type" : "string"
           }
         },
@@ -6701,6 +6779,38 @@
             "type" : "string"
           },
           "serialNumber" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "RegisteredDevice" : {
+        "properties" : {
+          "active" : {
+            "type" : "boolean"
+          },
+          "appId" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "lastSeenAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "maskedToken" : {
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "platform" : {
+            "type" : "string"
+          },
+          "subject" : {
             "type" : "string"
           }
         },
@@ -7259,7 +7369,19 @@
       },
       "SalesSummary" : {
         "properties" : {
+          "cashCollectedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
           "discountsPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "elepaySettledPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "externalProcessorPesewas" : {
             "format" : "int64",
             "type" : "integer"
           },
@@ -8140,6 +8262,9 @@
             "format" : "int32",
             "type" : "integer"
           },
+          "settlementChannel" : {
+            "type" : "string"
+          },
           "tenderType" : {
             "type" : "string"
           }
@@ -8559,9 +8684,16 @@
             "format" : "uuid",
             "type" : "string"
           },
+          "lastReconciledAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
           "lastReconciledBankBalancePesewas" : {
             "format" : "int64",
             "type" : "integer"
+          },
+          "lastStatementReference" : {
+            "type" : "string"
           },
           "minReserveFloorPesewas" : {
             "format" : "int64",
@@ -8576,6 +8708,14 @@
           },
           "updatedAt" : {
             "format" : "date-time",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "UnregisterDeviceRequest" : {
+        "properties" : {
+          "token" : {
             "type" : "string"
           }
         },
@@ -9643,7 +9783,7 @@
     },
     "/v1/auth/register" : {
       "post" : {
-        "operationId" : "register",
+        "operationId" : "register_1",
         "requestBody" : {
           "content" : {
             "application/json" : {
@@ -9752,6 +9892,24 @@
           }
         },
         "tags" : [ "auth-controller" ]
+      }
+    },
+    "/v1/capabilities" : {
+      "get" : {
+        "operationId" : "capabilities",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CapabilitiesResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "capabilities-controller" ]
       }
     },
     "/v1/checkouts/{reference}/pay/wallet" : {
@@ -9971,7 +10129,7 @@
     },
     "/v1/customers/merchant/{merchantId}" : {
       "get" : {
-        "operationId" : "list_5",
+        "operationId" : "list_6",
         "parameters" : [ {
           "in" : "path",
           "name" : "merchantId",
@@ -13571,7 +13729,7 @@
     },
     "/v1/merchants/{merchantId}/payouts" : {
       "get" : {
-        "operationId" : "list_4",
+        "operationId" : "list_5",
         "parameters" : [ {
           "in" : "path",
           "name" : "merchantId",
@@ -14140,6 +14298,112 @@
           }
         },
         "tags" : [ "merchant-payouts" ]
+      }
+    },
+    "/v1/notifications/devices" : {
+      "delete" : {
+        "operationId" : "unregister",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "token",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UnregisterDeviceRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "push-notification-controller" ]
+      },
+      "get" : {
+        "operationId" : "list_2",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "push-notification-controller" ]
+      },
+      "post" : {
+        "operationId" : "register",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RegisterDeviceRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RegisteredDevice"
+                }
+              }
+            },
+            "description" : "Created"
+          }
+        },
+        "tags" : [ "push-notification-controller" ]
+      }
+    },
+    "/v1/notifications/devices/{token}" : {
+      "delete" : {
+        "operationId" : "unregisterByPath",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "token",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "push-notification-controller" ]
       }
     },
     "/v1/ops/audit" : {
@@ -14818,7 +15082,7 @@
     },
     "/v1/ops/emtech/submissions" : {
       "get" : {
-        "operationId" : "list_3",
+        "operationId" : "list_4",
         "parameters" : [ {
           "in" : "query",
           "name" : "status",
@@ -15915,7 +16179,7 @@
     },
     "/v1/ops/queue" : {
       "get" : {
-        "operationId" : "list_2",
+        "operationId" : "list_3",
         "parameters" : [ {
           "in" : "query",
           "name" : "status",
@@ -16269,6 +16533,43 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/SweepPreview"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "revenue-sweep-endpoints" ]
+      }
+    },
+    "/v1/ops/revenue-sweeps/{id}/reconcile-mismatch" : {
+      "post" : {
+        "operationId" : "reconcileMismatch",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReconcileMismatchRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RevenueSweep"
                 }
               }
             },

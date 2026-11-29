@@ -77,7 +77,10 @@ public class VerificationDelivery {
             @Value("${elepay.notifications.email.api-url:}") String emailApiUrl,
             @Value("${elepay.notifications.email.api-key:}") String emailApiKey,
             @Value("${elepay.notifications.email.from:no-reply@elepay.gh}") String emailFrom) {
+        // HTTP/1.1: provider APIs don't need HTTP/2, and the JDK's cleartext h2c upgrade on a POST is
+        // dropped by some servers and proxies (EOF on the first request), failing verification delivery.
         HttpClient jdkClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();

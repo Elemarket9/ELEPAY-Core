@@ -186,9 +186,12 @@ class ReadReplicaRoutingIT extends PostgresTestBase {
         assertThat(reconSuspenseService.findById(UUID.randomUUID())).isEmpty();
         assertThat(reconSuspenseService.listOpenSuspenseItems(null)).isNotNull();
 
-        // OperationalMetrics @Transactional(readOnly = true) refresh executes cleanly
+        // OperationalMetrics refresh (independent read-only gauge queries) executes cleanly.
+        // The bean is package-private to its module, so open the method for this reflective call.
         Object operationalMetrics = applicationContext.getBean("operationalMetrics");
-        operationalMetrics.getClass().getMethod("refresh").invoke(operationalMetrics);
+        var refresh = operationalMetrics.getClass().getMethod("refresh");
+        refresh.setAccessible(true);
+        refresh.invoke(operationalMetrics);
         assertThat(meterRegistry.find("elepay.ops.open_total").gauge()).isNotNull();
         assertThat(meterRegistry.find("elepay.ops.open_total").gauge().value()).isNotNaN();
 

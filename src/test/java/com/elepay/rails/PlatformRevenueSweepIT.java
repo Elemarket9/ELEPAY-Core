@@ -80,8 +80,23 @@ class PlatformRevenueSweepIT extends PostgresTestBase {
                 "accountNumber", acctNum,
                 "accountName", "ELEPAY Operations Ltd",
                 "currency", "GHS"));
-        assertThat(res.status()).as(res.body().toString()).isEqualTo(200);
-        return UUID.fromString(res.body().get("id").asString());
+        // Registering a payout destination is dual-controlled: the maker proposes, a different admin approves.
+        assertThat(res.status()).as(res.body().toString()).isEqualTo(202);
+        assertThat(res.body().get("code").asString()).isEqualTo("pending_approval");
+        String detail = res.body().get("detail").asString();
+        UUID proposalId = UUID.fromString(detail.substring(detail.lastIndexOf(' ') + 1));
+        var approved = api.call("POST", "/v1/ops/maker-checker/proposals/" + proposalId + "/approve", checkerToken, null,
+                Map.of("note", "operating account verified against bank letter"));
+        assertThat(approved.status()).as(approved.body().toString()).isEqualTo(200);
+
+        var accounts = api.call("GET", "/v1/ops/revenue-sweeps/operating-accounts?currency=GHS", checkerToken, null, null);
+        assertThat(accounts.status()).isEqualTo(200);
+        for (var account : accounts.body()) {
+            if (acctNum.equals(account.get("accountNumber").asString())) {
+                return UUID.fromString(account.get("id").asString());
+            }
+        }
+        throw new AssertionError("Approved operating account " + acctNum + " was not registered: " + accounts.body());
     }
 
     @Test
