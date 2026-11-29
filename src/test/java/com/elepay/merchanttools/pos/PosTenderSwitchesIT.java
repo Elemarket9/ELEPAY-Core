@@ -130,9 +130,13 @@ class PosTenderSwitchesIT extends PostgresTestBase {
         toggle(KillSwitchService.POS_ELEPAY_TENDERS, true);
         assertThat(available()).contains("CASH", "MOMO", "GHQR", "CARD");
         UUID o = order();
+        // MSISDN ending in 1 is declined at once by the simulated rail, so no pending charge is left for the
+        // background rail-recovery job to settle later against the shared sandbox clearing account (which made
+        // ClearingAccountStressIT flaky when it ran in the same JVM).
         var momo = api.call("POST", "/v1/pos/orders/" + o + "/tenders", owner, UUID.randomUUID().toString(),
-                Map.of("tenderType", "MOMO", "network", "mtn", "phone", "233241000005", "amountPesewas", 3000));
+                Map.of("tenderType", "MOMO", "network", "mtn", "phone", "233241000001", "amountPesewas", 3000));
         assertThat(momo.status()).as(String.valueOf(momo.body())).isEqualTo(200);
+        assertThat(momo.body().get("paymentStatus").asString()).isNotIn("succeeded", "pending", "processing");
     }
 
     @Test
