@@ -41,6 +41,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: npm audit --audit-level=moderate
       - run: npm run typecheck
       - run: npm test
       - run: npm exec --workspace elepay-waiter-app -- expo export --platform android --output-dir dist

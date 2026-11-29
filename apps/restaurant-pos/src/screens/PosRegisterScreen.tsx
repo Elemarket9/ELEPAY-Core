@@ -1271,7 +1271,9 @@ export function PosRegisterScreen({
         visible={showVoidModal}
         transparent
         animationType="fade"
-        onRequestClose={() => !voidSubmitting && setShowVoidModal(false)}
+        onRequestClose={() => {
+          if (!voidSubmitting) setShowVoidModal(false);
+        }}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.receiptModal}>
