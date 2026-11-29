@@ -365,3 +365,21 @@ export function parseHeldCartPayload(json: string): HeldCartPayload | null {
     return null;
   }
 }
+
+
+/** Payment methods the till may offer (GET /v1/pos/tenders/available), driven by admin switches. */
+export interface AvailableTenders {
+  tenders: string[];
+  elepayPayments: boolean;
+  recordedPayments: boolean;
+}
+
+/** What the till offers until the server answers, or when it cannot be reached. */
+export const CASH_ONLY_TENDERS: AvailableTenders = { tenders: ["CASH"], elepayPayments: false, recordedPayments: false };
+
+/** Whether a panel button may be shown. The panel's NFC_CARD button is the server's CARD tender; cash is always shown. */
+export function isTenderModeAllowed(mode: string, available: AvailableTenders | null): boolean {
+  if (mode === "CASH") return true;
+  const serverType = mode === "NFC_CARD" ? "CARD" : mode;
+  return (available ?? CASH_ONLY_TENDERS).tenders.includes(serverType);
+}

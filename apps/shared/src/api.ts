@@ -1,4 +1,5 @@
 import { canonicalV2, hmacSha256Hex } from "./hmac";
+import type { AvailableTenders } from "./tenders";
 import type {
   DeviceCredential,
   PushDeviceListResponse,
@@ -350,6 +351,11 @@ export class ElepayClient {
       method: "DELETE",
       body: { token: token.trim() },
     });
+  }
+
+  /** Payment methods the till may offer right now (driven by admin switches; cash is always included). */
+  async getAvailableTenders(): Promise<AvailableTenders> {
+    return this.call<AvailableTenders>("/v1/pos/tenders/available");
   }
 
   /** Pair a dedicated KDS tablet using the manager's 6-digit merchant code + 6-digit pairing code. */

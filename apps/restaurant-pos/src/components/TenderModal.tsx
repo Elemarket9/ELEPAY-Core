@@ -12,7 +12,10 @@ import {
 } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import {
+  allowedTenderModes,
   ApiError,
+  AvailableTenders,
+  CASH_ONLY,
   colors,
   ElepayClient,
   formatMoney,
@@ -31,6 +34,17 @@ import {
   TenderInitiation,
   TenderMode,
 } from "@elepay/mobile-core";
+
+const TENDER_BUTTONS = [
+  ["CASH", "Cash"],
+  ["EXTERNAL_MOMO", "Own MoMo"],
+  ["EXTERNAL_POS", "Ext POS"],
+  ["EXTERNAL_CARD", "Ext Card"],
+  ["BANK_TRANSFER", "Bank"],
+  ["MOMO", "ELEPAY MoMo"],
+  ["GHQR", "ELEPAY GhQR"],
+  ["CARD", "ELEPAY Card"],
+] as const;
 
 const POLL_INTERVAL_MS = 3000;
 const POLL_MAX_MS = 5 * 60 * 1000;
@@ -140,6 +154,8 @@ export function TenderModal({
   splitAmountPesewas: propSplitAmountPesewas = null,
 }: Props) {
   const [mode, setMode] = useState<ModalTenderMode>("CASH");
+  // Payment buttons follow the admin switches; until the server answers, the till offers cash only.
+  const [availableTenders, setAvailableTenders] = useState<AvailableTenders>(CASH_ONLY);
   const [cashInput, setCashInput] = useState("");
   const [bankAmountInput, setBankAmountInput] = useState("");
   const [bankReference, setBankReference] = useState("");
@@ -185,6 +201,26 @@ export function TenderModal({
   }, []);
 
   useEffect(() => () => stopPolling(), [stopPolling]);
+
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    client
+      .getAvailableTenders()
+      .then((a) => {
+        if (!cancelled) setAvailableTenders(a);
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableTenders(CASH_ONLY);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, client]);
+
+  useEffect(() => {
+    if (!allowedTenderModes([mode], availableTenders).includes(mode)) setMode("CASH");
+  }, [availableTenders, mode]);
 
   useEffect(() => {
     if (visible) {
@@ -942,17 +978,8 @@ export function TenderModal({
             )}
 
             <View style={styles.modeRow}>
-              {(
-                [
-                  ["CASH", "Cash"],
-                  ["EXTERNAL_MOMO", "Own MoMo"],
-                  ["EXTERNAL_POS", "Ext POS"],
-                  ["EXTERNAL_CARD", "Ext Card"],
-                  ["BANK_TRANSFER", "Bank"],
-                  ["MOMO", "ELEPAY MoMo"],
-                  ["GHQR", "ELEPAY GhQR"],
-                  ["CARD", "ELEPAY Card"],
-                ] as const
+              {TENDER_BUTTONS.filter(([k]) =>
+                allowedTenderModes(TENDER_BUTTONS.map(([m]) => m), availableTenders).includes(k),
               ).map(([k, label]) => (
                 <Pressable
                   key={k}

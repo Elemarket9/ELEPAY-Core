@@ -20,12 +20,15 @@ public class PosNfcController {
     private final PosDukptKeyManagementService dukptService;
     private final PosNfcPaymentService nfcPaymentService;
     private final PosOrderService orderService;
+    private final PosTenderPolicy tenderPolicy;
 
     public PosNfcController(
             MerchantToolAccess access,
             PosDukptKeyManagementService dukptService,
             PosNfcPaymentService nfcPaymentService,
-            PosOrderService orderService) {
+            PosOrderService orderService,
+            PosTenderPolicy tenderPolicy) {
+        this.tenderPolicy = tenderPolicy;
         this.access = access;
         this.dukptService = dukptService;
         this.nfcPaymentService = nfcPaymentService;
@@ -57,6 +60,7 @@ public class PosNfcController {
                 access.requireTerminal(caller, order.terminalId());
             }
         });
+        tenderPolicy.requireElepay();
         return nfcPaymentService.processNfcTap(orderId, idempotencyKey, req, Actor.current().subject());
     }
 }

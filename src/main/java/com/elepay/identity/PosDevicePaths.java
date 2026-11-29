@@ -15,6 +15,7 @@ public final class PosDevicePaths {
             Pattern.compile("^/v1/pos/carts(?:/.*)?$"),
             Pattern.compile("^/v1/pos/shifts(?:/.*)?$"),
             Pattern.compile("^/v1/pos/terminals/" + SEG + "/events$"),
+            Pattern.compile("^/v1/pos/tenders/available$"),
             Pattern.compile("^/v1/pos/sync$")
     );
     private static final List<Pattern> WRITE_METHODS = List.of(

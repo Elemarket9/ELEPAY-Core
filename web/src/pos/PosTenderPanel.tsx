@@ -18,6 +18,9 @@ import {
   PosOrder,
   TenderInitiation,
   TenderMode,
+  AvailableTenders,
+  CASH_ONLY_TENDERS,
+  isTenderModeAllowed,
 } from "./posHelpers";
 
 export type ExternalTenderMode = "BANK_TRANSFER" | "EXTERNAL_MOMO" | "EXTERNAL_POS" | "EXTERNAL_CARD";
@@ -194,6 +197,19 @@ export function PosTenderPanel({
   onPartialPaid,
 }: PosTenderPanelProps) {
   const [mode, setMode] = useState<PanelTenderMode>("CASH");
+  // Payment buttons follow the admin switches; until the server answers, the till offers cash only.
+  const [availableTenders, setAvailableTenders] = useState<AvailableTenders>(CASH_ONLY_TENDERS);
+  useEffect(() => {
+    let cancelled = false;
+    api<AvailableTenders>("/v1/pos/tenders/available")
+      .then((a) => { if (!cancelled) setAvailableTenders(a); })
+      .catch(() => { if (!cancelled) setAvailableTenders(CASH_ONLY_TENDERS); });
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => {
+    if (!isTenderModeAllowed(mode, availableTenders)) setMode("CASH");
+  }, [availableTenders, mode]);
+  const showTender = (m: PanelTenderMode) => isTenderModeAllowed(m, availableTenders);
   const [cashInput, setCashInput] = useState("");
   const [bankAmountInput, setBankAmountInput] = useState("");
   const [bankReference, setBankReference] = useState("");
@@ -748,34 +764,48 @@ export function PosTenderPanel({
           <IconBanknote size={17} />
           Cash
         </button>
-        <button type="button" className={mode === "EXTERNAL_MOMO" ? "active" : ""} onClick={() => { setMode("EXTERNAL_MOMO"); setError(null); }}>
-          <IconSmartphone size={17} />
-          Own MoMo
-        </button>
-        <button type="button" className={mode === "EXTERNAL_POS" ? "active" : ""} onClick={() => { setMode("EXTERNAL_POS"); setError(null); }}>
-          <IconCreditCard size={17} />
-          Ext POS
-        </button>
-        <button type="button" className={mode === "EXTERNAL_CARD" ? "active" : ""} onClick={() => { setMode("EXTERNAL_CARD"); setError(null); }}>
-          <IconCreditCard size={17} />
-          Ext Card
-        </button>
-        <button type="button" className={mode === "BANK_TRANSFER" ? "active" : ""} onClick={() => { setMode("BANK_TRANSFER"); setError(null); }}>
-          <IconLandmark size={17} />
-          Bank
-        </button>
-        <button type="button" className={mode === "MOMO" ? "active" : ""} onClick={() => { setMode("MOMO"); setError(null); }}>
-          <IconSmartphone size={17} />
-          ELEPAY MoMo
-        </button>
-        <button type="button" className={mode === "GHQR" ? "active" : ""} onClick={() => { setMode("GHQR"); setError(null); }}>
-          <IconQrCode size={17} />
-          ELEPAY GhQR
-        </button>
-        <button type="button" className={mode === "NFC_CARD" ? "active" : ""} onClick={() => { setMode("NFC_CARD"); setError(null); }}>
-          <IconCreditCard size={17} />
-          ELEPAY Card
-        </button>
+        {showTender("EXTERNAL_MOMO") && (
+          <button type="button" className={mode === "EXTERNAL_MOMO" ? "active" : ""} onClick={() => { setMode("EXTERNAL_MOMO"); setError(null); }}>
+            <IconSmartphone size={17} />
+            Own MoMo
+          </button>
+        )}
+        {showTender("EXTERNAL_POS") && (
+          <button type="button" className={mode === "EXTERNAL_POS" ? "active" : ""} onClick={() => { setMode("EXTERNAL_POS"); setError(null); }}>
+            <IconCreditCard size={17} />
+            Ext POS
+          </button>
+        )}
+        {showTender("EXTERNAL_CARD") && (
+          <button type="button" className={mode === "EXTERNAL_CARD" ? "active" : ""} onClick={() => { setMode("EXTERNAL_CARD"); setError(null); }}>
+            <IconCreditCard size={17} />
+            Ext Card
+          </button>
+        )}
+        {showTender("BANK_TRANSFER") && (
+          <button type="button" className={mode === "BANK_TRANSFER" ? "active" : ""} onClick={() => { setMode("BANK_TRANSFER"); setError(null); }}>
+            <IconLandmark size={17} />
+            Bank
+          </button>
+        )}
+        {showTender("MOMO") && (
+          <button type="button" className={mode === "MOMO" ? "active" : ""} onClick={() => { setMode("MOMO"); setError(null); }}>
+            <IconSmartphone size={17} />
+            ELEPAY MoMo
+          </button>
+        )}
+        {showTender("GHQR") && (
+          <button type="button" className={mode === "GHQR" ? "active" : ""} onClick={() => { setMode("GHQR"); setError(null); }}>
+            <IconQrCode size={17} />
+            ELEPAY GhQR
+          </button>
+        )}
+        {showTender("NFC_CARD") && (
+          <button type="button" className={mode === "NFC_CARD" ? "active" : ""} onClick={() => { setMode("NFC_CARD"); setError(null); }}>
+            <IconCreditCard size={17} />
+            ELEPAY Card
+          </button>
+        )}
       </div>
 
       {error && <p className="notice error" role="alert">{error}</p>}

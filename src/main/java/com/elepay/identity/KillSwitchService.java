@@ -45,6 +45,10 @@ public class KillSwitchService {
     public static final String MTN_PAYOUTS = "mtn-payouts";
     public static final String CHECKOUT = "checkout";
     public static final String RESTAURANT = "restaurant";
+    /** ELEPAY-processed payments at the till: MoMo push, GhQR, card and tap-to-pay. Needs a payments licence. */
+    public static final String POS_ELEPAY_TENDERS = "pos-elepay-tenders";
+    /** Non-cash payments the restaurant receives directly (own MoMo, own card machine, bank) recorded at the till. */
+    public static final String POS_RECORDED_TENDERS = "pos-recorded-tenders";
 
     /**
      * The switch that governs NEW money movement on a rail, or null when none applies. Refunds are never
@@ -116,7 +120,7 @@ public class KillSwitchService {
     public boolean isModuleLoadedForKillSwitch(String moduleKey) {
         if (moduleKey == null) return false;
         String optionalModule = switch (moduleKey.toLowerCase(Locale.ROOT)) {
-            case "pos", "restaurant", "merchanttools" -> "merchanttools";
+            case "pos", "restaurant", "merchanttools", POS_ELEPAY_TENDERS, POS_RECORDED_TENDERS -> "merchanttools";
             case "lending" -> "lending";
             case "credit" -> "credit";
             case "ussd" -> "ussd";
@@ -159,7 +163,24 @@ public class KillSwitchService {
             boolean mandatesEnabled
     ) {
         this(db, audit, ops, redis, strictStage1, posEnabled, fxEnabled,
-                consumerWalletEnabled, ussdEnabled, mandatesEnabled, true);
+                consumerWalletEnabled, ussdEnabled, mandatesEnabled, true, true, true);
+    }
+
+    public KillSwitchService(
+            JdbcClient db,
+            Audit audit,
+            OpsQueue ops,
+            StringRedisTemplate redis,
+            boolean strictStage1,
+            boolean posEnabled,
+            boolean fxEnabled,
+            boolean consumerWalletEnabled,
+            boolean ussdEnabled,
+            boolean mandatesEnabled,
+            boolean restaurantEnabled
+    ) {
+        this(db, audit, ops, redis, strictStage1, posEnabled, fxEnabled,
+                consumerWalletEnabled, ussdEnabled, mandatesEnabled, restaurantEnabled, true, true);
     }
 
     @Autowired
@@ -174,7 +195,9 @@ public class KillSwitchService {
             @Value("${elepay.stage1.module.consumer-wallet.enabled:true}") boolean consumerWalletEnabled,
             @Value("${elepay.stage1.module.ussd.enabled:true}") boolean ussdEnabled,
             @Value("${elepay.stage1.module.mandates.enabled:true}") boolean mandatesEnabled,
-            @Value("${elepay.stage1.module.restaurant.enabled:true}") boolean restaurantEnabled
+            @Value("${elepay.stage1.module.restaurant.enabled:true}") boolean restaurantEnabled,
+            @Value("${elepay.pos.tenders.elepay.enabled:true}") boolean posElepayTendersEnabled,
+            @Value("${elepay.pos.tenders.recorded.enabled:true}") boolean posRecordedTendersEnabled
     ) {
         this.db = db;
         this.audit = audit;
@@ -206,6 +229,9 @@ public class KillSwitchService {
         defaults.put(MTN_PAYOUTS, true);
         defaults.put(CHECKOUT, true);
         defaults.put(RESTAURANT, restaurantEnabled);
+        // Till payment-method switches (cash is always allowed). Admin turns these on once licences are in place.
+        defaults.put(POS_ELEPAY_TENDERS, posElepayTendersEnabled);
+        defaults.put(POS_RECORDED_TENDERS, posRecordedTendersEnabled);
 
         this.configuredDefaults = Map.copyOf(defaults);
         moduleStates.putAll(this.configuredDefaults);
@@ -630,6 +656,8 @@ public class KillSwitchService {
         moduleStates.put(MTN_PAYOUTS, true);
         moduleStates.put(CHECKOUT, true);
         moduleStates.put(RESTAURANT, true);
+        moduleStates.put(POS_ELEPAY_TENDERS, true);
+        moduleStates.put(POS_RECORDED_TENDERS, true);
         for (var entry : moduleStates.entrySet()) {
             writeRedis(REDIS_MODULE_PREFIX + entry.getKey(), Boolean.toString(entry.getValue()));
         }

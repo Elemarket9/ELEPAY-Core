@@ -21,6 +21,7 @@ public class PosController {
     private final Idempotency idempotency;
     private final PosTerminalService terminalService;
     private final PosCashierService cashierService;
+    private final PosTenderPolicy tenderPolicy;
     private final PosCartService cartService;
     private final PosOrderService orderService;
     private final PosVoidDiscountService voidDiscountService;
@@ -36,6 +37,7 @@ public class PosController {
             Idempotency idempotency,
             PosTerminalService terminalService,
             PosCashierService cashierService,
+            PosTenderPolicy tenderPolicy,
             PosCartService cartService,
             PosOrderService orderService,
             PosVoidDiscountService voidDiscountService,
@@ -50,6 +52,7 @@ public class PosController {
         this.idempotency = idempotency;
         this.terminalService = terminalService;
         this.cashierService = cashierService;
+        this.tenderPolicy = tenderPolicy;
         this.cartService = cartService;
         this.orderService = orderService;
         this.voidDiscountService = voidDiscountService;
@@ -496,6 +499,7 @@ public class PosController {
         if (!req.tenderType().isDirectPosTender())
             throw ApiException.unprocessable("digital_payment_use_tenders",
                     "Use POST /v1/pos/orders/{orderId}/tenders (MoMo/GhQR/Card) or /nfc-tap for ELEPAY digital payments");
+        tenderPolicy.require(req.tenderType());
         // Live cash at a till must land in an open drawer, or the shift close cannot detect missing cash.
         // (Offline replays are reconciled through /v1/pos/sync and are not subject to this check.)
         if (req.tenderType() == TenderType.CASH && order.terminalId() != null
@@ -515,6 +519,10 @@ public class PosController {
             @RequestHeader("Idempotency-Key") String key,
             @RequestBody PosOrderService.TenderRequest req) {
         var order = verifyOrder(orderId);
+        if (req == null || req.tenderType() == null) {
+            throw ApiException.badRequest("tender_required", "Tender type is required");
+        }
+        tenderPolicy.require(req.tenderType());
         String actor = com.elepay.identity.Actor.current().subject();
         return idempotency.execute("pos-tender:" + order.merchantId() + ":" + orderId, key, req,
                 PosOrderService.TenderResult.class,
@@ -524,6 +532,7 @@ public class PosController {
     @PostMapping("/orders/{orderId}/digital-checkout")
     public PosOrderService.DigitalCheckout startDigital(@PathVariable UUID orderId) {
         verifyOrder(orderId);
+        tenderPolicy.requireElepay();
         return orderService.startDigital(orderId, com.elepay.identity.Actor.current().subject());
     }
 
@@ -571,6 +580,13 @@ public class PosController {
         return receiptService.findByOrderId(orderId)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    /** Payment methods the till may offer right now; the POS apps show only these buttons. */
+    @GetMapping("/tenders/available")
+    public PosTenderPolicy.AvailableTenders availableTenders() {
+        com.elepay.identity.Actor.current();
+        return tenderPolicy.available();
     }
 
     // Offline Sync

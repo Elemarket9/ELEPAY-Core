@@ -7,3 +7,4 @@ export * from "./kdsEngine";
 export * from "./posHelpers";
 export * from "./posOfflineEngine";
 export * from "./serverUrl";
+export * from "./tenders";

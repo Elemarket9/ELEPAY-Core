@@ -326,3 +326,22 @@ describe("POS & Terminal Helpers", () => {
     ]);
   });
 });
+
+describe("till payment buttons follow admin switches", () => {
+  it("cash-only (or unknown) shows only Cash", async () => {
+    const { isTenderModeAllowed, CASH_ONLY_TENDERS } = await import("./posHelpers");
+    for (const m of ["EXTERNAL_MOMO", "EXTERNAL_POS", "EXTERNAL_CARD", "BANK_TRANSFER", "MOMO", "GHQR", "NFC_CARD"]) {
+      expect(isTenderModeAllowed(m, CASH_ONLY_TENDERS)).toBe(false);
+      expect(isTenderModeAllowed(m, null)).toBe(false);
+    }
+    expect(isTenderModeAllowed("CASH", null)).toBe(true);
+  });
+
+  it("maps the NFC card button to the server's CARD tender", async () => {
+    const { isTenderModeAllowed } = await import("./posHelpers");
+    const elepay = { tenders: ["CASH", "MOMO", "GHQR", "CARD"], elepayPayments: true, recordedPayments: false };
+    expect(isTenderModeAllowed("NFC_CARD", elepay)).toBe(true);
+    expect(isTenderModeAllowed("GHQR", elepay)).toBe(true);
+    expect(isTenderModeAllowed("BANK_TRANSFER", elepay)).toBe(false);
+  });
+});
