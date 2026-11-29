@@ -1,6 +1,8 @@
 package com.elepay.security;
 
+import com.elepay.common.CustodyMode;
 import com.elepay.common.DormantModules;
+import com.elepay.common.PaymentCustody;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -133,7 +135,11 @@ public class ProductionSafetyCheck {
         }
         if (env.getProperty("elepay.modules.merchanttools.enabled", Boolean.class, true)) {
             String bdk = env.getProperty("elepay.pos.dukpt.bdk-hex", "");
-            if (bdk.isBlank() || bdk.equalsIgnoreCase("0123456789ABCDEFFEDCBA9876543210")) {
+            // The DUKPT base key lets ELEPAY read cards itself (acquiring), which only a custodial deployment
+            // does. A non-custodial POS records the restaurant's own card machine, so the key may be absent;
+            // if one is configured anyway it must still not be the public ANSI test key.
+            boolean custodial = custodyMode(env, p).isCustodial();
+            if ((custodial && bdk.isBlank()) || bdk.equalsIgnoreCase("0123456789ABCDEFFEDCBA9876543210")) {
                 p.add("elepay.pos.dukpt.bdk-hex must be a KMS or HSM key and must not be the public ANSI test key");
             }
         }
@@ -207,6 +213,15 @@ public class ProductionSafetyCheck {
             }
         }
         return p;
+    }
+
+    private static CustodyMode custodyMode(Environment env, List<String> problems) {
+        try {
+            return CustodyMode.parse(env.getProperty(PaymentCustody.PROPERTY));
+        } catch (IllegalStateException e) {
+            problems.add(e.getMessage());
+            return CustodyMode.NON_CUSTODIAL;
+        }
     }
 
     private static boolean has(Environment env, String key) {

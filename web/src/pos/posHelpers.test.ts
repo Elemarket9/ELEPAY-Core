@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
 import {
+  allowsElepayTenders,
+  isCustodialModeRequired,
   buildPosOrderPayload,
   computeCartTotals,
   formatKdsStatusLabel,
@@ -324,5 +326,20 @@ describe("POS & Terminal Helpers", () => {
       { label: "Bill 1", itemIds: ["i2"] },
       { label: "Bill 2", itemIds: ["i1", "i3"] },
     ]);
+  });
+});
+
+describe("non-custodial payment options", () => {
+  it("shows ELEPAY-collected tenders only when the server confirms the merchant is custodial", () => {
+    expect(allowsElepayTenders(null)).toBe(false);
+    expect(allowsElepayTenders(undefined)).toBe(false);
+    expect(allowsElepayTenders({ merchantId: "m", custodyMode: "NON_CUSTODIAL", tenders: [] })).toBe(false);
+    expect(allowsElepayTenders({ merchantId: "m", custodyMode: "CUSTODIAL", tenders: [] })).toBe(true);
+  });
+
+  it("recognises the server's custodial_mode_required refusal", () => {
+    expect(isCustodialModeRequired(new ApiError(422, "custodial_mode_required", "no"))).toBe(true);
+    expect(isCustodialModeRequired(new ApiError(422, "other", "no"))).toBe(false);
+    expect(isCustodialModeRequired(new Error("x"))).toBe(false);
   });
 });

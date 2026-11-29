@@ -1,6 +1,7 @@
 package com.elepay.merchanttools.pos;
 
 import com.elepay.common.ApiException;
+import com.elepay.common.PaymentCustody;
 import com.elepay.ledger.Ledger;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -17,6 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
  * 2. Terminal STAN and replay attack prevention.
  * 3. Local offline transaction enqueueing with cryptographic offline authorization code.
  * 4. Batch offline reconciliation and double-entry ledger capture when terminal connects online.
+ *
+ * <p>ELEPAY authorising a card offline and crediting the merchant's ledger balance is card acquiring and
+ * custody of funds, so this engine only runs for custodial merchants (see {@link PaymentCustody}). In a
+ * non-custodial deployment the restaurant uses its own card machine and records an EXTERNAL_CARD tender.
  */
 @Service
 public class PosOfflineTransactionEngine {
@@ -26,12 +31,17 @@ public class PosOfflineTransactionEngine {
     private static final java.util.regex.Pattern MASKED_PAN_PATTERN =
             java.util.regex.Pattern.compile("^\\d{6}\\*{4,9}\\d{4}$");
 
+    /** Sync outcome for a stored offline card sale that is not posted because the merchant is non-custodial. */
+    public static final String HELD_NON_CUSTODIAL = "HELD_NON_CUSTODIAL";
+
     private final JdbcClient db;
     private final Ledger ledger;
+    private final PaymentCustody custody;
 
-    public PosOfflineTransactionEngine(JdbcClient db, Ledger ledger) {
+    public PosOfflineTransactionEngine(JdbcClient db, Ledger ledger, PaymentCustody custody) {
         this.db = db;
         this.ledger = ledger;
+        this.custody = custody;
     }
 
     public record OfflineTransactionRequest(
@@ -71,7 +81,8 @@ public class PosOfflineTransactionEngine {
             long totalAmountPesewas,
             int syncedCount,
             int rejectedCount,
-            List<BatchSyncOutcome> outcomes
+            List<BatchSyncOutcome> outcomes,
+            int heldCount
     ) {}
 
     @Transactional
@@ -86,6 +97,7 @@ public class PosOfflineTransactionEngine {
             throw ApiException.badRequest("invalid_masked_pan",
                     "maskedPan must match 6 digits + 4-9 asterisks + 4 digits (raw PANs are forbidden)");
         }
+        custody.requireCustodial(req.merchantId(), "Offline card authorisation by ELEPAY");
         verifyTerminalOwnership(req.merchantId(), req.terminalId());
 
         // 1. Verify offline floor limit
@@ -214,9 +226,9 @@ public class PosOfflineTransactionEngine {
         List<BatchSyncOutcome> outcomes = new ArrayList<>();
         int synced = 0;
         int rejected = 0;
+        int held = 0;
         long totalAmt = 0L;
-
-        ledger.openSystem(POS_OFFLINE_CLEARING_ACCOUNT, "clearing", Ledger.GHS, true);
+        boolean clearingOpened = false;
 
         for (Object[] row : pendingList) {
             UUID qId = (UUID) row[0];
@@ -226,6 +238,18 @@ public class PosOfflineTransactionEngine {
             String curr = (String) row[4];
 
             totalAmt += amt;
+
+            // Never credit a merchant ledger balance for a non-custodial merchant. The row stays
+            // PENDING_SYNC so nothing is lost: it posts if the merchant is later moved to custodial mode.
+            if (!custody.isCustodial(merchantId)) {
+                held++;
+                outcomes.add(new BatchSyncOutcome(qId, stan, amt, HELD_NON_CUSTODIAL, null));
+                continue;
+            }
+            if (!clearingOpened) {
+                ledger.openSystem(POS_OFFLINE_CLEARING_ACCOUNT, "clearing", Ledger.GHS, true);
+                clearingOpened = true;
+            }
 
             String merchantAccount = Ledger.code("merchant", merchantId, "available", curr);
             ledger.open("merchant", merchantId, "available", curr);
@@ -257,6 +281,6 @@ public class PosOfflineTransactionEngine {
             outcomes.add(new BatchSyncOutcome(qId, stan, amt, "SYNCED", ledgerTxId));
         }
 
-        return new TerminalSyncResult(terminalId, pendingList.size(), totalAmt, synced, rejected, outcomes);
+        return new TerminalSyncResult(terminalId, pendingList.size(), totalAmt, synced, rejected, outcomes, held);
     }
 }

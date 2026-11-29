@@ -2190,6 +2190,18 @@
         },
         "type" : "object"
       },
+      "DeploymentCustody" : {
+        "properties" : {
+          "custodial" : {
+            "type" : "boolean"
+          },
+          "deploymentMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Destination" : {
         "properties" : {
           "accountName" : {
@@ -2745,6 +2757,97 @@
           "transactionId" : {
             "format" : "uuid",
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "EodReconciliation" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "businessDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "declaredTotalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "lines" : {
+            "items" : {
+              "$ref" : "#/components/schemas/EodReconciliationLine"
+            },
+            "type" : "array"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "notes" : {
+            "type" : "string"
+          },
+          "recordedTotalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "revision" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "submittedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "submittedBy" : {
+            "type" : "string"
+          },
+          "tolerancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "varianceTotalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "EodReconciliationLine" : {
+        "properties" : {
+          "declaredPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "recordedCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recordedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "referencedCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "settlementChannel" : {
+            "type" : "string"
+          },
+          "tenderType" : {
+            "type" : "string"
+          },
+          "variancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -4218,6 +4321,37 @@
         },
         "type" : "object"
       },
+      "MerchantCustody" : {
+        "properties" : {
+          "deploymentMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "effectiveMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "storedMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "updatedBy" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "MerchantKillSwitchRequest" : {
         "properties" : {
           "active" : {
@@ -5155,6 +5289,25 @@
           "successRateBps" : {
             "format" : "int32",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "PaymentOptions" : {
+        "properties" : {
+          "custodyMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "tenders" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TenderOption"
+            },
+            "type" : "array"
           }
         },
         "type" : "object"
@@ -6555,6 +6708,37 @@
         "required" : [ "reason", "resolution" ],
         "type" : "object"
       },
+      "ReconciliationRequest" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "businessDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "declared" : {
+            "additionalProperties" : {
+              "format" : "int64",
+              "type" : "integer"
+            },
+            "type" : "object"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "notes" : {
+            "type" : "string"
+          },
+          "tolerancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "RedeemRequest" : {
         "properties" : {
           "points" : {
@@ -7572,6 +7756,17 @@
         "required" : [ "merchantCode" ],
         "type" : "object"
       },
+      "SetMerchantCustodyRequest" : {
+        "properties" : {
+          "mode" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "SettlementBatch" : {
         "properties" : {
           "amount" : {
@@ -8271,6 +8466,24 @@
         },
         "type" : "object"
       },
+      "TenderOption" : {
+        "properties" : {
+          "label" : {
+            "type" : "string"
+          },
+          "requiresReference" : {
+            "type" : "boolean"
+          },
+          "settlementChannel" : {
+            "type" : "string"
+          },
+          "tenderType" : {
+            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "TenderPaymentRequest" : {
         "properties" : {
           "amountPesewas" : {
@@ -8525,6 +8738,198 @@
           }
         },
         "required" : [ "method" ],
+        "type" : "object"
+      },
+      "TractionKitchen" : {
+        "properties" : {
+          "averageFiredToReadySeconds" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "ticketCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionMonth" : {
+        "properties" : {
+          "activeMerchants" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "month" : {
+            "type" : "string"
+          },
+          "paymentCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recordedGmvPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionReconciliationCoverage" : {
+        "properties" : {
+          "matchedDays" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "matchedRecordedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "matchedSharePercent" : {
+            "type" : "number"
+          },
+          "reconciledDays" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "varianceDays" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionReport" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "custodyMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "disclosure" : {
+            "type" : "string"
+          },
+          "from" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "generatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "kitchen" : {
+            "$ref" : "#/components/schemas/TractionKitchen"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "monthly" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TractionMonth"
+            },
+            "type" : "array"
+          },
+          "reconciliation" : {
+            "$ref" : "#/components/schemas/TractionReconciliationCoverage"
+          },
+          "summary" : {
+            "$ref" : "#/components/schemas/TractionSummary"
+          },
+          "tenderMix" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TractionTenderLine"
+            },
+            "type" : "array"
+          },
+          "timezone" : {
+            "type" : "string"
+          },
+          "to" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionSummary" : {
+        "properties" : {
+          "activeBranches" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "activeMerchants" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "activeTerminals" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "averageOrderValuePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "cashPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "elepayCollectedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "externalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "externalReferencedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "paidOrderCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "paymentCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recordedGmvPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "referencedSharePercent" : {
+            "type" : "number"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionTenderLine" : {
+        "properties" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "paymentCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "referencedCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "referencedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "settlementChannel" : {
+            "type" : "string"
+          },
+          "tenderType" : {
+            "type" : "string"
+          }
+        },
         "type" : "object"
       },
       "Transfer" : {
@@ -14777,6 +15182,24 @@
         "tags" : [ "rail-endpoints" ]
       }
     },
+    "/v1/ops/custody-mode" : {
+      "get" : {
+        "operationId" : "deployment",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DeploymentCustody"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "custody-mode-controller" ]
+      }
+    },
     "/v1/ops/customers" : {
       "post" : {
         "operationId" : "enroll",
@@ -16006,6 +16429,68 @@
         "tags" : [ "merchants" ]
       }
     },
+    "/v1/ops/merchants/{merchantId}/custody-mode" : {
+      "get" : {
+        "operationId" : "merchant",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MerchantCustody"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "custody-mode-controller" ]
+      },
+      "put" : {
+        "operationId" : "setMerchant",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SetMerchantCustodyRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MerchantCustody"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "custody-mode-controller" ]
+      }
+    },
     "/v1/ops/metrics/financial" : {
       "get" : {
         "operationId" : "financialMetrics",
@@ -16722,6 +17207,41 @@
           }
         },
         "tags" : [ "reconciliation-service" ]
+      }
+    },
+    "/v1/ops/traction" : {
+      "get" : {
+        "operationId" : "platformTraction",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "from",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TractionReport"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
       }
     },
     "/v1/payroll/employees" : {
@@ -18075,6 +18595,113 @@
         "tags" : [ "pos-controller" ]
       }
     },
+    "/v1/pos/payment-options" : {
+      "get" : {
+        "operationId" : "paymentOptions",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "merchantId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PaymentOptions"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
+      }
+    },
+    "/v1/pos/reconciliations" : {
+      "get" : {
+        "operationId" : "listReconciliations",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "merchantId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "branchId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "from",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/EodReconciliation"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
+      },
+      "post" : {
+        "operationId" : "submitReconciliation",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReconciliationRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/EodReconciliation"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
+      }
+    },
     "/v1/pos/reports/daily" : {
       "get" : {
         "operationId" : "dailyReport",
@@ -18116,6 +18743,57 @@
           }
         },
         "tags" : [ "pos-reporting-controller" ]
+      }
+    },
+    "/v1/pos/reports/traction" : {
+      "get" : {
+        "operationId" : "merchantTraction",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "merchantId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "branchId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "from",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TractionReport"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
       }
     },
     "/v1/pos/settings/{merchantId}" : {

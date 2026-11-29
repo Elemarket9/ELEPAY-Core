@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  allowsElepayTenders,
   ApiError,
   buildKdsTicketPayload,
   buildPosOrderPayload,
@@ -555,5 +556,13 @@ describe("@elepay/mobile-core", () => {
     expect(screenSrc).toContain("refundPayments");
     expect(screenSrc).toContain("initialOrder={order}");
     expect(screenSrc).toContain("onOrderUpdated={setOrder}");
+  });
+});
+
+describe("non-custodial payment options", () => {
+  it("offers ELEPAY-collected tenders only to custodial merchants", () => {
+    expect(allowsElepayTenders(null)).toBe(false);
+    expect(allowsElepayTenders({ merchantId: "m", custodyMode: "NON_CUSTODIAL", tenders: [] })).toBe(false);
+    expect(allowsElepayTenders({ merchantId: "m", custodyMode: "CUSTODIAL", tenders: [] })).toBe(true);
   });
 });

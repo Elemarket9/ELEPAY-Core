@@ -1,5 +1,6 @@
 package com.elepay.merchanttools.pos;
 
+import com.elepay.common.PaymentCustody;
 import com.elepay.identity.Actor;
 import com.elepay.merchanttools.MerchantToolAccess;
 import static com.elepay.merchanttools.MerchantToolAccess.Resource.ORDER;
@@ -20,12 +21,15 @@ public class PosNfcController {
     private final PosDukptKeyManagementService dukptService;
     private final PosNfcPaymentService nfcPaymentService;
     private final PosOrderService orderService;
+    private final PaymentCustody custody;
 
     public PosNfcController(
             MerchantToolAccess access,
             PosDukptKeyManagementService dukptService,
             PosNfcPaymentService nfcPaymentService,
-            PosOrderService orderService) {
+            PosOrderService orderService,
+            PaymentCustody custody) {
+        this.custody = custody;
         this.access = access;
         this.dukptService = dukptService;
         this.nfcPaymentService = nfcPaymentService;
@@ -39,6 +43,8 @@ public class PosNfcController {
             @PathVariable UUID terminalId,
             @RequestBody(required = false) ProvisionDukptRequest req) {
         UUID merchantId = access.manage(TERMINAL, terminalId);
+        // DUKPT keys exist for ELEPAY to read cards itself (acquiring): licensed (custodial) merchants only.
+        custody.requireCustodial(merchantId, "ELEPAY card terminal key provisioning");
         return dukptService.provisionTerminal(terminalId, merchantId, req != null ? req.bdkId() : null);
     }
 

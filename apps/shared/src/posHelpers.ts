@@ -167,6 +167,21 @@ export function catalogItemLabel(r: CatalogRow): string {
   return r.variantName && r.variantName !== "Standard" ? `${r.productName} (${r.variantName})` : r.productName;
 }
 
+/** Server response of GET /v1/pos/payment-options. */
+export interface PaymentOptionsResponse {
+  merchantId: string;
+  custodyMode: "NON_CUSTODIAL" | "CUSTODIAL";
+  tenders: { tenderType: string; label: string; settlementChannel: string; requiresReference: boolean }[];
+}
+
+/**
+ * ELEPAY-collected tenders (ELEPAY MoMo, GhQR, card) are offered only when the server confirms the merchant
+ * is custodial (licensed). Fails closed: no answer yet, an error, or a non-custodial merchant hide them.
+ */
+export function allowsElepayTenders(options: PaymentOptionsResponse | null | undefined): boolean {
+  return options?.custodyMode === "CUSTODIAL";
+}
+
 export function isFeatureNotEnabled(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404 && err.code === "FEATURE_NOT_ENABLED";
 }

@@ -5,6 +5,7 @@ import { safeRedirectUrl } from "../Checkout";
 import { formatMoney, normalizeGhanaPhone, parseMoney } from "../money";
 import { IconBanknote, IconCreditCard, IconExternalLink, IconLandmark, IconQrCode, IconSmartphone } from "../ui/Icons";
 import {
+  allowsElepayTenders,
   isFeatureNotEnabled,
   isPollStatusFailed,
   isTerminalStatusFailed,
@@ -15,6 +16,7 @@ import {
   NormalizedNfcTapResult,
   normalizeNfcTapResult,
   normalizeTenderResult,
+  PaymentOptionsResponse,
   PosOrder,
   TenderInitiation,
   TenderMode,
@@ -179,7 +181,7 @@ interface DigitalCheckoutFallback {
 }
 
 export function PosTenderPanel({
-  merchantId: _merchantId,
+  merchantId,
   terminalId,
   totalPesewas,
   ensureOrder,
@@ -219,6 +221,31 @@ export function PosTenderPanel({
   const pollGenRef = useRef(0);
   const completingRef = useRef(false);
   const usedFallbackRef = useRef(false);
+
+  // Which tenders this merchant may offer. ELEPAY-collected tenders stay hidden until the server
+  // confirms the merchant is custodial (licensed); the server refuses them anyway in non-custodial mode.
+  const [elepayTendersAllowed, setElepayTendersAllowed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setElepayTendersAllowed(false);
+    if (!merchantId) return;
+    api<PaymentOptionsResponse>(`/v1/pos/payment-options?merchantId=${encodeURIComponent(merchantId)}`)
+      .then((options) => {
+        if (!cancelled) setElepayTendersAllowed(allowsElepayTenders(options));
+      })
+      .catch(() => {
+        if (!cancelled) setElepayTendersAllowed(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [merchantId]);
+
+  useEffect(() => {
+    if (!elepayTendersAllowed && (mode === "MOMO" || mode === "GHQR" || mode === "NFC_CARD")) {
+      setMode("CASH");
+    }
+  }, [elepayTendersAllowed, mode]);
 
   useEffect(() => {
     setActiveOrder(externalOrder);
@@ -764,18 +791,22 @@ export function PosTenderPanel({
           <IconLandmark size={17} />
           Bank
         </button>
-        <button type="button" className={mode === "MOMO" ? "active" : ""} onClick={() => { setMode("MOMO"); setError(null); }}>
-          <IconSmartphone size={17} />
-          ELEPAY MoMo
-        </button>
-        <button type="button" className={mode === "GHQR" ? "active" : ""} onClick={() => { setMode("GHQR"); setError(null); }}>
-          <IconQrCode size={17} />
-          ELEPAY GhQR
-        </button>
-        <button type="button" className={mode === "NFC_CARD" ? "active" : ""} onClick={() => { setMode("NFC_CARD"); setError(null); }}>
-          <IconCreditCard size={17} />
-          ELEPAY Card
-        </button>
+        {elepayTendersAllowed && (
+          <>
+            <button type="button" className={mode === "MOMO" ? "active" : ""} onClick={() => { setMode("MOMO"); setError(null); }}>
+              <IconSmartphone size={17} />
+              ELEPAY MoMo
+            </button>
+            <button type="button" className={mode === "GHQR" ? "active" : ""} onClick={() => { setMode("GHQR"); setError(null); }}>
+              <IconQrCode size={17} />
+              ELEPAY GhQR
+            </button>
+            <button type="button" className={mode === "NFC_CARD" ? "active" : ""} onClick={() => { setMode("NFC_CARD"); setError(null); }}>
+              <IconCreditCard size={17} />
+              ELEPAY Card
+            </button>
+          </>
+        )}
       </div>
 
       {error && <p className="notice error" role="alert">{error}</p>}
