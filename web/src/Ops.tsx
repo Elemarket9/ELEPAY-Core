@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, newKey } from "./api";
 import { formatMoney, parseMoney } from "./money";
+import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
 import {
   IconActivity,
   IconAlertTriangle,
@@ -49,7 +50,7 @@ function useOpsPrompt() {
 
 const ALL_TABS = [
   "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Custodian Trust",
-  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health"
+  "Onboarding", "Disputes", "Reconciliation", "Traction", "Exceptions", "System Health"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
 
@@ -62,6 +63,7 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   Onboarding: <IconUserCheck size={15} />,
   Disputes: <IconShieldAlert size={15} />,
   Reconciliation: <IconArrowLeftRight size={15} />,
+  Traction: <IconActivity size={15} />,
   Exceptions: <IconAlertTriangle size={15} />,
   "System Health": <IconActivity size={15} />,
 };
@@ -69,7 +71,7 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
 export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
   if (!perms) return [];
   return ALL_TABS.filter((t) => {
-    if (t === "Overview" || t === "Merchant Controls" || t === "Exceptions" || t === "Disputes" || t === "System Health") return true;
+    if (t === "Overview" || t === "Merchant Controls" || t === "Exceptions" || t === "Disputes" || t === "System Health" || t === "Traction") return true;
     if (t === "Maker-Checker") return perms.canApproveMakerChecker || perms.canFreezeRisk || perms.canManageFinance;
     if (t === "Kill Switches") return perms.canFreezeRisk;
     if (t === "Custodian Trust" || t === "Reconciliation") return perms.canManageFinance || perms.canApproveMakerChecker;
@@ -205,13 +207,14 @@ export function OpsConsole() {
                   </div>
                 </div>
               )}
+              <DeploymentCustodyBanner />
               {bannerError && <p className="notice error" role="alert">{bannerError}</p>}
               {bannerMsg && <p className="notice ok">{bannerMsg}</p>}
 
               {tabs.includes(tab) && (
                 <>
                   {tab === "Overview" && <Overview canManageFinance={me.permissions.canManageFinance ?? false} />}
-                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} />}
+                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} isOpsAdmin={me.roles.includes("ops_admin")} />}
                   {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} />}
                   {tab === "Kill Switches" && <KillSwitches />}
                   {tab === "Custodian Trust" && <CustodianTrust canManageFinance={me.permissions.canManageFinance ?? false} />}
@@ -225,6 +228,7 @@ export function OpsConsole() {
                     />
                   )}
                   {tab === "Reconciliation" && <Reconciliation />}
+                  {tab === "Traction" && <TractionReportView platform />}
                 </>
               )}
             </section>
@@ -1909,7 +1913,7 @@ interface MerchantControlsData {
   terminals: { id: string; serial_number: string; model: string; status: string }[];
 }
 
-function MerchantControls({ perms }: { perms: OpsPermissions | null }) {
+function MerchantControls({ perms, isOpsAdmin = false }: { perms: OpsPermissions | null; isOpsAdmin?: boolean }) {
   const askPrompt = useOpsPrompt();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MerchantSearchRow[]>([]);
@@ -2073,6 +2077,8 @@ function MerchantControls({ perms }: { perms: OpsPermissions | null }) {
               </button>
             </div>
           </div>
+
+          <MerchantCustodyPanel merchantId={selected.merchant.id} canEdit={isOpsAdmin} askReason={askPrompt} />
 
           <div className="kpi-grid" style={{ marginTop: "1rem" }}>
             {selected.balances.map((b) => (

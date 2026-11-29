@@ -4,10 +4,6 @@
 
 ELEPAY is a Ghana-first payment processing and wallet platform built around a dedicated financial ledger. It supports domestic collections and payouts, multi-merchant checkout, wallet transfers, refunds, disputes, settlement and foreign exchange conversion for merchant collections.
 
-## Launch mode: non-custodial POS + KDS
-
-ELEPAY launches as restaurant software (`SPRING_PROFILES_ACTIVE=prod,pos-saas`). Restaurants take cash or use their own MoMo number, card machine or bank account; ELEPAY records each sale with its reference and never collects or holds funds. Production defaults to `ELEPAY_PAYMENT_CUSTODY_MODE=NON_CUSTODIAL`. The custodial capabilities below stay in the codebase and are refused at startup and at runtime until a licensed deployment sets `CUSTODIAL`. See the [non-custodial launch guide](docs/pos-saas-launch.md).
-
 ## Platform capabilities
 
 | Capability | Description |
@@ -99,7 +95,6 @@ For production deployments, use the `prod` profile, approved provider credential
 | [Payouts API](docs/payouts-api.md) | Domestic disbursements |
 | [FX API](docs/fx-api.md) | Foreign exchange operations |
 | [USSD](docs/ussd.md) | USSD integration |
-| [Non-custodial launch](docs/pos-saas-launch.md) | POS + KDS profile, custody mode, traction and end-of-day reconciliation |
 | [Configuration](docs/configuration.md) | Application configuration |
 | [Operator runbooks](docs/runbooks/README.md) | Operational procedures |
 | [Security operations](docs/security-operations.md) | Security controls and deployment guidance |
