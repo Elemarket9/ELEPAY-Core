@@ -116,7 +116,7 @@ export function PosTerminalBar({
           location: null,
           latitude: null,
           longitude: null,
-          connectionType: "WIFI",
+          connectionType: "NETWORK",
           manufacturer: "ELEPAY",
           manufactureYear: 2026,
           deviceName: deviceName.trim() || serialNumber.trim(),

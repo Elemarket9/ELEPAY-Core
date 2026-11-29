@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { ApiError, colors, DeviceCredential, ElepayClient, radius, spacing } from "@elepay/mobile-core";
+import { ApiError, colors, DeviceCredential, ElepayClient, radius, serverUrlProblem, spacing } from "@elepay/mobile-core";
 
 interface Props {
   initialBaseUrl: string;
@@ -28,8 +28,9 @@ export function PairDeviceScreen({ initialBaseUrl, onPaired }: Props) {
   async function handlePair() {
     if (busy) return;
     const cleanUrl = baseUrl.trim();
-    if (!cleanUrl) {
-      setError("Enter the ELEPAY server URL.");
+    const urlProblem = serverUrlProblem(cleanUrl, __DEV__);
+    if (urlProblem) {
+      setError(urlProblem);
       return;
     }
     if (!/^\d{6}$/.test(merchantCode.trim())) {

@@ -36,6 +36,12 @@ public class PosCartService {
             String cartPayloadJson,
             long totalPesewas
     ) {
+        if (cartPayloadJson == null || cartPayloadJson.isBlank()) {
+            throw com.elepay.common.ApiException.badRequest("cart_payload_required", "Held cart payload is required");
+        }
+        if (totalPesewas < 0) {
+            throw com.elepay.common.ApiException.badRequest("invalid_amount", "Held cart total cannot be negative");
+        }
         UUID id = UUID.randomUUID();
         db.sql("""
             INSERT INTO pos_cart_held (

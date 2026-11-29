@@ -4,7 +4,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { StatusBar } from "expo-status-bar";
-import { colors, DeviceCredential, ElepayClient } from "@elepay/mobile-core";
+import { colors, defaultServerUrl, DeviceCredential, ElepayClient } from "@elepay/mobile-core";
 import { PairDeviceScreen } from "./src/screens/PairDeviceScreen";
 import { KdsSetup, StationSelectScreen } from "./src/screens/StationSelectScreen";
 import { KitchenBoardScreen } from "./src/screens/KitchenBoardScreen";
@@ -12,7 +12,7 @@ import { KitchenBoardScreen } from "./src/screens/KitchenBoardScreen";
 const KEY_URL = "elepay_kds_base_url";
 const KEY_DEVICE = "elepay_kds_device";
 const KEY_SETUP = "elepay_kds_setup";
-const DEFAULT_URL = Platform.OS === "android" ? "http://10.0.2.2:8080" : "http://localhost:8080";
+const DEFAULT_URL = defaultServerUrl(Platform.OS, __DEV__, process.env.EXPO_PUBLIC_ELEPAY_API_URL);
 
 export default function App() {
   const [booted, setBooted] = useState(false);

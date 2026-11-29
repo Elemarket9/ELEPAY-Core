@@ -27,10 +27,10 @@ public class DeviceEvents {
     @Transactional
     public Event record(UUID terminalId, UUID virtualDeviceId, String deviceId, String health, String status,
                         String description, OffsetDateTime occurredAt) {
-        if (!HEALTH.contains(health)) {
+        if (health == null || !HEALTH.contains(health)) {
             throw com.elepay.common.ApiException.badRequest("invalid_health", "deviceHealth must be OPERATIONAL, FAILED or IMPAIRED");
         }
-        if (!STATUS.contains(status)) {
+        if (status == null || !STATUS.contains(status)) {
             throw com.elepay.common.ApiException.badRequest("invalid_status", "deviceStatus is not an Emtech status");
         }
         UUID id = UUID.randomUUID();

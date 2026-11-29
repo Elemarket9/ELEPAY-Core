@@ -221,6 +221,14 @@ public class KdsService {
                 }
             }
         }
+        if (orderId != null) {
+            String orderStatus = db.sql("SELECT status FROM pos_order WHERE id = :id")
+                    .param("id", orderId).query(String.class).optional().orElse(null);
+            if ("VOIDED".equals(orderStatus)) {
+                // A voided order's open tickets are cancelled; nothing new may reach the kitchen for it.
+                throw ApiException.conflict("order_voided", "Order is voided; nothing can be sent to the kitchen");
+            }
+        }
         if (clientRef != null) {
             Optional<KdsTicket> existing = findByClientRef(merchantId, clientRef);
             if (existing.isPresent()) return existing.get();

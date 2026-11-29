@@ -26,4 +26,17 @@ npm run start:kds       # Kitchen Display (KDS)
 npm run start:merchant  # ELEPAY Merchant App
 ```
 
-The apps connect directly to live ELEPAY backend APIs (no client-side mock data). Point the Server URL on the sign-in/pairing screen to your local (`http://10.0.2.2:8080` on Android emulator, `http://localhost:8080` on iOS simulator) or staging/production ELEPAY API server.
+The apps connect directly to live ELEPAY backend APIs (no client-side mock data).
+
+### Production builds
+
+Set the API address at build time; a fresh install starts with it and staff never have to type it:
+
+```bash
+EXPO_PUBLIC_ELEPAY_API_URL=https://<your-production-api-host> eas build --profile production
+```
+
+Release builds accept only `https://` server URLs (no embedded credentials, query string or fragment), so tokens,
+cashier PINs and kitchen signing secrets never travel in clear text. Development builds (`__DEV__`) default to the
+local emulator address and also allow plain `http://` to `localhost`, `127.0.0.1` or `10.0.2.2`.
+If `EXPO_PUBLIC_ELEPAY_API_URL` is not set, release builds start with an empty server field. Point the Server URL on the sign-in/pairing screen to your local (`http://10.0.2.2:8080` on Android emulator, `http://localhost:8080` on iOS simulator) or staging/production ELEPAY API server.

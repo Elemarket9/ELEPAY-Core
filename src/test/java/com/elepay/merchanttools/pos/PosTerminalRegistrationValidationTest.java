@@ -16,6 +16,9 @@ class PosTerminalRegistrationValidationTest {
         assertThat(PosTerminalService.connectionType("network")).isEqualTo("NETWORK");
         assertThat(PosTerminalService.connectionType(" wireless-phone ")).isEqualTo("WIRELESS_PHONE");
         assertThat(PosTerminalService.connectionType("Wired phone")).isEqualTo("WIRED_PHONE");
+        assertThat(PosTerminalService.connectionType("WIFI")).isEqualTo("NETWORK");
+        assertThat(PosTerminalService.connectionType("ethernet")).isEqualTo("NETWORK");
+        assertThat(PosTerminalService.connectionType("mobile data")).isEqualTo("WIRELESS_PHONE");
         assertThat(PosTerminalService.connectionType(null)).isNull();
         assertThat(PosTerminalService.connectionType("  ")).isNull();
     }
@@ -23,7 +26,7 @@ class PosTerminalRegistrationValidationTest {
     @Test
     @DisplayName("Unknown connection types are rejected with invalid_connection_type")
     void unknownConnectionTypeRejected() {
-        assertThatThrownBy(() -> PosTerminalService.connectionType("WIFI"))
+        assertThatThrownBy(() -> PosTerminalService.connectionType("CARRIER_PIGEON"))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("NETWORK, WIRED_PHONE or WIRELESS_PHONE");
     }
