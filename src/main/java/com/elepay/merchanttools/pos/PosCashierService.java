@@ -346,7 +346,7 @@ public class PosCashierService {
                 cash_discrepancy_pesewas = :discrepancy,
                 status = 'CLOSED',
                 shift_end = now(),
-                notes = CASE WHEN :notes IS NOT NULL THEN :notes ELSE notes END
+                notes = COALESCE(CAST(:notes AS text), notes)
             WHERE id = :id
             """)
             .param("closing", countedClosingCashPesewas)

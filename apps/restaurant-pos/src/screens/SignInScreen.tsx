@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { colors, ElepayClient, radius, spacing } from "@elepay/mobile-core";
+import { colors, ElepayClient, radius, serverUrlProblem, spacing } from "@elepay/mobile-core";
 
 interface Props {
   initialBaseUrl: string;
@@ -43,8 +43,9 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
 
   async function submit() {
     const cleanUrl = baseUrl.trim();
-    if (!cleanUrl) {
-      setError("Enter your ELEPAY server URL.");
+    const urlProblem = serverUrlProblem(cleanUrl, __DEV__);
+    if (urlProblem) {
+      setError(urlProblem);
       return;
     }
     setBusy(true);

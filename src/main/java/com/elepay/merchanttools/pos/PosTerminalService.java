@@ -58,10 +58,16 @@ public class PosTerminalService {
     /** Values accepted by the pos_terminal connection_type check constraint (V52). */
     static final java.util.Set<String> CONNECTION_TYPES = java.util.Set.of("NETWORK", "WIRED_PHONE", "WIRELESS_PHONE");
 
+    /** Everyday labels sent by dashboards and older clients, mapped to the regulatory taxonomy. */
+    static final java.util.Map<String, String> CONNECTION_ALIASES = java.util.Map.of(
+            "WIFI", "NETWORK", "WI_FI", "NETWORK", "ETHERNET", "NETWORK", "LAN", "NETWORK", "INTERNET", "NETWORK",
+            "GSM", "WIRELESS_PHONE", "MOBILE_DATA", "WIRELESS_PHONE", "CELLULAR", "WIRELESS_PHONE", "DIAL_UP", "WIRED_PHONE");
+
     /** Normalizes and validates a connection type so bad input is a 400, not a constraint-violation 409. */
     static String connectionType(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String value = raw.trim().toUpperCase(java.util.Locale.ROOT).replace('-', '_').replace(' ', '_');
+        value = CONNECTION_ALIASES.getOrDefault(value, value);
         if (!CONNECTION_TYPES.contains(value)) {
             throw ApiException.badRequest("invalid_connection_type",
                     "Connection type must be one of NETWORK, WIRED_PHONE or WIRELESS_PHONE");
@@ -144,6 +150,10 @@ public class PosTerminalService {
     @Transactional
     public RegisteredTerminal registerTerminalWithPairingCode(UUID merchantId, UUID branchId, String serialNumber,
                                                               String model, RegulatoryProfile profile) {
+        if (serialNumber == null || serialNumber.isBlank()) {
+            throw ApiException.badRequest("invalid_serial", "Terminal serial number is required");
+        }
+        if (model == null || model.isBlank()) model = "UNSPECIFIED";
         UUID id = UUID.randomUUID();
         String pairingCode = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
         String pairingCodeHash = hashPairingCode(merchantId, pairingCode);
@@ -181,7 +191,7 @@ public class PosTerminalService {
             .param("secretKey", secretKey)
             .param("city", place == null ? null : place.city())
             .param("region", place == null ? null : place.region())
-            .param("country", place == null ? "GH" : place.country())
+            .param("country", place == null || place.country() == null || place.country().isBlank() ? "GH" : place.country())
             .param("address", profile == null ? null : profile.address())
             .param("location", profile == null ? null : profile.location())
             .param("lat", lat)

@@ -3,7 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 import { StatusBar } from "expo-status-bar";
-import { colors, ElepayClient, MerchantView, radius, spacing } from "@elepay/mobile-core";
+import { colors, defaultServerUrl, ElepayClient, MerchantView, radius, spacing } from "@elepay/mobile-core";
 import { SignInScreen } from "./src/screens/SignInScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { SalesScreen } from "./src/screens/SalesScreen";
@@ -12,7 +12,7 @@ import { WithdrawScreen } from "./src/screens/WithdrawScreen";
 
 const KEY_URL = "elepay_merchant_base_url";
 const KEY_TOKEN = "elepay_merchant_token";
-const DEFAULT_URL = Platform.OS === "android" ? "http://10.0.2.2:8080" : "http://localhost:8080";
+const DEFAULT_URL = defaultServerUrl(Platform.OS, __DEV__, process.env.EXPO_PUBLIC_ELEPAY_API_URL);
 
 type Tab = "home" | "sales" | "collect" | "withdraw";
 
