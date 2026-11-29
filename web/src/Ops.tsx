@@ -50,7 +50,7 @@ function useOpsPrompt() {
 
 const ALL_TABS = [
   "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Custodian Trust",
-  "Onboarding", "Disputes", "Reconciliation", "Traction", "Exceptions", "System Health"
+  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
 
@@ -63,7 +63,6 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   Onboarding: <IconUserCheck size={15} />,
   Disputes: <IconShieldAlert size={15} />,
   Reconciliation: <IconArrowLeftRight size={15} />,
-  Traction: <IconActivity size={15} />,
   Exceptions: <IconAlertTriangle size={15} />,
   "System Health": <IconActivity size={15} />,
 };
@@ -71,7 +70,7 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
 export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
   if (!perms) return [];
   return ALL_TABS.filter((t) => {
-    if (t === "Overview" || t === "Merchant Controls" || t === "Exceptions" || t === "Disputes" || t === "System Health" || t === "Traction") return true;
+    if (t === "Overview" || t === "Merchant Controls" || t === "Exceptions" || t === "Disputes" || t === "System Health") return true;
     if (t === "Maker-Checker") return perms.canApproveMakerChecker || perms.canFreezeRisk || perms.canManageFinance;
     if (t === "Kill Switches") return perms.canFreezeRisk;
     if (t === "Custodian Trust" || t === "Reconciliation") return perms.canManageFinance || perms.canApproveMakerChecker;
@@ -213,7 +212,14 @@ export function OpsConsole() {
 
               {tabs.includes(tab) && (
                 <>
-                  {tab === "Overview" && <Overview canManageFinance={me.permissions.canManageFinance ?? false} />}
+                  {tab === "Overview" && (
+                    <>
+                      <Overview canManageFinance={me.permissions.canManageFinance ?? false} />
+                      <div style={{ marginTop: "1.25rem" }}>
+                        <TractionReportView platform />
+                      </div>
+                    </>
+                  )}
                   {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} isOpsAdmin={me.roles.includes("ops_admin")} />}
                   {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} />}
                   {tab === "Kill Switches" && <KillSwitches />}
@@ -228,7 +234,6 @@ export function OpsConsole() {
                     />
                   )}
                   {tab === "Reconciliation" && <Reconciliation />}
-                  {tab === "Traction" && <TractionReportView platform />}
                 </>
               )}
             </section>
