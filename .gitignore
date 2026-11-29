@@ -14,3 +14,9 @@ __pycache__/
 # Teamwork agent metadata
 /.agents/
 scripts/kds_pos_audit/target/
+
+# Firebase credentials must come from the secret manager, never the repository
+google-services.json
+GoogleService-Info.plist
+*firebase-adminsdk*.json
+*service-account*.json
