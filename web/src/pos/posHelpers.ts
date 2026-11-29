@@ -245,6 +245,26 @@ export interface HeldCartPayload {
   tableId: string | null;
 }
 
+/** Server response of GET /v1/pos/payment-options. */
+export interface PaymentOptionsResponse {
+  merchantId: string;
+  custodyMode: "NON_CUSTODIAL" | "CUSTODIAL";
+  tenders: { tenderType: string; label: string; settlementChannel: string; requiresReference: boolean }[];
+}
+
+/**
+ * ELEPAY-collected tenders (ELEPAY MoMo, GhQR, card) are shown only when the server confirms the merchant is
+ * custodial. Fails closed: no answer yet, an error, or a non-custodial merchant all hide them.
+ */
+export function allowsElepayTenders(options: PaymentOptionsResponse | null | undefined): boolean {
+  return options?.custodyMode === "CUSTODIAL";
+}
+
+/** True when the server refused a payment because ELEPAY runs non-custodially for this merchant. */
+export function isCustodialModeRequired(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "custodial_mode_required";
+}
+
 export function isFeatureNotEnabled(err: unknown): boolean {
   return err instanceof ApiError && err.code === "FEATURE_NOT_ENABLED";
 }

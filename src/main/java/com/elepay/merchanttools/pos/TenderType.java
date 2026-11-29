@@ -27,6 +27,16 @@ public enum TenderType {
         return this == CASH || isExternalRecorded();
     }
 
+    /** True for tenders that collect funds through ELEPAY (checkout, rails, wallet): licensed deployments only. */
+    public boolean requiresCustody() {
+        return !isDirectPosTender();
+    }
+
+    /** True when the cashier must enter the processor's reference (MoMo transaction ID, card slip number...). */
+    public boolean requiresReference() {
+        return isExternalRecorded();
+    }
+
     public String displayLabel() {
         return switch (this) {
             case CASH -> "Cash";

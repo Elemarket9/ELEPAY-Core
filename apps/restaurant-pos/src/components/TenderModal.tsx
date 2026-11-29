@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import {
+  allowsElepayTenders,
   ApiError,
   colors,
   ElepayClient,
@@ -24,6 +25,7 @@ import {
   normalizeGhanaPhone,
   normalizeTenderResult,
   parseMoney,
+  PaymentOptionsResponse,
   PosOrder,
   PosOrderItem,
   radius,
@@ -131,6 +133,7 @@ export function TenderModal({
   visible,
   onClose,
   client,
+  merchantId,
   totalPesewas,
   ensureOrder,
   onOrderPaid,
@@ -185,6 +188,32 @@ export function TenderModal({
   }, []);
 
   useEffect(() => () => stopPolling(), [stopPolling]);
+
+  // ELEPAY-collected tenders stay hidden until the server confirms this merchant is custodial (licensed).
+  // In non-custodial mode the server refuses them anyway; cash and the restaurant's own rails remain.
+  const [elepayTendersAllowed, setElepayTendersAllowed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setElepayTendersAllowed(false);
+    if (!visible || !merchantId) return;
+    client
+      .call<PaymentOptionsResponse>(`/v1/pos/payment-options?merchantId=${encodeURIComponent(merchantId)}`)
+      .then((options) => {
+        if (!cancelled) setElepayTendersAllowed(allowsElepayTenders(options));
+      })
+      .catch(() => {
+        if (!cancelled) setElepayTendersAllowed(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, merchantId, visible]);
+
+  useEffect(() => {
+    if (!elepayTendersAllowed && (mode === "MOMO" || mode === "GHQR" || mode === "CARD")) {
+      setMode("CASH");
+    }
+  }, [elepayTendersAllowed, mode]);
 
   useEffect(() => {
     if (visible) {
@@ -953,7 +982,7 @@ export function TenderModal({
                   ["GHQR", "ELEPAY GhQR"],
                   ["CARD", "ELEPAY Card"],
                 ] as const
-              ).map(([k, label]) => (
+              ).filter(([k]) => elepayTendersAllowed || (k !== "MOMO" && k !== "GHQR" && k !== "CARD")).map(([k, label]) => (
                 <Pressable
                   key={k}
                   style={[styles.modeBtn, mode === k && styles.modeBtnActive]}

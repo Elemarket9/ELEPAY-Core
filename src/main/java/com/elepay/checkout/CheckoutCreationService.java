@@ -6,6 +6,7 @@ import com.elepay.checkout.CheckoutService.Checkout;
 import com.elepay.checkout.CheckoutService.FeeRule;
 import com.elepay.checkout.CheckoutService.FeeSchedule;
 import com.elepay.common.ApiException;
+import com.elepay.common.PaymentCustody;
 import com.elepay.common.Audit;
 import com.elepay.common.References;
 import com.elepay.merchant.MerchantAccess;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 class CheckoutCreationService {
+    private final PaymentCustody custody;
     private final JdbcClient db;
     private final MerchantAccess merchants;
     private final Outbox outbox;
@@ -31,7 +33,8 @@ class CheckoutCreationService {
 
     CheckoutCreationService(JdbcClient db, MerchantAccess merchants, Outbox outbox, Audit audit,
                             CheckoutConfigService config, CheckoutStore store,
-                            CrossCellGuard crossCellGuard) {
+                            CrossCellGuard crossCellGuard, PaymentCustody custody) {
+        this.custody = custody;
         this.db = db;
         this.merchants = merchants;
         this.outbox = outbox;
@@ -69,6 +72,15 @@ class CheckoutCreationService {
         if (orderReference != null && db.sql("SELECT count(*) FROM checkout WHERE collector_id = :m AND order_reference = :o")
                 .param("m", collectorId).param("o", orderReference).query(Long.class).single() > 0) {
             throw ApiException.conflict("order_exists", "A payment order already exists for this order reference");
+        }
+        // An ELEPAY checkout collects funds into ELEPAY's ledger: never for a non-custodial merchant.
+        custody.requireCustodial(collectorId, "ELEPAY checkout");
+        if (requested != null) {
+            for (AllocationRequest a : requested) {
+                if (a != null && a.merchantId() != null && !a.merchantId().equals(collectorId)) {
+                    custody.requireCustodial(a.merchantId(), "ELEPAY checkout allocation");
+                }
+            }
         }
         var collector = merchants.find(collectorId).orElseThrow();
         if (!collector.status().equals("active")) throw ApiException.conflict("merchant_not_active", "Merchant is not active");

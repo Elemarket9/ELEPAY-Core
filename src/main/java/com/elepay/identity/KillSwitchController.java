@@ -171,6 +171,12 @@ public class KillSwitchController {
             // Re-enabling a killed module is an ops_admin action regardless of dual-control mode,
             // matching global/merchant unfreeze.
             actor.requireOpsAdmin();
+            // Refuse before any dual-control proposal is recorded: it could never be applied.
+            if (killSwitchService.isLockedOffByCustody(moduleKey)) {
+                throw ApiException.conflict(com.elepay.common.PaymentCustody.ERROR_CODE,
+                        "Module '" + moduleKey + "' moves or holds customer funds and cannot be enabled in a "
+                                + "non-custodial deployment");
+            }
             if (!killSwitchService.isModuleLoadedForKillSwitch(moduleKey)) {
                 throw ApiException.conflict("module_not_loaded",
                         "Module '" + moduleKey + "' is not loaded in this deployment's application context and cannot be enabled at runtime");

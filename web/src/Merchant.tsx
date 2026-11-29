@@ -20,10 +20,13 @@ import {
   type LiveOrderPage,
   type LiveOrderSummary,
 } from "./pos/reportingHelpers";
+import { EndOfDayReconciliation, NonCustodialNotice, TractionReportView, useCustodyMode } from "./pos/LaunchViews";
 import {
+  IconActivity,
   IconArrowLeftRight,
   IconBook,
   IconCheck,
+  IconCheckCircle,
   IconChefHat,
   IconClock,
   IconCopy,
@@ -74,7 +77,7 @@ function isDestinationReady(d: Destination): boolean {
 }
 
 const TABS = [
-  "Overview", "POS Register", "Orders & Receipts", "Inventory & Stock", "Restaurant & KDS",
+  "Overview", "POS Register", "Orders & Receipts", "End of Day", "Traction", "Inventory & Stock", "Restaurant & KDS",
   "Invoices & Quotes", "Payroll & Employees", "Customers & Loyalty", "Business Accounting",
   "Transactions", "Settlements", "Refunds", "Disputes", "Payouts", "Collect"
 ] as const;
@@ -95,6 +98,8 @@ const NAV_GROUPS: { label: string; items: { tab: MerchantTab; icon: ReactNode }[
       { tab: "POS Register", icon: <IconMonitor size={15} /> },
       { tab: "Restaurant & KDS", icon: <IconUtensils size={15} /> },
       { tab: "Orders & Receipts", icon: <IconReceipt size={15} /> },
+      { tab: "End of Day", icon: <IconCheckCircle size={15} /> },
+      { tab: "Traction", icon: <IconActivity size={15} /> },
     ],
   },
   {
@@ -119,6 +124,14 @@ const NAV_GROUPS: { label: string; items: { tab: MerchantTab; icon: ReactNode }[
   },
 ];
 
+/**
+ * Screens that only exist when ELEPAY collects and holds the merchant's funds (licensed, custodial).
+ * A non-custodial restaurant is paid directly, so ELEPAY has no balance, settlement or payout for it.
+ */
+const CUSTODIAL_TABS: ReadonlySet<MerchantTab> = new Set<MerchantTab>([
+  "Collect", "Transactions", "Settlements", "Payouts", "Refunds", "Disputes",
+]);
+
 /** Merchant BackOffice & Business Management Dashboard */
 export function MerchantDashboard() {
   const [merchants, setMerchants] = useState<MerchantView[]>([]);
@@ -136,6 +149,15 @@ export function MerchantDashboard() {
   }, []);
 
   const merchant = merchants.find((m) => m.id === current);
+  const custodyMode = useCustodyMode(merchant?.id ?? null);
+  const custodial = custodyMode !== "NON_CUSTODIAL";
+  const navGroups = NAV_GROUPS
+    .map((g) => ({ ...g, items: g.items.filter((i) => custodial || !CUSTODIAL_TABS.has(i.tab)) }))
+    .filter((g) => g.items.length > 0);
+
+  useEffect(() => {
+    if (!custodial && CUSTODIAL_TABS.has(tab)) setTab("Overview");
+  }, [custodial, tab]);
 
   function copyMerchantCode(code: string) {
     void navigator.clipboard?.writeText(code).then(() => {
@@ -189,7 +211,7 @@ export function MerchantDashboard() {
               )}
             </div>
 
-            {NAV_GROUPS.map((group) => (
+            {navGroups.map((group) => (
               <div key={group.label} className="sidebar-group">
                 <div className="sidebar-group-label">{group.label}</div>
                 <nav className="sidebar-nav">
@@ -223,7 +245,7 @@ export function MerchantDashboard() {
                     <IconMonitor size={14} /> Open POS
                   </button>
                 )}
-                {tab !== "Collect" && (
+                {tab !== "Collect" && custodial && (
                   <button type="button" className="small" onClick={() => setTab("Collect")}>
                     <IconQrCode size={14} /> Collect Payment
                   </button>
@@ -231,21 +253,23 @@ export function MerchantDashboard() {
               </div>
             </div>
 
-            {tab === "Overview" && <Overview id={merchant.id} onNavigate={setTab} />}
+            {tab === "Overview" && <Overview id={merchant.id} custodial={custodial} onNavigate={setTab} />}
             {tab === "POS Register" && <PosRegister merchant={merchant} />}
             {tab === "Orders & Receipts" && <OrdersAndReceipts merchantId={merchant.id} />}
+            {tab === "End of Day" && <EndOfDayReconciliation merchantId={merchant.id} />}
+            {tab === "Traction" && <TractionReportView merchantId={merchant.id} />}
             {tab === "Inventory & Stock" && <InventoryAndStock merchantId={merchant.id} />}
             {tab === "Restaurant & KDS" && <RestaurantAndKds merchantId={merchant.id} />}
             {tab === "Invoices & Quotes" && <InvoicesAndQuotes merchantId={merchant.id} />}
             {tab === "Payroll & Employees" && <PayrollAndEmployees merchantId={merchant.id} />}
             {tab === "Customers & Loyalty" && <CustomersAndLoyalty merchantId={merchant.id} />}
             {tab === "Business Accounting" && <BusinessAccounting merchantId={merchant.id} />}
-            {tab === "Transactions" && <Transactions id={merchant.id} />}
-            {tab === "Settlements" && <Rows id={merchant.id} path="settlements" columns={["reference", "amount", "lines", "createdAt"]} />}
-            {tab === "Refunds" && <MerchantRefunds id={merchant.id} />}
-            {tab === "Disputes" && <Rows id={merchant.id} path="disputes" columns={["checkout", "line", "amount", "reason", "status"]} />}
-            {tab === "Payouts" && <Payouts id={merchant.id} />}
-            {tab === "Collect" && <Collect merchant={merchant} />}
+            {custodial && tab === "Transactions" && <Transactions id={merchant.id} />}
+            {custodial && tab === "Settlements" && <Rows id={merchant.id} path="settlements" columns={["reference", "amount", "lines", "createdAt"]} />}
+            {custodial && tab === "Refunds" && <MerchantRefunds id={merchant.id} />}
+            {custodial && tab === "Disputes" && <Rows id={merchant.id} path="disputes" columns={["checkout", "line", "amount", "reason", "status"]} />}
+            {custodial && tab === "Payouts" && <Payouts id={merchant.id} />}
+            {custodial && tab === "Collect" && <Collect merchant={merchant} />}
           </section>
         </div>
       )}
@@ -883,20 +907,24 @@ function KitchenSetup({ merchantId }: { merchantId: string }) {
 // Merchant Views (Overview, Transactions, Rows, Payouts, Collect)
 // -------------------------------------------------------------------------------------------------
 
-function Overview({ id, onNavigate }: { id: string; onNavigate: (tab: MerchantTab) => void }) {
+function Overview({ id, custodial, onNavigate }: { id: string; custodial: boolean; onNavigate: (tab: MerchantTab) => void }) {
   const [b, setB] = useState<Balances | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     setErr(null);
+    setB(null);
+    // Non-custodial merchants have no ELEPAY balance: their money goes straight to them.
+    if (!custodial) return;
     api<Balances>(`/v1/merchants/${id}/balances`)
       .then(setB)
       .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
-  }, [id]);
+  }, [id, custodial]);
 
   return (
     <>
-      {err && <p className="notice error" role="alert">{err}</p>}
-      {!b && !err && <p className="muted">Loading balances…</p>}
+      {!custodial && <NonCustodialNotice />}
+      {custodial && err && <p className="notice error" role="alert">{err}</p>}
+      {custodial && !b && !err && <p className="muted">Loading balances…</p>}
       {b && (
         <div className="kpi-grid">
           <div className="kpi-card primary">
@@ -928,12 +956,20 @@ function Overview({ id, onNavigate }: { id: string; onNavigate: (tab: MerchantTa
           <button type="button" className="secondary" onClick={() => onNavigate("Orders & Receipts")}>
             <IconReceipt size={15} /> Live Orders
           </button>
-          <button type="button" className="secondary" onClick={() => onNavigate("Collect")}>
-            <IconQrCode size={15} /> Create Payment Link
-          </button>
-          <button type="button" className="secondary" onClick={() => onNavigate("Payouts")}>
-            <IconSend size={15} /> Request Withdrawal
-          </button>
+          {custodial ? (
+            <>
+              <button type="button" className="secondary" onClick={() => onNavigate("Collect")}>
+                <IconQrCode size={15} /> Create Payment Link
+              </button>
+              <button type="button" className="secondary" onClick={() => onNavigate("Payouts")}>
+                <IconSend size={15} /> Request Withdrawal
+              </button>
+            </>
+          ) : (
+            <button type="button" className="secondary" onClick={() => onNavigate("End of Day")}>
+              <IconCheckCircle size={15} /> Check Today&apos;s Takings
+            </button>
+          )}
           <button type="button" className="secondary" onClick={() => onNavigate("Restaurant & KDS")}>
             <IconChefHat size={15} /> Floor Plan &amp; KDS
           </button>

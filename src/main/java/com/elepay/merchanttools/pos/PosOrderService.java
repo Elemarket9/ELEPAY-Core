@@ -2,6 +2,7 @@ package com.elepay.merchanttools.pos;
 
 import com.elepay.checkout.PosCheckoutGateway;
 import com.elepay.common.ApiException;
+import com.elepay.common.PaymentCustody;
 import com.elepay.common.OpsQueue;
 import com.elepay.common.References;
 import com.elepay.merchant.MerchantAccess;
@@ -39,6 +40,7 @@ public class PosOrderService {
     private static final Set<String> MOMO_NETWORKS = Set.of("mtn", "telecel", "airteltigo");
     private static final Set<String> PAYABLE_STATUSES = Set.of("PENDING", "PARTIAL");
 
+    private final PaymentCustody custody;
     private final JdbcClient db;
     private final StockService stockService;
     private final PosCashierService cashierService;
@@ -64,7 +66,9 @@ public class PosOrderService {
                            ObjectProvider<PosReceiptService> receiptServiceProvider,
                            MerchantAccess merchants,
                            ObjectMapper json,
-                           PlatformTransactionManager tm) {
+                           PlatformTransactionManager tm,
+                           PaymentCustody custody) {
+        this.custody = custody;
         this.db = db;
         this.stockService = stockService;
         this.cashierService = cashierService;
@@ -738,6 +742,7 @@ public class PosOrderService {
             return new DigitalCheckout(l.id(), orderId, l.checkoutRef(), l.amount(), l.status(), checkout.payUrl(l.checkoutRef()));
         }
         requirePayable(order);
+        custody.requireCustodial(order.merchantId(), "ELEPAY digital checkout");
         long amount = Math.subtractExact(order.totalPesewas(), order.paidPesewas());
         if (amount <= 0)
             throw ApiException.conflict("order_paid", "Order already paid");
@@ -891,6 +896,9 @@ public class PosOrderService {
             return new TenderResult(orderId, updated.status(), req.tenderType(), amount,
                     null, null, null, "paid", null, null, null, prompt, updated);
         }
+
+        // Everything past this point collects through ELEPAY (checkout + rail): licensed deployments only.
+        custody.requireCustodial(order.merchantId(), req.tenderType().displayLabel());
 
         if (amount > effectiveRemaining) {
             throw ApiException.badRequest("amount_exceeds_balance", "Digital tender amount cannot exceed remaining balance");
