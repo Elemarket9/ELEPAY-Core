@@ -107,6 +107,24 @@ describe("@elepay/mobile-core", () => {
     expect(payload.items[0].seatNumber).toBe(1);
   });
 
+  it("buildPosOrderPayload always sends every primitive amount the server's CreateOrderRequest requires", () => {
+    // The server maps discountPesewas/taxPesewas/tipPesewas to primitive longs; omitting one is a 400.
+    const payload = buildPosOrderPayload({
+      merchantId: "m1",
+      branchId: null,
+      terminalId: "term-1",
+      cashierId: "c1",
+      orderType: "TAKEAWAY",
+      lines: [{ variantId: "v1", label: "Kelewele", unitPricePesewas: 2000, qty: 1 }],
+      discountPesewas: 0,
+      taxPesewas: 0,
+    });
+    for (const field of ["discountPesewas", "taxPesewas", "tipPesewas"] as const) {
+      expect(typeof payload[field]).toBe("number");
+    }
+    expect(payload.tipPesewas).toBe(0);
+  });
+
   it("manages offline-first KDS sync, optimistic bump, server settle, and 4xx full-resync recovery", () => {
     let state = emptyKdsState();
     const ticket = {

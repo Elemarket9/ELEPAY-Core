@@ -279,6 +279,7 @@ export function buildPosOrderPayload(args: {
     })),
     discountPesewas: args.discountPesewas,
     taxPesewas: args.taxPesewas,
+    tipPesewas: 0,
   };
 }
 
