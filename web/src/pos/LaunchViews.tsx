@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { formatMoney, parseMoney } from "../money";
 import { IconAlertTriangle, IconCheckCircle, IconDownload, IconRefresh, IconShieldCheck } from "../ui/Icons";
 import { formatTenderLabel, todayInAccra, type BranchView, type DailyReport } from "./reportingHelpers";
@@ -28,7 +28,9 @@ export function useCustodyMode(merchantId: string | null): CustodyMode | null {
     if (!merchantId) return;
     api<PaymentOptions>(`/v1/pos/payment-options?merchantId=${encodeURIComponent(merchantId)}`)
       .then((o) => { if (!cancelled) setMode(o.custodyMode === "CUSTODIAL" ? "CUSTODIAL" : "NON_CUSTODIAL"); })
-      .catch(() => { if (!cancelled) setMode("CUSTODIAL"); });
+      .catch((error) => {
+        if (!cancelled) setMode(error instanceof ApiError && error.status === 404 ? "CUSTODIAL" : "NON_CUSTODIAL");
+      });
     return () => { cancelled = true; };
   }, [merchantId]);
   return mode;

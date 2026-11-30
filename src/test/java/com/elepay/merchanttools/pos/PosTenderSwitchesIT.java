@@ -71,6 +71,13 @@ class PosTenderSwitchesIT extends PostgresTestBase {
         assertThat(r.status()).isEqualTo(200);
         List<String> out = new ArrayList<>();
         r.body().get("tenders").forEach(t -> out.add(t.asString()));
+        var options = api.call("GET", "/v1/pos/payment-options?merchantId=" + merchant, owner, null, null);
+        assertThat(options.status()).isEqualTo(200);
+        List<String> merchantOptions = new ArrayList<>();
+        options.body().get("tenders").forEach(t -> merchantOptions.add(t.get("tenderType").asString()));
+        // The wallet is a merchant payment option but has no till button.
+        merchantOptions.remove("WALLET");
+        assertThat(merchantOptions).containsExactlyInAnyOrderElementsOf(out);
         return out;
     }
 

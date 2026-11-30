@@ -18,9 +18,11 @@ import org.springframework.stereotype.Service;
 @Service
 public class PosPaymentOptions {
     private final PaymentCustody custody;
+    private final PosTenderPolicy policy;
 
-    public PosPaymentOptions(PaymentCustody custody) {
+    public PosPaymentOptions(PaymentCustody custody, PosTenderPolicy policy) {
         this.custody = custody;
+        this.policy = policy;
     }
 
     public record TenderOption(TenderType tenderType, String label, String settlementChannel,
@@ -30,8 +32,10 @@ public class PosPaymentOptions {
 
     public PaymentOptions forMerchant(UUID merchantId) {
         CustodyMode mode = custody.modeFor(merchantId);
+        boolean recorded = policy.recordedPaymentsEnabled();
+        boolean processed = mode.isCustodial() && policy.elepayPaymentsEnabled();
         List<TenderOption> tenders = Arrays.stream(TenderType.values())
-                .filter(t -> mode.isCustodial() || !t.requiresCustody())
+                .filter(t -> t == TenderType.CASH || (t.isExternalRecorded() ? recorded : processed))
                 .map(t -> new TenderOption(t, t.displayLabel(),
                         PosDailyReportService.classifySettlementChannel(t.name()), t.requiresReference()))
                 .toList();

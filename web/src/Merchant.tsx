@@ -150,7 +150,7 @@ export function MerchantDashboard() {
 
   const merchant = merchants.find((m) => m.id === current);
   const custodyMode = useCustodyMode(merchant?.id ?? null);
-  const custodial = custodyMode !== "NON_CUSTODIAL";
+  const custodial = custodyMode === "CUSTODIAL";
   const navGroups = NAV_GROUPS
     .map((g) => ({ ...g, items: g.items.filter((i) => custodial || !CUSTODIAL_TABS.has(i.tab)) }))
     .filter((g) => g.items.length > 0);
