@@ -40,3 +40,17 @@ Release builds accept only `https://` server URLs (no embedded credentials, quer
 cashier PINs and kitchen signing secrets never travel in clear text. Development builds (`__DEV__`) default to the
 local emulator address and also allow plain `http://` to `localhost`, `127.0.0.1` or `10.0.2.2`.
 If `EXPO_PUBLIC_ELEPAY_API_URL` is not set, release builds start with an empty server field. Point the Server URL on the sign-in/pairing screen to your local (`http://10.0.2.2:8080` on Android emulator, `http://localhost:8080` on iOS simulator) or staging/production ELEPAY API server.
+
+### Payment methods at the till (admin switches)
+
+The POS shows only the payment buttons the server allows (`GET /v1/pos/tenders/available`). Cash is always available.
+Admins control the rest from the Ops dashboard, under **Payment switches**:
+
+| Switch | Buttons | Production default |
+|---|---|---|
+| `pos-recorded-tenders`: Non-cash records at the till | Own MoMo, Ext POS, Ext Card, Bank (recorded only; ELEPAY never touches the money) | on |
+| `pos-elepay-tenders`: ELEPAY payments at the till | ELEPAY MoMo, ELEPAY GhQR, ELEPAY Card / tap-to-pay (needs a payments licence) | off |
+
+The server refuses a switched-off payment method (403 `tender_disabled`) even from an old app build, so the switches
+are the real control. Turning a switch back on needs an ops admin other than the one who switched it off. Payments
+already in flight can still be confirmed after a switch is turned off. If the till can't load the list, it offers cash only.

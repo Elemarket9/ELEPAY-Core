@@ -21,6 +21,7 @@ public class PosNfcController {
     private final PosDukptKeyManagementService dukptService;
     private final PosNfcPaymentService nfcPaymentService;
     private final PosOrderService orderService;
+    private final PosTenderPolicy tenderPolicy;
     private final PaymentCustody custody;
 
     public PosNfcController(
@@ -28,8 +29,10 @@ public class PosNfcController {
             PosDukptKeyManagementService dukptService,
             PosNfcPaymentService nfcPaymentService,
             PosOrderService orderService,
+            PosTenderPolicy tenderPolicy,
             PaymentCustody custody) {
         this.custody = custody;
+        this.tenderPolicy = tenderPolicy;
         this.access = access;
         this.dukptService = dukptService;
         this.nfcPaymentService = nfcPaymentService;
@@ -63,6 +66,7 @@ public class PosNfcController {
                 access.requireTerminal(caller, order.terminalId());
             }
         });
+        tenderPolicy.requireElepay();
         return nfcPaymentService.processNfcTap(orderId, idempotencyKey, req, Actor.current().subject());
     }
 }

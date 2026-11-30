@@ -386,6 +386,24 @@
         },
         "type" : "object"
       },
+      "AvailableTenders" : {
+        "properties" : {
+          "elepayPayments" : {
+            "type" : "boolean"
+          },
+          "recordedPayments" : {
+            "type" : "boolean"
+          },
+          "tenders" : {
+            "items" : {
+              "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS" ],
+              "type" : "string"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "BalanceSheetReport" : {
         "properties" : {
           "asOfDate" : {
@@ -18969,6 +18987,24 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/SyncResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/tenders/available" : {
+      "get" : {
+        "operationId" : "availableTenders",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AvailableTenders"
                 }
               }
             },

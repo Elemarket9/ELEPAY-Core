@@ -25,13 +25,16 @@ public class PosSplitBillController {
     private final Idempotency idempotency;
     private final PosOrderService orderService;
     private final PosSplitBillService splitBillService;
+    private final PosTenderPolicy tenderPolicy;
 
     public PosSplitBillController(
             MerchantToolAccess access,
             Idempotency idempotency,
             PosOrderService orderService,
-            PosSplitBillService splitBillService
+            PosSplitBillService splitBillService,
+            PosTenderPolicy tenderPolicy
     ) {
+        this.tenderPolicy = tenderPolicy;
         this.access = access;
         this.idempotency = idempotency;
         this.orderService = orderService;
@@ -79,6 +82,10 @@ public class PosSplitBillController {
             @RequestBody PosOrderService.TenderRequest req
     ) {
         var order = verifyOperateOrder(orderId);
+        if (req == null || req.tenderType() == null) {
+            throw ApiException.badRequest("tender_required", "Tender type is required");
+        }
+        tenderPolicy.require(req.tenderType());
         String actor = Actor.current().subject();
         return idempotency.execute(
                 "pos-split-pay:" + order.merchantId() + ":" + orderId + ":" + splitKey,
