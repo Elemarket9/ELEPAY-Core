@@ -232,6 +232,7 @@ export function TenderModal({
   }, [elepayTendersAllowed, mode]);
 
   useEffect(() => {
+    setAvailableTenders(CASH_ONLY);
     if (!visible) return;
     let cancelled = false;
     client

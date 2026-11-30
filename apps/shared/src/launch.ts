@@ -1,4 +1,4 @@
-import type { ElepayClient } from "./api";
+import { ApiError, type ElepayClient } from "./api";
 
 /** Whether ELEPAY may collect and hold this merchant's funds (licensed) or only records its sales. */
 export type CustodyMode = "NON_CUSTODIAL" | "CUSTODIAL";
@@ -13,8 +13,8 @@ export async function fetchCustodyMode(client: ElepayClient, merchantId: string)
       `/v1/pos/payment-options?merchantId=${encodeURIComponent(merchantId)}`,
     );
     return o.custodyMode === "CUSTODIAL" ? "CUSTODIAL" : "NON_CUSTODIAL";
-  } catch {
-    return "CUSTODIAL";
+  } catch (error) {
+    return error instanceof ApiError && error.status === 404 ? "CUSTODIAL" : "NON_CUSTODIAL";
   }
 }
 
