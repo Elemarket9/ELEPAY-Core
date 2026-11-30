@@ -13,6 +13,7 @@ import {
 import QRCode from "react-native-qrcode-svg";
 import {
   allowedTenderModes,
+  allowsElepayTenders,
   ApiError,
   AvailableTenders,
   CASH_ONLY,
@@ -27,6 +28,7 @@ import {
   normalizeGhanaPhone,
   normalizeTenderResult,
   parseMoney,
+  PaymentOptionsResponse,
   PosOrder,
   PosOrderItem,
   radius,
@@ -145,6 +147,7 @@ export function TenderModal({
   visible,
   onClose,
   client,
+  merchantId,
   totalPesewas,
   ensureOrder,
   onOrderPaid,
@@ -201,6 +204,32 @@ export function TenderModal({
   }, []);
 
   useEffect(() => () => stopPolling(), [stopPolling]);
+
+  // ELEPAY-collected tenders stay hidden until the server confirms this merchant is custodial (licensed).
+  // In non-custodial mode the server refuses them anyway; cash and the restaurant's own rails remain.
+  const [elepayTendersAllowed, setElepayTendersAllowed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setElepayTendersAllowed(false);
+    if (!visible || !merchantId) return;
+    client
+      .call<PaymentOptionsResponse>(`/v1/pos/payment-options?merchantId=${encodeURIComponent(merchantId)}`)
+      .then((options) => {
+        if (!cancelled) setElepayTendersAllowed(allowsElepayTenders(options));
+      })
+      .catch(() => {
+        if (!cancelled) setElepayTendersAllowed(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, merchantId, visible]);
+
+  useEffect(() => {
+    if (!elepayTendersAllowed && (mode === "MOMO" || mode === "GHQR" || mode === "CARD")) {
+      setMode("CASH");
+    }
+  }, [elepayTendersAllowed, mode]);
 
   useEffect(() => {
     if (!visible) return;
@@ -979,7 +1008,8 @@ export function TenderModal({
 
             <View style={styles.modeRow}>
               {TENDER_BUTTONS.filter(([k]) =>
-                allowedTenderModes(TENDER_BUTTONS.map(([m]) => m), availableTenders).includes(k),
+                (elepayTendersAllowed || (k !== "MOMO" && k !== "GHQR" && k !== "CARD")) &&
+                allowedTenderModes([k], availableTenders).includes(k),
               ).map(([k, label]) => (
                 <Pressable
                   key={k}

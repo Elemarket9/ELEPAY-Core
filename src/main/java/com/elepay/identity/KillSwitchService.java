@@ -1,6 +1,7 @@
 package com.elepay.identity;
 
 import com.elepay.common.ApiException;
+import com.elepay.common.PaymentCustody;
 import com.elepay.common.Audit;
 import com.elepay.common.OpsQueue;
 import com.elepay.common.RedisBreaker;
@@ -51,6 +52,16 @@ public class KillSwitchService {
     public static final String POS_RECORDED_TENDERS = "pos-recorded-tenders";
 
     /**
+     * Switches that move or hold customer funds through ELEPAY. In a non-custodial deployment they are
+     * permanently off: {@link #isModuleEnabled} reports false and {@link #setModuleEnabled} refuses to turn
+     * them on, whatever Redis or the database says.
+     */
+    public static final Set<String> CUSTODIAL_ONLY_SWITCHES = Set.of(
+            CARD_PAYMENTS, MTN_COLLECTIONS, MTN_PAYOUTS, CHECKOUT,
+            "consumer-wallet", "consumer-w2w", "ussd", "mandates", "fx", "fx-trading",
+            "lending", "virtual-cards", "bill-payments", "agent-banking");
+
+    /**
      * The switch that governs NEW money movement on a rail, or null when none applies. Refunds are never
      * blocked: returning a customer's money must keep working while a rail is switched off.
      */
@@ -65,6 +76,10 @@ public class KillSwitchService {
 
     /** True unless the rail switch for this direction is off. */
     public boolean isRailAllowed(String direction, String rail) {
+        // Non-custodial: no NEW collection or payout on any ELEPAY rail. Refunds of past payments stay open.
+        if (isNonCustodialDeployment() && direction != null && !"refund".equals(direction)) {
+            return false;
+        }
         String key = railSwitch(direction, rail);
         return key == null || isModuleEnabled(key);
     }
@@ -97,6 +112,28 @@ public class KillSwitchService {
     private final Map<String, String> moduleDisabledBy = new ConcurrentHashMap<>();
     private volatile boolean controlsUnreadable = false;
     private volatile boolean redisObservedHealthy = false;
+
+    private volatile PaymentCustody custody;
+
+    @Autowired(required = false)
+    public void setPaymentCustody(PaymentCustody custody) {
+        this.custody = custody;
+    }
+
+    /** True when this deployment may not move customer funds through ELEPAY at all. */
+    public boolean isNonCustodialDeployment() {
+        PaymentCustody c = custody;
+        return c != null && !c.isDeploymentCustodial();
+    }
+
+    private boolean forcedOffByCustody(String key) {
+        return key != null && CUSTODIAL_ONLY_SWITCHES.contains(key) && isNonCustodialDeployment();
+    }
+
+    /** True when this switch moves or holds funds and the deployment is non-custodial, so it cannot be turned on. */
+    public boolean isLockedOffByCustody(String moduleKey) {
+        return moduleKey != null && forcedOffByCustody(moduleKey.toLowerCase(Locale.ROOT));
+    }
 
     @Autowired(required = false)
     public void setApplicationContext(ApplicationContext applicationContext) {
@@ -325,6 +362,7 @@ public class KillSwitchService {
         if (controlsUnreadable) return false;
         if (moduleKey == null) return true;
         String key = moduleKey.toLowerCase(Locale.ROOT);
+        if (forcedOffByCustody(key)) return false;
         if (redis != null) {
             if (!redisBreaker.allow()) {
                 return moduleStates.getOrDefault(key, true);
@@ -352,6 +390,11 @@ public class KillSwitchService {
     @Transactional
     public void setModuleEnabled(String moduleKey, boolean enabled, String reason, String actor) {
         String key = moduleKey.toLowerCase(Locale.ROOT);
+        if (enabled && forcedOffByCustody(key)) {
+            throw ApiException.conflict(PaymentCustody.ERROR_CODE,
+                    "Module '" + key + "' moves or holds customer funds and cannot be enabled while "
+                            + PaymentCustody.PROPERTY + " is NON_CUSTODIAL");
+        }
         moduleStates.put(key, enabled);
         writeRedis(REDIS_MODULE_PREFIX + key, Boolean.toString(enabled));
         if ("consumer-wallet".equals(key) || "consumer-w2w".equals(key)) {
@@ -623,8 +666,19 @@ public class KillSwitchService {
                 isGlobalFrozen(),
                 globalFreezeReason,
                 Set.copyOf(frozenMerchants),
-                new TreeMap<>(moduleStates)
+                effectiveModuleStates()
         );
+    }
+
+    /** Stored module states, with custodial-only switches shown off in a non-custodial deployment. */
+    private Map<String, Boolean> effectiveModuleStates() {
+        Map<String, Boolean> states = new TreeMap<>(moduleStates);
+        if (isNonCustodialDeployment()) {
+            for (String key : CUSTODIAL_ONLY_SWITCHES) {
+                states.put(key, false);
+            }
+        }
+        return states;
     }
 
     /** Reset helper for test isolation so global/merchant kill switches don't leak across tests. */

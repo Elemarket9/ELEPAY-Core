@@ -1,20 +1,35 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 import { StatusBar } from "expo-status-bar";
-import { colors, defaultServerUrl, ElepayClient, MerchantView, radius, spacing } from "@elepay/mobile-core";
+import { colors, CustodyMode, defaultServerUrl, ElepayClient, fetchCustodyMode, MerchantView, radius, spacing } from "@elepay/mobile-core";
 import { SignInScreen } from "./src/screens/SignInScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { SalesScreen } from "./src/screens/SalesScreen";
 import { CollectScreen } from "./src/screens/CollectScreen";
 import { WithdrawScreen } from "./src/screens/WithdrawScreen";
+import { RestaurantHomeScreen } from "./src/screens/RestaurantHomeScreen";
+import { TakingsScreen } from "./src/screens/TakingsScreen";
+import { onPushTokenRefresh, registerForPush, unregisterPush } from "./src/push";
 
 const KEY_URL = "elepay_merchant_base_url";
 const KEY_TOKEN = "elepay_merchant_token";
 const DEFAULT_URL = defaultServerUrl(Platform.OS, __DEV__, process.env.EXPO_PUBLIC_ELEPAY_API_URL);
 
-type Tab = "home" | "sales" | "collect" | "withdraw";
+type Tab = "home" | "sales" | "collect" | "withdraw" | "takings";
+
+/** Custodial (licensed) merchants hold an ELEPAY balance; non-custodial restaurants are paid directly. */
+const CUSTODIAL_TAB_BAR = [
+  ["home", "Home"],
+  ["sales", "Sales"],
+  ["collect", "Collect"],
+  ["withdraw", "Withdraw"],
+] as const;
+const RESTAURANT_TAB_BAR = [
+  ["home", "Home"],
+  ["takings", "End of Day"],
+] as const;
 
 export default function App() {
   const [booted, setBooted] = useState(false);
@@ -24,6 +39,7 @@ export default function App() {
   const [loadingMerchants, setLoadingMerchants] = useState(false);
   const [merchantId, setMerchantId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("home");
+  const [custodyMode, setCustodyMode] = useState<CustodyMode | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -67,6 +83,48 @@ export default function App() {
     };
   }, [client, token]);
 
+  const merchant = merchants.find((m) => m.id === merchantId) ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    setCustodyMode(null);
+    if (!merchant) return;
+    void fetchCustodyMode(client, merchant.id).then((mode) => {
+      if (!cancelled) setCustodyMode(mode);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [client, merchant?.id]);
+  const restaurantMode = custodyMode === "NON_CUSTODIAL";
+  const tabBar = restaurantMode ? RESTAURANT_TAB_BAR : CUSTODIAL_TAB_BAR;
+  useEffect(() => {
+    if (custodyMode === null) return;
+    if (!tabBar.some(([key]) => key === tab)) setTab("home");
+  }, [custodyMode, tab, tabBar]);
+
+
+  // Push notifications: register this phone's Firebase token for the signed-in user and merchant.
+  const pushTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!token || !merchant) return;
+    let cancelled = false;
+    registerForPush(client, merchant.id)
+      .then((t) => {
+        if (!cancelled && t) pushTokenRef.current = t;
+      })
+      .catch(() => {
+        // No Firebase config in this build, or no network: the app works without push.
+      });
+    const stop = onPushTokenRefresh(client, merchant.id, (t) => {
+      pushTokenRef.current = t;
+    });
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [client, token, merchant?.id]);
+
   async function handleSignedIn(url: string, newToken: string) {
     setBaseUrl(url);
     setToken(newToken);
@@ -75,6 +133,9 @@ export default function App() {
   }
 
   async function handleSignOut() {
+    // Stop sending this user's alerts to this phone before the session ends.
+    void unregisterPush(client, pushTokenRef.current);
+    pushTokenRef.current = null;
     setToken(null);
     await SecureStore.deleteItemAsync(KEY_TOKEN).catch(() => {});
   }
@@ -91,8 +152,6 @@ export default function App() {
       </SafeAreaProvider>
     );
   }
-
-  const merchant = merchants.find((m) => m.id === merchantId) ?? null;
 
   return (
     <SafeAreaProvider>
@@ -136,21 +195,25 @@ export default function App() {
               </Text>
             </View>
           )}
-          {merchant && tab === "home" && <HomeScreen key={merchant.id} client={client} merchant={merchant} onNavigate={setTab} />}
-          {merchant && tab === "sales" && <SalesScreen key={merchant.id} client={client} merchant={merchant} />}
-          {merchant && tab === "collect" && <CollectScreen key={merchant.id} client={client} merchant={merchant} />}
-          {merchant && tab === "withdraw" && <WithdrawScreen key={merchant.id} client={client} merchant={merchant} />}
+          {merchant && custodyMode === null && (
+            <View style={styles.emptyState}>
+              <Text style={styles.emptySub}>Loading…</Text>
+            </View>
+          )}
+          {merchant && restaurantMode && tab === "home" && (
+            <RestaurantHomeScreen key={merchant.id} client={client} merchant={merchant} onOpenTakings={() => setTab("takings")} />
+          )}
+          {merchant && restaurantMode && tab === "takings" && <TakingsScreen key={merchant.id} client={client} merchant={merchant} />}
+          {merchant && custodyMode === "CUSTODIAL" && tab === "home" && (
+            <HomeScreen key={merchant.id} client={client} merchant={merchant} onNavigate={setTab} />
+          )}
+          {merchant && custodyMode === "CUSTODIAL" && tab === "sales" && <SalesScreen key={merchant.id} client={client} merchant={merchant} />}
+          {merchant && custodyMode === "CUSTODIAL" && tab === "collect" && <CollectScreen key={merchant.id} client={client} merchant={merchant} />}
+          {merchant && custodyMode === "CUSTODIAL" && tab === "withdraw" && <WithdrawScreen key={merchant.id} client={client} merchant={merchant} />}
         </View>
 
         <View style={styles.tabBar}>
-          {(
-            [
-              ["home", "Home"],
-              ["sales", "Sales"],
-              ["collect", "Collect"],
-              ["withdraw", "Withdraw"],
-            ] as const
-          ).map(([key, label]) => (
+          {tabBar.map(([key, label]) => (
             <Pressable key={key} style={[styles.tabItem, tab === key && styles.tabItemActive]} onPress={() => setTab(key)}>
               <Text style={[styles.tabLabel, tab === key && styles.tabLabelActive]}>{label}</Text>
             </Pressable>

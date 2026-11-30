@@ -48,7 +48,7 @@ Admins control the rest from the Ops dashboard, under **Payment switches**:
 
 | Switch | Buttons | Production default |
 |---|---|---|
-| `pos-recorded-tenders`: Non-cash records at the till | Own MoMo, Ext POS, Ext Card, Bank (recorded only; ELEPAY never touches the money) | off |
+| `pos-recorded-tenders`: Non-cash records at the till | Own MoMo, Ext POS, Ext Card, Bank (recorded only; ELEPAY never touches the money) | on |
 | `pos-elepay-tenders`: ELEPAY payments at the till | ELEPAY MoMo, ELEPAY GhQR, ELEPAY Card / tap-to-pay (needs a payments licence) | off |
 
 The server refuses a switched-off payment method (403 `tender_disabled`) even from an old app build, so the switches

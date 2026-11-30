@@ -2103,3 +2103,7 @@ body.kitchen-body {
     border-color: #ccc;
   }
 }
+
+/* End-of-day reconciliation differences */
+.text-danger { color: var(--danger); }
+.text-warn { color: var(--warn); }

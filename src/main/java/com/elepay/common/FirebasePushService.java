@@ -105,6 +105,26 @@ public class FirebasePushService {
 
     private final List<CapturedDispatch> capturedDispatches = new CopyOnWriteArrayList<>();
 
+    public FirebasePushService(
+            JdbcClient db,
+            ObjectMapper json,
+            OutboundUrlGuard urlGuard,
+            Environment env,
+            boolean enabled,
+            String projectId,
+            String clientEmail,
+            String privateKeyPem,
+            String tokenUri,
+            String fcmBaseUrl) {
+        this(db, json, urlGuard, env, enabled, projectId, clientEmail, privateKeyPem, tokenUri, fcmBaseUrl, "");
+    }
+
+    /**
+     * @param serviceAccountJson the Firebase service-account key file ("Project settings → Service accounts →
+     *     Generate new private key"), pasted as raw JSON or base64. Its project_id, client_email, private_key
+     *     and token_uri fill any of the individual settings left blank, so a deployment needs only
+     *     {@code ELEPAY_FCM_SERVICE_ACCOUNT_JSON}. Never a file path: secrets come from the secret manager.
+     */
     @Autowired
     public FirebasePushService(
             JdbcClient db,
@@ -116,7 +136,13 @@ public class FirebasePushService {
             @Value("${elepay.notifications.fcm.client-email:}") String clientEmail,
             @Value("${elepay.notifications.fcm.private-key:}") String privateKeyPem,
             @Value("${elepay.notifications.fcm.token-uri:}") String tokenUri,
-            @Value("${elepay.notifications.fcm.base-url:https://fcm.googleapis.com}") String fcmBaseUrl) {
+            @Value("${elepay.notifications.fcm.base-url:https://fcm.googleapis.com}") String fcmBaseUrl,
+            @Value("${elepay.notifications.fcm.service-account-json:}") String serviceAccountJson) {
+        Map<String, String> account = parseServiceAccount(json, serviceAccountJson);
+        projectId = firstNonBlank(projectId, account.get("project_id"));
+        clientEmail = firstNonBlank(clientEmail, account.get("client_email"));
+        privateKeyPem = firstNonBlank(privateKeyPem, account.get("private_key"));
+        tokenUri = firstNonBlank(tokenUri, account.get("token_uri"));
         this.db = db;
         this.json = json;
         this.urlGuard = urlGuard;
@@ -502,8 +528,8 @@ public class FirebasePushService {
     private void validateLiveConfiguration() {
         if (projectId.isBlank() || clientEmail.isBlank() || privateKeyPem.isBlank()) {
             throw new IllegalStateException(
-                    "elepay.notifications.fcm.enabled=true requires ELEPAY_FCM_PROJECT_ID, "
-                            + "ELEPAY_FCM_CLIENT_EMAIL, and ELEPAY_FCM_PRIVATE_KEY");
+                    "elepay.notifications.fcm.enabled=true requires ELEPAY_FCM_SERVICE_ACCOUNT_JSON "
+                            + "(or ELEPAY_FCM_PROJECT_ID, ELEPAY_FCM_CLIENT_EMAIL and ELEPAY_FCM_PRIVATE_KEY)");
         }
         try {
             getPrivateKey();
@@ -543,6 +569,48 @@ public class FirebasePushService {
             }
         }
         return false;
+    }
+
+    private static String firstNonBlank(String preferred, String fallback) {
+        return preferred != null && !preferred.isBlank() ? preferred : (fallback == null ? "" : fallback);
+    }
+
+    /** Reads the fields FCM needs from a service-account key given as raw JSON or base64-encoded JSON. */
+    static Map<String, String> parseServiceAccount(ObjectMapper json, String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        String text = raw.trim();
+        if (!text.startsWith("{")) {
+            try {
+                text = new String(Base64.getDecoder().decode(text.replaceAll("\\s+", "")), StandardCharsets.UTF_8).trim();
+            } catch (IllegalArgumentException e) {
+                throw new IllegalStateException(
+                        "ELEPAY_FCM_SERVICE_ACCOUNT_JSON must be the service-account JSON or its base64 encoding");
+            }
+        }
+        JsonNode node;
+        try {
+            node = (json != null ? json : new ObjectMapper()).readTree(text);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("ELEPAY_FCM_SERVICE_ACCOUNT_JSON is not valid JSON");
+        }
+        if (node == null || !node.isObject()) {
+            throw new IllegalStateException("ELEPAY_FCM_SERVICE_ACCOUNT_JSON is not a JSON object");
+        }
+        String type = node.path("type").asText("");
+        if (!type.isEmpty() && !"service_account".equals(type)) {
+            throw new IllegalStateException("ELEPAY_FCM_SERVICE_ACCOUNT_JSON must be a service_account key, not '"
+                    + type + "' (google-services.json belongs in the mobile app, not the server)");
+        }
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String field : List.of("project_id", "client_email", "private_key", "token_uri")) {
+            String value = node.path(field).asText("");
+            if (!value.isBlank()) {
+                out.put(field, value);
+            }
+        }
+        return out;
     }
 
     private static String trim(String value) {

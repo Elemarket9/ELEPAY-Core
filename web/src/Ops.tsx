@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, newKey } from "./api";
 import { formatMoney, parseMoney } from "./money";
+import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
 import {
   IconActivity,
   IconAlertTriangle,
@@ -205,13 +206,21 @@ export function OpsConsole() {
                   </div>
                 </div>
               )}
+              <DeploymentCustodyBanner />
               {bannerError && <p className="notice error" role="alert">{bannerError}</p>}
               {bannerMsg && <p className="notice ok">{bannerMsg}</p>}
 
               {tabs.includes(tab) && (
                 <>
-                  {tab === "Overview" && <Overview canManageFinance={me.permissions.canManageFinance ?? false} />}
-                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} />}
+                  {tab === "Overview" && (
+                    <>
+                      <Overview canManageFinance={me.permissions.canManageFinance ?? false} />
+                      <div style={{ marginTop: "1.25rem" }}>
+                        <TractionReportView platform />
+                      </div>
+                    </>
+                  )}
+                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} isOpsAdmin={me.roles.includes("ops_admin")} />}
                   {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} />}
                   {tab === "Kill Switches" && <KillSwitches />}
                   {tab === "Custodian Trust" && <CustodianTrust canManageFinance={me.permissions.canManageFinance ?? false} />}
@@ -1911,7 +1920,7 @@ interface MerchantControlsData {
   terminals: { id: string; serial_number: string; model: string; status: string }[];
 }
 
-function MerchantControls({ perms }: { perms: OpsPermissions | null }) {
+function MerchantControls({ perms, isOpsAdmin = false }: { perms: OpsPermissions | null; isOpsAdmin?: boolean }) {
   const askPrompt = useOpsPrompt();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MerchantSearchRow[]>([]);
@@ -2075,6 +2084,8 @@ function MerchantControls({ perms }: { perms: OpsPermissions | null }) {
               </button>
             </div>
           </div>
+
+          <MerchantCustodyPanel merchantId={selected.merchant.id} canEdit={isOpsAdmin} askReason={askPrompt} />
 
           <div className="kpi-grid" style={{ marginTop: "1rem" }}>
             {selected.balances.map((b) => (
