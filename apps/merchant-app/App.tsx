@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
@@ -11,6 +11,7 @@ import { CollectScreen } from "./src/screens/CollectScreen";
 import { WithdrawScreen } from "./src/screens/WithdrawScreen";
 import { RestaurantHomeScreen } from "./src/screens/RestaurantHomeScreen";
 import { TakingsScreen } from "./src/screens/TakingsScreen";
+import { onPushTokenRefresh, registerForPush, unregisterPush } from "./src/push";
 
 const KEY_URL = "elepay_merchant_base_url";
 const KEY_TOKEN = "elepay_merchant_token";
@@ -103,6 +104,27 @@ export default function App() {
   }, [custodyMode, tab, tabBar]);
 
 
+  // Push notifications: register this phone's Firebase token for the signed-in user and merchant.
+  const pushTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!token || !merchant) return;
+    let cancelled = false;
+    registerForPush(client, merchant.id)
+      .then((t) => {
+        if (!cancelled && t) pushTokenRef.current = t;
+      })
+      .catch(() => {
+        // No Firebase config in this build, or no network: the app works without push.
+      });
+    const stop = onPushTokenRefresh(client, merchant.id, (t) => {
+      pushTokenRef.current = t;
+    });
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [client, token, merchant?.id]);
+
   async function handleSignedIn(url: string, newToken: string) {
     setBaseUrl(url);
     setToken(newToken);
@@ -111,6 +133,9 @@ export default function App() {
   }
 
   async function handleSignOut() {
+    // Stop sending this user's alerts to this phone before the session ends.
+    void unregisterPush(client, pushTokenRef.current);
+    pushTokenRef.current = null;
     setToken(null);
     await SecureStore.deleteItemAsync(KEY_TOKEN).catch(() => {});
   }

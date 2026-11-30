@@ -205,7 +205,9 @@ public class ProductionSafetyCheck {
                 "elepay.integrity.mac-key",
                 "elepay.integrity.ed25519-private-key",
                 "elepay.integrity.mldsa65-private-key",
-                "elepay.ussd.generic.secret"
+                "elepay.ussd.generic.secret",
+                "elepay.notifications.fcm.private-key",
+                "elepay.notifications.fcm.service-account-json"
         )) {
             String val = env.getProperty(secretProp, "");
             if (KmsSecretProvider.isDiskFileSecret(val)) {
