@@ -6,13 +6,26 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.Signature;
+import java.security.Security;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.ECParameterSpec;
+import java.security.spec.ECPoint;
+import java.security.spec.ECPublicKeySpec;
 import java.security.spec.RSAPublicKeySpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.security.AlgorithmParameters;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -20,8 +33,26 @@ import tools.jackson.databind.ObjectMapper;
  * JWKS caching and rollover engine (Algorithm 078).
  * Manages OIDC public keys, bounded TTL caching, anti-stampede refresh limits,
  * asynchronous key rollover, and JWT signature verification.
+ *
+ * <p>Algorithm-agile for the post-quantum migration. Accepted JWS algorithms:
+ * <ul>
+ *   <li>{@code RS256} ({@code kty=RSA}) and {@code ES256} ({@code kty=EC}, P-256): classical.</li>
+ *   <li>{@code ML-DSA-44}, {@code ML-DSA-65}, {@code ML-DSA-87} ({@code kty=AKP}, raw key in {@code pub}): FIPS 204,
+ *       following the IETF JOSE/COSE ML-DSA draft, so the service is ready as soon as the identity provider
+ *       publishes ML-DSA keys.</li>
+ * </ul>
+ * A token's {@code alg} must equal the algorithm its key was registered with; a key is never used with a
+ * different algorithm (no algorithm confusion, no {@code none}, no HMAC with a public key).
  */
 public class JwksService {
+
+    public static final Set<String> SUPPORTED_ALGORITHMS = Set.of("RS256", "ES256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87");
+
+    private static final String BC = BouncyCastleProvider.PROVIDER_NAME;
+
+    static {
+        if (Security.getProvider(BC) == null) Security.addProvider(new BouncyCastleProvider());
+    }
 
     public record JwkKey(
             String kid,
@@ -55,7 +86,11 @@ public class JwksService {
     public void registerKey(String kid, String alg, String use, PublicKey publicKey, boolean activeForSigning) {
         evictExpiredKeysIfFull();
         Instant now = Instant.now();
-        JwkKey key = new JwkKey(kid, "RSA", alg != null ? alg : "RS256", use != null ? use : "sig", publicKey, now, now.plus(cacheTtl), activeForSigning);
+        String resolvedAlg = alg != null ? alg : "RS256";
+        if (!SUPPORTED_ALGORITHMS.contains(resolvedAlg)) {
+            throw ApiException.badRequest("unsupported_jwk_alg", "Unsupported JWS algorithm: " + resolvedAlg);
+        }
+        JwkKey key = new JwkKey(kid, ktyFor(resolvedAlg), resolvedAlg, use != null ? use : "sig", publicKey, now, now.plus(cacheTtl), activeForSigning);
         keyCache.put(kid, key);
     }
 
@@ -72,15 +107,20 @@ public class JwksService {
             for (JsonNode keyNode : keysNode) {
                 String kty = keyNode.path("kty").asText("RSA");
                 String kid = keyNode.path("kid").asText();
-                String alg = keyNode.path("alg").asText("RS256");
                 String use = keyNode.path("use").asText("sig");
-                String n = keyNode.path("n").asText();
-                String e = keyNode.path("e").asText();
-
-                if (!kid.isEmpty() && "RSA".equalsIgnoreCase(kty) && !n.isEmpty() && !e.isEmpty()) {
-                    PublicKey pubKey = constructRsaPublicKey(n, e);
+                String alg = keyNode.path("alg").asText(defaultAlgFor(kty));
+                if (kid.isEmpty() || !SUPPORTED_ALGORITHMS.contains(alg) || !ktyFor(alg).equalsIgnoreCase(kty)) {
+                    continue; // unknown or inconsistent key: ignore rather than guess
+                }
+                PublicKey pubKey = switch (ktyFor(alg)) {
+                    case "RSA" -> constructRsaPublicKey(keyNode.path("n").asText(), keyNode.path("e").asText());
+                    case "EC" -> constructP256PublicKey(keyNode.path("crv").asText(),
+                            keyNode.path("x").asText(), keyNode.path("y").asText());
+                    default -> constructMlDsaPublicKey(alg, keyNode.path("pub").asText());
+                };
+                if (pubKey != null) {
                     evictExpiredKeysIfFull();
-                    keyCache.put(kid, new JwkKey(kid, kty, alg, use, pubKey, now, now.plus(cacheTtl), true));
+                    keyCache.put(kid, new JwkKey(kid, ktyFor(alg), alg, use, pubKey, now, now.plus(cacheTtl), true));
                 }
             }
         } catch (ApiException ae) {
@@ -107,9 +147,17 @@ public class JwksService {
     }
 
     public synchronized void rolloverKey(String retiredKid, String newKid, PublicKey newPublicKey) {
+        rolloverKey(retiredKid, newKid, "RS256", newPublicKey);
+    }
+
+    /** Rollover that may also change algorithm, e.g. RS256 to ML-DSA-65 during the post-quantum migration. */
+    public synchronized void rolloverKey(String retiredKid, String newKid, String newAlg, PublicKey newPublicKey) {
+        if (!SUPPORTED_ALGORITHMS.contains(newAlg)) {
+            throw ApiException.badRequest("unsupported_jwk_alg", "Unsupported JWS algorithm: " + newAlg);
+        }
         Instant now = Instant.now();
         // 1. Add new key and make it primary
-        keyCache.put(newKid, new JwkKey(newKid, "RSA", "RS256", "sig", newPublicKey, now, now.plus(cacheTtl), true));
+        keyCache.put(newKid, new JwkKey(newKid, ktyFor(newAlg), newAlg, "sig", newPublicKey, now, now.plus(cacheTtl), true));
 
         // 2. Mark retired key as no longer active for new signing, but keep it for verification during rollover grace period
         JwkKey oldKey = keyCache.get(retiredKid);
@@ -130,15 +178,15 @@ public class JwksService {
 
             JsonNode header = json.readTree(headerJson);
             String kid = header.path("kid").asText();
-            String alg = header.path("alg").asText("RS256");
-
-            if (!"RS256".equalsIgnoreCase(alg)) {
+            JsonNode algNode = header.get("alg");
+            if (algNode == null || !algNode.isTextual() || !SUPPORTED_ALGORITHMS.contains(algNode.asText())) {
                 return false;
             }
+            String alg = algNode.asText();
 
             Optional<JwkKey> keyOpt = getKey(kid);
-            if (keyOpt.isEmpty()) {
-                return false;
+            if (keyOpt.isEmpty() || !alg.equals(keyOpt.get().alg())) {
+                return false; // key is bound to one algorithm
             }
 
             // Verify claims
@@ -182,8 +230,11 @@ public class JwksService {
                 }
             }
 
-            // Verify RSA signature
-            Signature verifier = Signature.getInstance("SHA256withRSA");
+            Signature verifier = switch (alg) {
+                case "RS256" -> Signature.getInstance("SHA256withRSA");
+                case "ES256" -> Signature.getInstance("SHA256withECDSAinP1363Format"); // JWS uses raw R||S
+                default -> Signature.getInstance("ML-DSA", BC);
+            };
             verifier.initVerify(keyOpt.get().publicKey());
             byte[] signedContent = (parts[0] + "." + parts[1]).getBytes(StandardCharsets.US_ASCII);
             verifier.update(signedContent);
@@ -193,7 +244,38 @@ public class JwksService {
         }
     }
 
+    static String ktyFor(String alg) {
+        return alg.startsWith("ML-DSA-") ? "AKP" : alg.startsWith("ES") ? "EC" : "RSA";
+    }
+
+    private static String defaultAlgFor(String kty) {
+        return "EC".equalsIgnoreCase(kty) ? "ES256" : "RSA".equalsIgnoreCase(kty) ? "RS256" : "";
+    }
+
+    private PublicKey constructP256PublicKey(String crv, String x, String y) throws Exception {
+        if (!"P-256".equals(crv) || x.isEmpty() || y.isEmpty()) return null;
+        AlgorithmParameters params = AlgorithmParameters.getInstance("EC");
+        params.init(new ECGenParameterSpec("secp256r1"));
+        ECParameterSpec spec = params.getParameterSpec(ECParameterSpec.class);
+        ECPoint point = new ECPoint(new BigInteger(1, Base64.getUrlDecoder().decode(x)),
+                new BigInteger(1, Base64.getUrlDecoder().decode(y)));
+        return KeyFactory.getInstance("EC").generatePublic(new ECPublicKeySpec(point, spec));
+    }
+
+    private PublicKey constructMlDsaPublicKey(String alg, String base64UrlPub) throws Exception {
+        if (base64UrlPub.isEmpty()) return null;
+        ASN1ObjectIdentifier oid = switch (alg) {
+            case "ML-DSA-44" -> NISTObjectIdentifiers.id_ml_dsa_44;
+            case "ML-DSA-65" -> NISTObjectIdentifiers.id_ml_dsa_65;
+            default -> NISTObjectIdentifiers.id_ml_dsa_87;
+        };
+        byte[] spki = new SubjectPublicKeyInfo(new AlgorithmIdentifier(oid),
+                Base64.getUrlDecoder().decode(base64UrlPub)).getEncoded();
+        return KeyFactory.getInstance("ML-DSA", BC).generatePublic(new X509EncodedKeySpec(spki));
+    }
+
     private PublicKey constructRsaPublicKey(String base64UrlModulus, String base64UrlExponent) throws Exception {
+        if (base64UrlModulus.isEmpty() || base64UrlExponent.isEmpty()) return null;
         byte[] modBytes = Base64.getUrlDecoder().decode(base64UrlModulus);
         byte[] expBytes = Base64.getUrlDecoder().decode(base64UrlExponent);
         BigInteger modulus = new BigInteger(1, modBytes);

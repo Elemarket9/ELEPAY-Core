@@ -9,15 +9,9 @@ import com.elepay.emtech.ServerSidePlaces;
 import com.elepay.identity.ApiKeys;
 import com.elepay.merchant.MerchantAccess;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyFactory;
 import java.security.MessageDigest;
-import java.security.PublicKey;
 import java.security.SecureRandom;
-import java.security.Signature;
-import java.security.interfaces.ECPublicKey;
-import java.security.spec.X509EncodedKeySpec;
 import java.time.OffsetDateTime;
-import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -336,6 +330,7 @@ public class PosTerminalService {
                 .orElseThrow(() -> ApiException.notFound("terminal_not_found", "Terminal not found with serial: " + serialNumber));
         UUID merchantId = terminal.merchantId();
 
+        TerminalAttestation.Format verifiedFormat = null;
         if (requireAttestation) {
             if (merchantCode == null || !merchantCode.matches("\\d{6}")) {
                 throw ApiException.badRequest("pairing_failed", "Invalid merchant code or pairing code");
@@ -346,7 +341,8 @@ public class PosTerminalService {
                 throw ApiException.badRequest("pairing_failed", "Invalid merchant code or pairing code");
             }
             String canonicalChallenge = "pos-pair:" + merchantCode + ":" + serialNumber + ":" + (pairingCode == null ? "" : pairingCode);
-            verifyEcdsaP256Attestation(attestationPublicKey, attestationSignatureBase64, canonicalChallenge);
+            verifiedFormat = TerminalAttestation.verify(
+                    attestationFormat, attestationPublicKey, attestationSignatureBase64, canonicalChallenge);
         }
 
         // Serialize pairing attempts per merchant so concurrent guesses cannot bypass the 5-attempt lockout
@@ -400,9 +396,8 @@ public class PosTerminalService {
         PosDukptKeyManagementService.TerminalDukptProfile dukpt =
                 dukptService.provisionTerminal(terminal.id(), merchantId, null);
         String ksnPrefix = dukpt.initialKsn().substring(0, 15);
-        String resolvedFormat = (attestationFormat != null && !attestationFormat.isBlank())
-                ? attestationFormat.trim()
-                : (attestationPublicKey != null && !attestationPublicKey.isBlank() ? "ECDSA_P256" : null);
+        // Store only the format that was actually verified, never the raw client-supplied string.
+        String resolvedFormat = verifiedFormat != null ? verifiedFormat.name() : null;
 
         int paired = db.sql("""
             UPDATE pos_terminal
@@ -456,43 +451,5 @@ public class PosTerminalService {
 
     static String hashPairingCode(UUID merchantId, String code) {
         return Idempotency.sha256("pos-pairing:" + merchantId + ":" + code);
-    }
-
-    private static void verifyEcdsaP256Attestation(
-            String publicKeyPemOrBase64,
-            String signatureBase64,
-            String canonicalPayload) {
-        if (publicKeyPemOrBase64 == null || publicKeyPemOrBase64.isBlank()
-                || signatureBase64 == null || signatureBase64.isBlank()) {
-            throw ApiException.badRequest("attestation_required",
-                    "ECDSA P-256 attestation public key and signature are required");
-        }
-        try {
-            String clean = publicKeyPemOrBase64
-                    .replace("-----BEGIN PUBLIC KEY-----", "")
-                    .replace("-----END PUBLIC KEY-----", "")
-                    .replaceAll("\\s+", "");
-            byte[] der = Base64.getDecoder().decode(clean);
-            KeyFactory kf = KeyFactory.getInstance("EC");
-            PublicKey pk = kf.generatePublic(new X509EncodedKeySpec(der));
-            if (!(pk instanceof ECPublicKey ecPk)
-                    || ecPk.getParams().getCurve().getField().getFieldSize() != 256) {
-                throw ApiException.badRequest("invalid_attestation_key",
-                        "Attestation key must be ECDSA P-256 (secp256r1)");
-            }
-            Signature sig = Signature.getInstance("SHA256withECDSA");
-            sig.initVerify(ecPk);
-            sig.update(canonicalPayload.getBytes(StandardCharsets.UTF_8));
-            byte[] sigBytes = Base64.getDecoder().decode(signatureBase64.trim());
-            if (!sig.verify(sigBytes)) {
-                throw ApiException.badRequest("attestation_verification_failed",
-                        "Terminal attestation signature is invalid");
-            }
-        } catch (ApiException e) {
-            throw e;
-        } catch (Exception e) {
-            throw ApiException.badRequest("invalid_attestation",
-                    "Failed to verify ECDSA P-256 terminal attestation");
-        }
     }
 }
