@@ -230,6 +230,51 @@ public class ProductionSafetyCheck {
         return p;
     }
 
+    /**
+     * Security keys are optional, but when configured they must be bound to the real console: every origin is
+     * https and on the relying-party domain, and mandatory mode needs the feature configured.
+     */
+    public static List<String> securityKeyProblems(Environment env) {
+        List<String> p = new ArrayList<>();
+        String rpId = env.getProperty("elepay.auth.security-key.rp-id", "").trim().toLowerCase(java.util.Locale.ROOT);
+        String origins = env.getProperty("elepay.auth.security-key.origins", "").trim();
+        boolean required = Boolean.parseBoolean(env.getProperty("elepay.auth.security-key.required", "false").trim());
+        if (rpId.isEmpty()) {
+            if (required) {
+                p.add("elepay.auth.security-key.required=true needs ELEPAY_SECURITY_KEY_RP_ID and ELEPAY_SECURITY_KEY_ORIGINS");
+            }
+            return p;
+        }
+        if ("localhost".equals(rpId) || rpId.contains("/") || rpId.contains(":")) {
+            p.add("ELEPAY_SECURITY_KEY_RP_ID must be the production console domain (e.g. elepay.com.gh), not " + rpId);
+        }
+        if (origins.isEmpty()) {
+            p.add("ELEPAY_SECURITY_KEY_ORIGINS must list the https origin(s) of the ELEPAY console");
+        }
+        for (String raw : origins.split(",")) {
+            String origin = raw.trim();
+            if (origin.isEmpty()) continue;
+            java.net.URI uri;
+            try {
+                uri = java.net.URI.create(origin);
+            } catch (IllegalArgumentException e) {
+                p.add("Invalid security key origin: " + origin);
+                continue;
+            }
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(java.util.Locale.ROOT);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) {
+                p.add("Security key origin must use https: " + origin);
+            }
+            if (!(host.equals(rpId) || host.endsWith("." + rpId))) {
+                p.add("Security key origin " + origin + " is not on the relying-party domain " + rpId);
+            }
+            if (uri.getPath() != null && !uri.getPath().isEmpty() && !"/".equals(uri.getPath())) {
+                p.add("Security key origin must not contain a path: " + origin);
+            }
+        }
+        return p;
+    }
+
     /** True when every address of {@code inner} lies inside {@code outer}. */
     static boolean within(com.elepay.identity.CidrBlock inner, com.elepay.identity.CidrBlock outer) {
         return inner.bytes() == outer.bytes()
@@ -379,6 +424,7 @@ public class ProductionSafetyCheck {
                     + dormantModulesEnabled + "')");
         }
         p.addAll(forwardedHeaderProblems(env));
+        p.addAll(securityKeyProblems(env));
         String proxies = env.getProperty("elepay.security.trusted-proxies", "");
         if ("native".equalsIgnoreCase(env.getProperty("server.forward-headers-strategy", "")) && proxies.isBlank()) {
             p.add("elepay.security.trusted-proxies must be non-blank when server.forward-headers-strategy=native");

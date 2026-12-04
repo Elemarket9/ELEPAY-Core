@@ -15,6 +15,7 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -73,10 +74,26 @@ public class NativeAuthService {
             String accessToken,
             String tokenType,
             long expiresInSeconds,
-            AuthUserView user
-    ) {}
+            AuthUserView user,
+            /* Both codes are correct; finish with POST /v1/auth/verify-security-key (key or recovery code). */
+            boolean securityKeyRequired,
+            /* navigator.credentials.get() options as JSON, or null if only a recovery code can be used. */
+            String securityKeyOptions,
+            /* Keys are mandatory for this account's privileged roles but this sign-in did not use one: the
+               token omits those roles until the user registers a key and signs in again with it. */
+            boolean securityKeySetupRequired
+    ) {
+        public VerifyResponse(boolean verified, boolean emailVerified, boolean smsVerified, String accessToken,
+                              String tokenType, long expiresInSeconds, AuthUserView user) {
+            this(verified, emailVerified, smsVerified, accessToken, tokenType, expiresInSeconds, user,
+                    false, null, false);
+        }
+    }
+
+    private static final int MAX_SECURITY_KEY_ATTEMPTS = 5;
 
     private final JdbcClient db;
+    private final SecurityKeyService securityKeys;
     private final VerificationDelivery verificationDelivery;
     private final Environment env;
     private final Audit audit;
@@ -95,6 +112,7 @@ public class NativeAuthService {
             Environment env,
             @Autowired(required = false) Audit audit,
             @Autowired(required = false) DistributedSessionService sessionService,
+            @Autowired(required = false) SecurityKeyService securityKeys,
             @Value("${elepay.auth.jwt-signing-secret:}") String jwtSigningSecret,
             @Value("${elepay.auth.jwt-ttl-seconds:3600}") long jwtTtlSeconds,
             @Value("${elepay.auth.resend-cooldown-seconds:30}") long resendCooldownSeconds,
@@ -105,6 +123,7 @@ public class NativeAuthService {
         this.env = env;
         this.audit = audit;
         this.sessionService = sessionService;
+        this.securityKeys = securityKeys;
         this.jwtSigningSecret = jwtSigningSecret == null ? "" : jwtSigningSecret.trim();
         this.jwtTtlSeconds = Math.max(300, jwtTtlSeconds);
         this.resendCooldownSeconds = Math.max(0, resendCooldownSeconds);
@@ -231,6 +250,10 @@ public class NativeAuthService {
         OffsetDateTime nextEmailVerifiedAt = emailMatch ? (ch.emailVerifiedAt() != null ? ch.emailVerifiedAt() : now) : null;
         OffsetDateTime nextSmsVerifiedAt = smsMatch ? (ch.smsVerifiedAt() != null ? ch.smsVerifiedAt() : now) : null;
         boolean bothVerified = nextEmailVerifiedAt != null && nextSmsVerifiedAt != null;
+        // An account with an active security key needs the key (or a recovery code) as well: the challenge
+        // stays open until POST /v1/auth/verify-security-key succeeds.
+        boolean keyStep = bothVerified && "login".equals(ch.purpose())
+                && securityKeys != null && securityKeys.keyRequiredAtSignIn(ch.accountId());
 
         db.sql("""
                 UPDATE auth_verification_challenge
@@ -240,7 +263,7 @@ public class NativeAuthService {
                 WHERE id = :id""")
                 .param("ev", nextEmailVerifiedAt)
                 .param("sv", nextSmsVerifiedAt)
-                .param("consumed", bothVerified ? now : null)
+                .param("consumed", bothVerified && !keyStep ? now : null)
                 .param("id", challengeId)
                 .update();
 
@@ -248,8 +271,64 @@ public class NativeAuthService {
             return new VerifyResponse(false, nextEmailVerifiedAt != null, nextSmsVerifiedAt != null,
                     null, null, 0, null);
         }
+        if (keyStep) {
+            var options = securityKeys.startLogin(ch.accountId(), challengeId);
+            return new VerifyResponse(false, true, true, null, null, 0, null,
+                    true, options == null ? null : options.publicKeyOptionsJson(), false);
+        }
+        return completeSignIn(ch.accountId(), now, List.of());
+    }
 
-        AccountRow account = findByIdForUpdate(ch.accountId());
+    /**
+     * Second step for accounts with a security key: verifies a WebAuthn assertion, or one recovery code,
+     * for a sign-in challenge whose email and SMS codes are already verified, then issues the token.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
+    public VerifyResponse verifySecurityKey(UUID challengeId, String credentialJson, String recoveryCode) {
+        if (challengeId == null) {
+            throw ApiException.badRequest("challenge_required", "Verification challenge ID is required");
+        }
+        if (securityKeys == null) {
+            throw ApiException.badRequest("security_key_unavailable", "Security keys are not available");
+        }
+        ChallengeRow ch = loadChallengeForUpdate(challengeId);
+        OffsetDateTime now = OffsetDateTime.now();
+        if (!"login".equals(ch.purpose()) || ch.emailVerifiedAt() == null || ch.smsVerifiedAt() == null) {
+            throw ApiException.forbidden("Enter the email and SMS codes first");
+        }
+        if (ch.consumedAt() != null) {
+            throw ApiException.forbidden("This verification challenge has already been used");
+        }
+        if (ch.expiresAt().isBefore(now)) {
+            throw ApiException.forbidden("This sign-in has expired. Start again.");
+        }
+        Integer keyAttempts = db.sql("SELECT security_key_attempts FROM auth_verification_challenge WHERE id = :id")
+                .param("id", challengeId).query(Integer.class).single();
+        if (keyAttempts != null && keyAttempts >= MAX_SECURITY_KEY_ATTEMPTS) {
+            throw ApiException.forbidden("Too many failed security key attempts. Start again.");
+        }
+        if (!securityKeys.keyRequiredAtSignIn(ch.accountId())) {
+            throw ApiException.badRequest("no_security_key", "This account has no security key");
+        }
+
+        boolean useRecovery = recoveryCode != null && !recoveryCode.isBlank();
+        boolean ok = useRecovery
+                ? securityKeys.consumeRecoveryCode(ch.accountId(), recoveryCode)
+                : securityKeys.finishLogin(ch.accountId(), challengeId, credentialJson);
+        if (!ok) {
+            db.sql("UPDATE auth_verification_challenge SET security_key_attempts = security_key_attempts + 1 WHERE id = :id")
+                    .param("id", challengeId).update();
+            throw ApiException.forbidden(useRecovery ? "Invalid or already used recovery code"
+                    : "Security key verification failed");
+        }
+        db.sql("UPDATE auth_verification_challenge SET security_key_verified_at = :now, consumed_at = :now WHERE id = :id")
+                .param("now", now).param("id", challengeId).update();
+        return completeSignIn(ch.accountId(), now,
+                List.of(useRecovery ? SecurityKeyService.AMR_RECOVERY : SecurityKeyService.AMR_KEY));
+    }
+
+    private VerifyResponse completeSignIn(UUID accountId, OffsetDateTime now, List<String> extraAmr) {
+        AccountRow account = findByIdForUpdate(accountId);
         if (isAccountBlocked(account.status())) {
             throw ApiException.forbidden("This account is suspended. Contact ELEPAY support.");
         }
@@ -268,7 +347,17 @@ public class NativeAuthService {
         }
 
         List<String> roles = parseRoles(account.roles());
-        String token = mintJwt(account, roles);
+        List<String> amr = new ArrayList<>(List.of("pwd", "email_otp", "sms_otp"));
+        amr.addAll(extraAmr);
+        boolean keyUsed = !extraAmr.isEmpty();
+        boolean setupRequired = false;
+        if (securityKeys != null && securityKeys.required() && !keyUsed && SecurityKeyService.eligible(roles)) {
+            // Mandatory mode: privileged roles only travel in key-verified tokens.
+            roles = roles.stream().filter(r -> !SecurityKeyService.ELIGIBLE_ROLES.contains(r)).toList();
+            if (roles.isEmpty()) roles = List.of("user");
+            setupRequired = true;
+        }
+        String token = mintJwt(account, roles, amr);
         return new VerifyResponse(
                 true,
                 true,
@@ -276,7 +365,10 @@ public class NativeAuthService {
                 token,
                 "Bearer",
                 jwtTtlSeconds,
-                new AuthUserView(account.id(), account.fullName(), account.email(), account.phone(), roles, true, true)
+                new AuthUserView(account.id(), account.fullName(), account.email(), account.phone(), roles, true, true),
+                false,
+                null,
+                setupRequired
         );
     }
 
@@ -581,7 +673,7 @@ public class NativeAuthService {
                 CHALLENGE_TTL_MINUTES * 60, false, false);
     }
 
-    private String mintJwt(AccountRow account, List<String> roles) {
+    private String mintJwt(AccountRow account, List<String> roles, List<String> amr) {
         byte[] secret = resolveSigningSecret();
         try {
             Instant now = Instant.now();
@@ -607,7 +699,7 @@ public class NativeAuthService {
                     .claim("email_verified", true)
                     .claim("phone_number_verified", true)
                     .claim("roles", roles)
-                    .claim("amr", List.of("pwd", "email_otp", "sms_otp"))
+                    .claim("amr", amr)
                     .issueTime(Date.from(now))
                     .expirationTime(Date.from(now.plusSeconds(jwtTtlSeconds)))
                     .build();

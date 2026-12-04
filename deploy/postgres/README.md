@@ -21,6 +21,10 @@ Set the variables below and run `docker compose -f deploy/docker-compose.prod.ym
 
 | Variable | Purpose |
 | --- | --- |
+You choose all of these passwords yourself; nothing generates them for you. Use a different password for each
+role. The setup script refuses `ELEPAY_DB_PASSWORD` and `ELEPAY_FLYWAY_PASSWORD` if they are shorter than 24
+characters. Symbols are fine; if one contains `$`, quote it in your `.env` file or shell (`'...'`).
+
 | `ELEPAY_DB_SUPERUSER_PASSWORD` | bootstrap superuser password (new) |
 | `ELEPAY_DB_SUPERUSER` | bootstrap superuser name, default `postgres` (new, optional) |
 | `ELEPAY_FLYWAY_PASSWORD` | `elepay_migrator` password, 24+ characters (new) |
@@ -35,7 +39,8 @@ The init script does not run again on an existing volume, so run it by hand once
 cd deploy
 # 1. Keep your current superuser as the bootstrap account: it is the old ELEPAY_DB_USER / ELEPAY_DB_PASSWORD.
 export ELEPAY_DB_SUPERUSER="$OLD_ELEPAY_DB_USER" ELEPAY_DB_SUPERUSER_PASSWORD="$OLD_ELEPAY_DB_PASSWORD"
-export ELEPAY_DB_PASSWORD="$(openssl rand -base64 33)" ELEPAY_FLYWAY_PASSWORD="$(openssl rand -base64 33)"
+# Your own passwords, 24+ characters each (or generate them, e.g. `openssl rand -base64 33`).
+export ELEPAY_DB_PASSWORD='your-own-app-password-24+chars' ELEPAY_FLYWAY_PASSWORD='your-own-migrator-password-24+chars'
 
 # 2. Create the roles in the running database.
 docker compose -f docker-compose.prod.yml exec -T \

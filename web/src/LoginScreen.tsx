@@ -10,10 +10,13 @@ import {
   signIn,
   signInOidc,
   verifyEmailAndSms,
+  verifySecurityKey,
 } from "./auth";
-import { BrandMark, IconLock } from "./ui/Icons";
+import { SecurityKeysPanel } from "./SecurityKeysPanel";
+import { BrandMark, IconKey, IconLock } from "./ui/Icons";
+import { getAssertion } from "./webauthn";
 
-type Mode = "login" | "register" | "verify" | "forgot" | "reset";
+type Mode = "login" | "register" | "verify" | "securityKey" | "keySetup" | "forgot" | "reset";
 
 export function LoginScreen({
   roles = [],
@@ -43,6 +46,11 @@ export function LoginScreen({
   const [emailVerified, setEmailVerified] = useState(false);
   const [smsVerified, setSmsVerified] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
+
+  // Security key step (accounts that registered a key)
+  const [keyOptions, setKeyOptions] = useState<string | null>(null);
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState("");
 
   // Dev quick sign-in
   const [devSubject, setDevSubject] = useState("");
@@ -126,13 +134,65 @@ export function LoginScreen({
       const res = await verifyEmailAndSms(challenge.challengeId, emailCode, smsCode);
       setEmailVerified(res.emailVerified);
       setSmsVerified(res.smsVerified);
-      if (res.verified && res.accessToken) {
-        onAuthenticated();
+      if (res.securityKeyRequired) {
+        setKeyOptions(res.securityKeyOptions ?? null);
+        setUseRecoveryCode(!res.securityKeyOptions);
+        setRecoveryCode("");
+        setMode("securityKey");
+      } else if (res.verified && res.accessToken) {
+        if (res.securityKeySetupRequired) setMode("keySetup");
+        else onAuthenticated();
       } else {
         setNotice("One channel verified — enter the remaining code to finish signing in.");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Fresh key options for another try: the codes are already verified, so /verify just re-issues them. */
+  async function refreshKeyOptions(): Promise<string | null> {
+    if (!challenge) return null;
+    const res = await verifyEmailAndSms(challenge.challengeId, emailCode, smsCode);
+    const next = res.securityKeyOptions ?? null;
+    setKeyOptions(next);
+    return next;
+  }
+
+  async function handleSecurityKey(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!challenge || busy) return;
+    setError(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      let res;
+      if (useRecoveryCode) {
+        if (recoveryCode.replace(/[^a-z0-9]/gi, "").length < 12) {
+          setError("Enter one of your recovery codes, e.g. abcde-fghjk-mnpqr.");
+          return;
+        }
+        res = await verifySecurityKey(challenge.challengeId, { recoveryCode: recoveryCode.trim() });
+      } else {
+        const options = keyOptions ?? (await refreshKeyOptions());
+        if (!options) {
+          setUseRecoveryCode(true);
+          setError("Security key sign-in is unavailable right now. Use a recovery code.");
+          return;
+        }
+        const credential = await getAssertion(options);
+        res = await verifySecurityKey(challenge.challengeId, { credential });
+      }
+      if (res.verified && res.accessToken) {
+        if (res.securityKeySetupRequired) setMode("keySetup");
+        else onAuthenticated();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      // Each key request is single use; fetch new options for the next try.
+      setKeyOptions(null);
     } finally {
       setBusy(false);
     }
@@ -224,7 +284,11 @@ export function LoginScreen({
                 ? "Create ELEPAY Account"
                 : mode === "verify"
                   ? "Verify Email & SMS"
-                  : mode === "forgot" || mode === "reset"
+                  : mode === "securityKey"
+                    ? "Security Key"
+                    : mode === "keySetup"
+                      ? "Add a Security Key"
+                      : mode === "forgot" || mode === "reset"
                     ? "Reset Password"
                     : "Sign in to ELEPAY"}
             </h1>
@@ -441,6 +505,69 @@ export function LoginScreen({
               </button>
             </div>
           </form>
+        )}
+
+        {mode === "securityKey" && challenge && (
+          <form onSubmit={(e) => void handleSecurityKey(e)}>
+            <p className="small muted" style={{ marginTop: 0 }}>
+              Codes accepted. This account is protected by a security key: insert or tap your key to finish signing in.
+            </p>
+            {!useRecoveryCode ? (
+              <button type="submit" className="large full-width" disabled={busy} style={{ marginTop: "0.5rem" }}>
+                <IconKey size={16} />
+                {busy ? "Touch your security key…" : "Use security key"}
+              </button>
+            ) : (
+              <>
+                <label>
+                  Recovery code
+                  <input
+                    className="mono"
+                    autoComplete="one-time-code"
+                    value={recoveryCode}
+                    onChange={(e) => setRecoveryCode(e.target.value)}
+                    placeholder="abcde-fghjk-mnpqr"
+                    required
+                  />
+                </label>
+                <p className="small muted">Each recovery code works once. Ask another ops admin to reset your keys if you have none left.</p>
+                <button type="submit" className="large full-width" disabled={busy} style={{ marginTop: "0.5rem" }}>
+                  {busy ? "Checking…" : "Sign in with recovery code"}
+                </button>
+              </>
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", marginTop: "0.75rem" }}>
+              <button
+                type="button"
+                className="link small"
+                disabled={busy}
+                onClick={() => { setUseRecoveryCode((v) => !v); setError(null); }}
+              >
+                {useRecoveryCode ? "Use my security key instead" : "Lost your key? Use a recovery code"}
+              </button>
+              <button
+                type="button"
+                className="link small"
+                disabled={busy}
+                onClick={() => { setMode("login"); setChallenge(null); setError(null); setNotice(null); }}
+              >
+                Back to sign in
+              </button>
+            </div>
+          </form>
+        )}
+
+        {mode === "keySetup" && (
+          <div>
+            <p className="notice error" style={{ marginTop: 0 }}>
+              Your admin access needs a security key. You are signed in without admin rights until you add one and
+              sign in again with it.
+            </p>
+            <SecurityKeysPanel />
+            <button type="button" className="secondary full-width" onClick={onAuthenticated} style={{ marginTop: "0.75rem" }}>
+              Continue without admin access
+            </button>
+          </div>
         )}
 
         {mode === "forgot" && (

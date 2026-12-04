@@ -134,6 +134,11 @@ services:
       # in the environment only to override. With nginx running on this host, this is the gateway of the
       # edge_egress network, e.g. 172.30.240.1/32.
       ELEPAY_TRUSTED_PROXIES: ${ELEPAY_TRUSTED_PROXIES:?set me}
+      # Optional security keys for ops_admin / finance_ops (docs/security-keys.md). Leave the RP ID empty to keep
+      # the feature off; ELEPAY_ADMIN_SECURITY_KEY_REQUIRED=true makes keys mandatory for those roles.
+      ELEPAY_SECURITY_KEY_RP_ID: ${ELEPAY_SECURITY_KEY_RP_ID:-}
+      ELEPAY_SECURITY_KEY_ORIGINS: ${ELEPAY_SECURITY_KEY_ORIGINS:-}
+      ELEPAY_ADMIN_SECURITY_KEY_REQUIRED: ${ELEPAY_ADMIN_SECURITY_KEY_REQUIRED:-false}
       # Scoped partner egress allowlist (defaults to the application-prod.properties allowlist so unset
       # host env vars never wipe it to "" and block ProductionSafetyCheck).
       ELEPAY_PARTNER_EGRESS_HOSTS: ${ELEPAY_PARTNER_EGRESS_HOSTS:-custodian.gcb.com.gh,custodian.ecobank.com.gh,custodian.stanbic.com.gh,proxy.momoapi.mtn.com,momoapi.momo.africa,api.telecelcash.com.gh,openapi.telecel.com.gh,api.airteltigomoney.com.gh,openapi.at.com.gh,gip.ghipss.com,api.ghipss.com,switch.ghipss.com}

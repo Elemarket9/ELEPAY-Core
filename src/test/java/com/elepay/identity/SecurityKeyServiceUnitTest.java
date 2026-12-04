@@ -1,0 +1,80 @@
+package com.elepay.identity;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.elepay.security.ProductionSafetyCheck;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
+
+class SecurityKeyServiceUnitTest {
+
+    @Test
+    void recoveryCodesAreHighEntropyAndNormaliseForEntry() {
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < 200; i++) {
+            String code = SecurityKeyService.newRecoveryCode();
+            assertThat(code).matches("[a-z2-9]{5}-[a-z2-9]{5}-[a-z2-9]{5}");
+            assertThat(code).doesNotContain("0", "1", "l", "o", "i");
+            seen.add(code);
+        }
+        assertThat(seen).hasSize(200);
+        assertThat(SecurityKeyService.normalizeRecoveryCode(" ABCDE-fghjk mnpqr "))
+                .isEqualTo("abcdefghjkmnpqr");
+        assertThat(SecurityKeyService.sha256Hex("abc")).hasSize(64);
+    }
+
+    @Test
+    void onlyOpsAdminAndFinanceAreEligible() {
+        assertThat(SecurityKeyService.eligible(List.of("ops_admin"))).isTrue();
+        assertThat(SecurityKeyService.eligible(List.of("user", "finance_ops"))).isTrue();
+        assertThat(SecurityKeyService.eligible(List.of("ops", "support_agent", "user"))).isFalse();
+        assertThat(SecurityKeyService.eligible(null)).isFalse();
+    }
+
+    @Test
+    void disabledWithoutRelyingPartyIdOrOrigins() {
+        assertThat(SecurityKeyService.buildRelyingParty(null, "", "ELEPAY", "https://console.elepay.com.gh")).isNull();
+        assertThat(SecurityKeyService.buildRelyingParty(null, "elepay.com.gh", "ELEPAY", " ")).isNull();
+        var rp = SecurityKeyService.buildRelyingParty(null, "elepay.com.gh", "ELEPAY",
+                "https://console.elepay.com.gh, https://ops.elepay.com.gh");
+        assertThat(rp).isNotNull();
+        assertThat(rp.getIdentity().getId()).isEqualTo("elepay.com.gh");
+        assertThat(rp.getOrigins()).containsExactly("https://console.elepay.com.gh", "https://ops.elepay.com.gh");
+    }
+
+    // ---- ProductionSafetyCheck: security key settings ------------------------------------------------------
+
+    @Test
+    void securityKeysMayBeLeftUnconfiguredInProduction() {
+        assertThat(ProductionSafetyCheck.securityKeyProblems(new MockEnvironment())).isEmpty();
+    }
+
+    @Test
+    void mandatoryModeNeedsTheFeatureConfigured() {
+        var env = new MockEnvironment().withProperty("elepay.auth.security-key.required", "true");
+        assertThat(ProductionSafetyCheck.securityKeyProblems(env))
+                .singleElement().asString().contains("ELEPAY_SECURITY_KEY_RP_ID");
+    }
+
+    @Test
+    void productionOriginsMustBeHttpsOnTheRelyingPartyDomain() {
+        var good = new MockEnvironment()
+                .withProperty("elepay.auth.security-key.rp-id", "elepay.com.gh")
+                .withProperty("elepay.auth.security-key.origins", "https://console.elepay.com.gh,https://elepay.com.gh")
+                .withProperty("elepay.auth.security-key.required", "true");
+        assertThat(ProductionSafetyCheck.securityKeyProblems(good)).isEmpty();
+
+        var bad = new MockEnvironment()
+                .withProperty("elepay.auth.security-key.rp-id", "localhost")
+                .withProperty("elepay.auth.security-key.origins",
+                        "http://console.elepay.com.gh,https://elepay-login.example,https://console.elepay.com.gh/login");
+        assertThat(ProductionSafetyCheck.securityKeyProblems(bad))
+                .anySatisfy(p -> assertThat(p).contains("not localhost"))
+                .anySatisfy(p -> assertThat(p).contains("must use https"))
+                .anySatisfy(p -> assertThat(p).contains("not on the relying-party domain"))
+                .anySatisfy(p -> assertThat(p).contains("must not contain a path"));
+    }
+}
