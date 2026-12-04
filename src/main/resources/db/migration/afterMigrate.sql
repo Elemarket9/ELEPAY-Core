@@ -1,8 +1,9 @@
 -- Flyway afterMigrate callback: least-privilege ownership and grants (audit finding 6.1).
 --
 -- Runs after every `migrate`, so tables added by future migrations are covered automatically.
--- It does nothing unless the placeholder elepay_least_privilege is 'true' (application-prod.properties and
--- the one-shot migrate runner set it). Sandbox, dev and test databases are left exactly as before.
+-- It does nothing unless the session setting elepay.least_privilege is 'true': the one-shot migrate runner
+-- sets it with a Flyway init SQL. Any other Flyway run (sandbox, dev, tests, tools) leaves databases as before.
+-- A session setting is used rather than a Flyway placeholder so Flyway runs that know nothing about it still work.
 --
 -- When enabled it requires the roles created by deploy/postgres/init/10-elepay-roles.sh and:
 --   1. hands ownership of the public schema and every ELEPAY table, sequence and function to elepay_owner
@@ -32,12 +33,12 @@ DECLARE
         'prune_idempotent_requests(integer, integer)',
         'archive_published_outbox_events(integer, integer)'];
 BEGIN
-    IF '${elepay_least_privilege}' IS DISTINCT FROM 'true' THEN
+    IF coalesce(current_setting('elepay.least_privilege', true), '') <> 'true' THEN
         RETURN;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'elepay_owner')
        OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'elepay_app') THEN
-        RAISE EXCEPTION 'elepay_least_privilege is enabled but roles elepay_owner/elepay_app are missing; '
+        RAISE EXCEPTION 'elepay.least_privilege is enabled but roles elepay_owner/elepay_app are missing; '
             'run deploy/postgres/init/10-elepay-roles.sh first';
     END IF;
     IF (SELECT rolsuper FROM pg_roles WHERE rolname = 'elepay_app') THEN

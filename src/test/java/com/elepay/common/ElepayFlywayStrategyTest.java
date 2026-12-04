@@ -58,7 +58,7 @@ class ElepayFlywayStrategyTest {
         assertThat(config.getUser()).isEqualTo("elepay_migrator");
         assertThat(config.isCleanDisabled()).isTrue();
         assertThat(config.isOutOfOrder()).isFalse();
-        assertThat(config.getPlaceholders()).containsEntry("elepay_least_privilege", "true");
+        assertThat(config.getInitSql()).isEqualTo("SET elepay.least_privilege = 'true'");
         assertThat(config.getLocations()).extracting(Object::toString).containsExactly("classpath:db/migration");
     }
 

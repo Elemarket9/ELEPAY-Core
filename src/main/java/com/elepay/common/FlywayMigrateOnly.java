@@ -44,7 +44,8 @@ public final class FlywayMigrateOnly {
                 .cleanDisabled(true)
                 .outOfOrder(false)
                 .validateOnMigrate(true)
-                .placeholders(Map.of("elepay_least_privilege", String.valueOf(Boolean.parseBoolean(leastPrivilege))));
+                // Read by the afterMigrate.sql callback: hand ownership to elepay_owner and apply elepay_app grants.
+                .initSql(Boolean.parseBoolean(leastPrivilege) ? "SET elepay.least_privilege = 'true'" : null);
     }
 
     private static String required(Map<String, String> env, String name) {

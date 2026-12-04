@@ -196,7 +196,7 @@ class ProductionSafetyCheckWeek1Test {
         env.getPropertySources().addFirst(new org.springframework.core.io.support.ResourcePropertySource(
                 new org.springframework.core.io.ClassPathResource("application-prod.properties")));
         assertThat(env.getProperty("elepay.flyway.mode")).isEqualTo("validate");
-        assertThat(env.getProperty("spring.flyway.placeholders.elepay_least_privilege")).isEqualTo("true");
+        assertThat(env.getProperty("spring.flyway.init-sqls")).isEqualTo("SET elepay.least_privilege = 'true'");
         assertThat(env.getProperty("server.forward-headers-strategy")).isEqualTo("native");
         // With neither variable set it resolves to blank, which the safety check refuses.
         assertThat(env.getProperty("server.tomcat.remoteip.internal-proxies")).isEmpty();

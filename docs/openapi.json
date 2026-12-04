@@ -91,6 +91,14 @@
         },
         "type" : "object"
       },
+      "AdminResetRequest" : {
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "AdvanceRequest" : {
         "properties" : {
           "actionId" : {
@@ -3076,6 +3084,21 @@
             "maxItems" : 500,
             "minItems" : 0,
             "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "FinishRegistrationRequest" : {
+        "properties" : {
+          "ceremonyId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "credential" : {
+            "type" : "string"
+          },
+          "nickname" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -7062,6 +7085,32 @@
         },
         "type" : "object"
       },
+      "RegistrationFinish" : {
+        "properties" : {
+          "key" : {
+            "$ref" : "#/components/schemas/SecurityKeyView"
+          },
+          "recoveryCodes" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "RegistrationStart" : {
+        "properties" : {
+          "ceremonyId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "publicKeyOptionsJson" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "RegulatoryProfile" : {
         "properties" : {
           "address" : {
@@ -7713,6 +7762,32 @@
         },
         "type" : "object"
       },
+      "SecurityKeyView" : {
+        "properties" : {
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "lastUsedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "nickname" : {
+            "type" : "string"
+          },
+          "transports" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "SelectedRoute" : {
         "properties" : {
           "channel" : {
@@ -8109,6 +8184,33 @@
           },
           "printerAddress" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Status" : {
+        "properties" : {
+          "eligible" : {
+            "type" : "boolean"
+          },
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "keyRequiredAtSignIn" : {
+            "type" : "boolean"
+          },
+          "keys" : {
+            "items" : {
+              "$ref" : "#/components/schemas/SecurityKeyView"
+            },
+            "type" : "array"
+          },
+          "recoveryCodesRemaining" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "required" : {
+            "type" : "boolean"
           }
         },
         "type" : "object"
@@ -9357,6 +9459,15 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "securityKeyOptions" : {
+            "type" : "string"
+          },
+          "securityKeyRequired" : {
+            "type" : "boolean"
+          },
+          "securityKeySetupRequired" : {
+            "type" : "boolean"
+          },
           "smsVerified" : {
             "type" : "boolean"
           },
@@ -9368,6 +9479,21 @@
           },
           "verified" : {
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "VerifySecurityKeyRequest" : {
+        "properties" : {
+          "challengeId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "credential" : {
+            "type" : "string"
+          },
+          "recoveryCode" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -10130,6 +10256,43 @@
         "tags" : [ "auth-controller" ]
       }
     },
+    "/v1/auth/admin/accounts/{id}/security-keys/reset" : {
+      "post" : {
+        "operationId" : "adminReset",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AdminResetRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
     "/v1/auth/forgot-password" : {
       "post" : {
         "operationId" : "forgotPassword",
@@ -10289,6 +10452,122 @@
         "tags" : [ "auth-controller" ]
       }
     },
+    "/v1/auth/security-keys" : {
+      "get" : {
+        "operationId" : "status_4",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Status"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
+    "/v1/auth/security-keys/recovery-codes" : {
+      "post" : {
+        "operationId" : "regenerateRecoveryCodes",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : {
+                    "items" : {
+                      "type" : "string"
+                    },
+                    "type" : "array"
+                  },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
+    "/v1/auth/security-keys/registration" : {
+      "post" : {
+        "operationId" : "finishRegistration",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/FinishRegistrationRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RegistrationFinish"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
+    "/v1/auth/security-keys/registration/options" : {
+      "post" : {
+        "operationId" : "startRegistration",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RegistrationStart"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
+    "/v1/auth/security-keys/{id}" : {
+      "delete" : {
+        "operationId" : "remove",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
     "/v1/auth/verify" : {
       "post" : {
         "operationId" : "verify",
@@ -10297,6 +10576,34 @@
             "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/VerifyRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/VerifyResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
+    "/v1/auth/verify-security-key" : {
+      "post" : {
+        "operationId" : "verifySecurityKey",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/VerifySecurityKeyRequest"
               }
             }
           },

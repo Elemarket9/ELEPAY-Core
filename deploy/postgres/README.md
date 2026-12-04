@@ -12,7 +12,7 @@ Audit finding 6.1: the application used to connect as the PostgreSQL bootstrap s
 ¹ Migrations V49, V74 and V89 create `EVENT TRIGGER`s, which PostgreSQL allows only for superusers. Its password goes only to the migration job, never to the app.
 
 - `init/10-elepay-roles.sh` creates the roles and sets their passwords. It is idempotent, and re-running it rotates passwords.
-- `src/main/resources/db/migration/afterMigrate.sql` runs after every migration. It hands ownership to `elepay_owner` and re-applies `elepay_app`'s grants, so new tables are covered automatically. It only acts when the Flyway placeholder `elepay_least_privilege=true`, which is set in prod and by the migrate job.
+- `src/main/resources/db/migration/afterMigrate.sql` runs after every migration. It hands ownership to `elepay_owner` and re-applies `elepay_app`'s grants, so new tables are covered automatically. It only acts when the session setting `elepay.least_privilege` is `true`, which the migrate job (and prod config) set; any other Flyway run is unaffected.
 - At boot, `ProductionSafetyCheck` refuses to start if the app's role is a superuser, has `CREATEROLE` or `BYPASSRLS`, owns any table, or is a member of `elepay_owner`.
 
 ## New deployment
