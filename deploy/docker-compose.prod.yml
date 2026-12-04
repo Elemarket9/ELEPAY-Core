@@ -6,18 +6,31 @@
 # the ":?" syntax makes the stack refuse to start if a required value is missing.
 #
 # Usage:
-#   export ELEPAY_DB_PASSWORD=...  ELEPAY_OIDC_ISSUER=...  (and the rest below)
+#   export ELEPAY_DB_SUPERUSER_PASSWORD=... ELEPAY_DB_PASSWORD=... ELEPAY_FLYWAY_PASSWORD=...  (and the rest below)
 #   docker compose -f deploy/docker-compose.prod.yml up -d
+#
+# Database roles (audit finding 6.1, see deploy/postgres/README.md):
+#   bootstrap superuser  ELEPAY_DB_SUPERUSER / ELEPAY_DB_SUPERUSER_PASSWORD  break-glass only, used by no service
+#   elepay_migrator      ELEPAY_FLYWAY_PASSWORD   used only by the one-shot elepay-migrate service
+#   elepay_app           ELEPAY_DB_PASSWORD       the long-running app; not a superuser, owns nothing
+# The app is published on 127.0.0.1:8080 only (finding 6.2): terminate TLS in nginx on this host (see
+# deploy/edge/nginx.conf) and apply deploy/firewall/docker-user-iptables.sh so only 443 reaches containers.
 services:
   postgres:
     image: postgres:18
     environment:
       POSTGRES_DB: ${ELEPAY_DB_NAME:?set me}
-      POSTGRES_USER: ${ELEPAY_DB_USER:?set me}
+      # Bootstrap superuser: separate from the application role (finding 6.1). No service connects as it.
+      POSTGRES_USER: ${ELEPAY_DB_SUPERUSER:-postgres}
       # No default: fail fast if the production DB password is not injected.
-      POSTGRES_PASSWORD: ${ELEPAY_DB_PASSWORD:?set me}
+      POSTGRES_PASSWORD: ${ELEPAY_DB_SUPERUSER_PASSWORD:?set me}
+      # Read by deploy/postgres/init/10-elepay-roles.sh to create elepay_app and elepay_migrator.
+      ELEPAY_APP_DB_PASSWORD: ${ELEPAY_DB_PASSWORD:?set me}
+      ELEPAY_FLYWAY_PASSWORD: ${ELEPAY_FLYWAY_PASSWORD:?set me}
     volumes:
       - pgdata:/var/lib/postgresql
+      # Runs once on an empty data volume; for an existing volume follow deploy/postgres/README.md.
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
@@ -49,7 +62,33 @@ services:
       - internal_backend
     restart: unless-stopped
 
+  # One-shot migration job (finding 6.1). Applies Flyway migrations from the same image as elepay_migrator,
+  # then exits without starting the application. Its password is never given to the long-running app.
+  elepay-migrate:
+    image: elepay-core:${ELEPAY_IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        VITE_OIDC_ISSUER: ${ELEPAY_OIDC_ISSUER:?set me}
+        VITE_OIDC_CLIENT_ID: ${ELEPAY_OIDC_CLIENT_ID:?set me}
+    user: "10001"
+    command: ["--elepay.migrate-only"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ELEPAY_DB_URL: jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}
+      ELEPAY_FLYWAY_USER: elepay_migrator
+      ELEPAY_FLYWAY_PASSWORD: ${ELEPAY_FLYWAY_PASSWORD:?set me}
+    healthcheck:
+      disable: true
+    networks:
+      - internal_backend
+    restart: "no"
+
   elepay:
+    image: elepay-core:${ELEPAY_IMAGE_TAG:-local}
     build:
       context: ..
       dockerfile: Dockerfile
@@ -63,14 +102,19 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      elepay-migrate:
+        condition: service_completed_successfully
     environment:
       # Real production profile. ProductionSafetyCheck fails closed unless elepay.environment=production
       # (set in application-prod.properties) AND no sandbox/dev/test profile is active.
       SPRING_PROFILES_ACTIVE: prod
       ELEPAY_BIND_ADDRESS: 0.0.0.0
       ELEPAY_DB_URL: jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}
-      ELEPAY_DB_USER: ${ELEPAY_DB_USER:?set me}
+      # Least-privilege runtime role (finding 6.1). ProductionSafetyCheck refuses to boot as a superuser.
+      ELEPAY_DB_USER: elepay_app
       ELEPAY_DB_PASSWORD: ${ELEPAY_DB_PASSWORD:?set me}
+      # Migrations are applied by elepay-migrate; the app only validates that the schema is current.
+      ELEPAY_FLYWAY_MODE: validate
       ELEPAY_REDIS_HOST: redis
       ELEPAY_REDIS_PORT: "6379"
       ELEPAY_REDIS_PASSWORD: ${ELEPAY_REDIS_PASSWORD:?set me}
@@ -85,6 +129,10 @@ services:
       ELEPAY_INTEGRITY_MLDSA65_KEY: ${ELEPAY_INTEGRITY_MLDSA65_KEY:?set me}
       # Required when ELEPAY_MERCHANTTOOLS_ENABLED=true; optional for pure payments-core prod boot.
       ELEPAY_POS_DUKPT_BDK: ${ELEPAY_POS_DUKPT_BDK:-}
+      # The nginx edge's address as the app sees it, in CIDR form (single hosts as /32). Tomcat's
+      # server.tomcat.remoteip.internal-proxies mirrors it (finding 6.3); set ELEPAY_TOMCAT_INTERNAL_PROXIES
+      # in the environment only to override. With nginx running on this host, this is the gateway of the
+      # edge_egress network, e.g. 172.30.240.1/32.
       ELEPAY_TRUSTED_PROXIES: ${ELEPAY_TRUSTED_PROXIES:?set me}
       # Scoped partner egress allowlist (defaults to the application-prod.properties allowlist so unset
       # host env vars never wipe it to "" and block ProductionSafetyCheck).
@@ -102,8 +150,11 @@ services:
     # Allow Spring Boot graceful HTTP drain (30s) and ingestion drain (15s) to complete before SIGKILL.
     stop_grace_period: 45s
     ports:
-      # Public API only. Management port 9090 is never published externally.
-      - "8080:8080"
+      # Finding 6.2: loopback only. The app speaks plain HTTP, so it must never be reachable directly from
+      # the internet; nginx on this host terminates TLS on 443 and proxies to 127.0.0.1:8080. Docker
+      # publishes ports through its own iptables chain, so ufw alone does not protect a 0.0.0.0 mapping.
+      # Management port 9090 is never published.
+      - "127.0.0.1:8080:8080"
     networks:
       - internal_backend
       - edge_egress
@@ -115,6 +166,12 @@ networks:
     internal: true
   edge_egress:
     driver: bridge
+    # Fixed subnet so the gateway (the address host-local nginx traffic arrives from) is predictable for
+    # ELEPAY_TRUSTED_PROXIES. Change it if it collides with an existing network on the host.
+    ipam:
+      config:
+        - subnet: ${ELEPAY_EDGE_SUBNET:-172.30.240.0/24}
+          gateway: ${ELEPAY_EDGE_GATEWAY:-172.30.240.1}
 
 volumes:
   pgdata:

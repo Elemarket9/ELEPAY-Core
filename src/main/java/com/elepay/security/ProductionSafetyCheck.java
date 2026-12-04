@@ -7,7 +7,13 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+import javax.sql.DataSource;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -28,10 +34,214 @@ public class ProductionSafetyCheck {
             "test-only-signing-secret-at-least-32-bytes",
             "ZGV2LW9ubHktaW50ZWdyaXR5LW1hYy1rZXktZm9yLWF1ZGl0LWNoYWluLTY0LWJ5dGVzLWxvbmctZGF0YSE=");
 
+    /**
+     * Addresses used to probe {@code server.tomcat.remoteip.internal-proxies}. Tomcat's built-in default
+     * matches all the private ones; a correctly scoped regex matches only the listed edge proxies.
+     */
+    static final List<String> PROXY_REGEX_CANARIES = List.of(
+            "10.254.254.254", "172.31.254.254", "192.168.254.254", "100.127.254.254", "169.254.169.254",
+            "127.0.0.1", "0:0:0:0:0:0:0:1", "::1", "fd00:0:0:0:0:0:0:1",
+            "203.0.113.7", "198.51.100.23", "8.8.8.8", "1.1.1.1");
+
+    /** What the database says about the role the application is connected as. */
+    record DatabaseRole(String name, boolean superuser, boolean createRole, boolean bypassRls,
+                        long ownedPublicRelations, boolean memberOfOwnerRole) {}
+
+    /** Configuration-only checks; used by unit tests and when no database is wired. */
     public ProductionSafetyCheck(Environment env) {
-        List<String> problems = problems(env);
+        fail(problems(env));
+    }
+
+    /** Production boot: configuration checks plus the least-privilege database role check (finding 6.1). */
+    @Autowired
+    public ProductionSafetyCheck(Environment env, ObjectProvider<DataSource> dataSource) {
+        List<String> problems = new ArrayList<>(problems(env));
+        DataSource ds = dataSource.getIfAvailable();
+        if (ds == null) {
+            problems.add("No DataSource is available to verify the database role is not a superuser");
+        } else {
+            problems.addAll(databaseRoleProblems(ds));
+        }
+        fail(problems);
+    }
+
+    private static void fail(List<String> problems) {
         if (!problems.isEmpty()) {
             throw new IllegalStateException("Unsafe production configuration:\n - " + String.join("\n - ", problems));
+        }
+    }
+
+    /** Queries the connected role and fails closed if it cannot. */
+    static List<String> databaseRoleProblems(DataSource ds) {
+        DatabaseRole role;
+        try {
+            role = inspect(JdbcClient.create(ds));
+        } catch (RuntimeException e) {
+            return List.of("Could not verify the database role's privileges (" + e.getClass().getSimpleName()
+                    + "); refusing to start");
+        }
+        return databaseRoleProblems(role);
+    }
+
+    static DatabaseRole inspect(JdbcClient db) {
+        return db.sql("""
+                SELECT r.rolname, r.rolsuper, r.rolcreaterole, r.rolbypassrls,
+                       (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                         WHERE n.nspname = 'public' AND c.relowner = r.oid) AS owned,
+                       (EXISTS (SELECT 1 FROM pg_roles o WHERE o.rolname = 'elepay_owner')
+                         AND pg_has_role(r.oid, 'elepay_owner', 'MEMBER')) AS owner_member
+                FROM pg_roles r
+                WHERE r.rolname = current_user""")
+                .query((rs, i) -> new DatabaseRole(rs.getString(1), rs.getBoolean(2), rs.getBoolean(3),
+                        rs.getBoolean(4), rs.getLong(5), rs.getBoolean(6)))
+                .single();
+    }
+
+    /**
+     * The runtime role must not be able to switch off the ledger's DB-level guarantees: no superuser
+     * ({@code SET session_replication_role}, {@code COPY ... PROGRAM}, event-trigger changes), no role
+     * administration, no RLS bypass, and no ownership of (or membership in the owner of) ELEPAY tables.
+     */
+    static List<String> databaseRoleProblems(DatabaseRole role) {
+        List<String> p = new ArrayList<>();
+        if (role.superuser()) {
+            p.add("The application database role '" + role.name() + "' is a superuser (pg_roles.rolsuper = true). "
+                    + "Connect as the least-privilege elepay_app role; see deploy/postgres/README.md");
+        }
+        if (role.createRole()) {
+            p.add("The application database role '" + role.name() + "' has CREATEROLE");
+        }
+        if (role.bypassRls()) {
+            p.add("The application database role '" + role.name() + "' has BYPASSRLS");
+        }
+        if (role.ownedPublicRelations() > 0) {
+            p.add("The application database role '" + role.name() + "' owns " + role.ownedPublicRelations()
+                    + " relation(s) in schema public; ownership belongs to elepay_owner");
+        }
+        if (role.memberOfOwnerRole()) {
+            p.add("The application database role '" + role.name() + "' is a member of elepay_owner");
+        }
+        return p;
+    }
+
+    /**
+     * With {@code server.forward-headers-strategy=native}, Tomcat's RemoteIpValve rewrites the client address
+     * from {@code X-Forwarded-For} for any peer matching {@code server.tomcat.remoteip.internal-proxies}
+     * before {@link com.elepay.identity.ClientIpResolver} sees the request (finding 6.3). Tomcat 11 reads the
+     * value as a CIDR list when it contains '/', otherwise as a regex. Either way it must be set and must not
+     * trust any address outside {@code elepay.security.trusted-proxies}; Spring Boot's default (all RFC 1918,
+     * CGNAT, link-local and loopback ranges) is therefore refused.
+     */
+    static List<String> forwardedHeaderProblems(Environment env) {
+        List<String> p = new ArrayList<>();
+        if (!"native".equalsIgnoreCase(env.getProperty("server.forward-headers-strategy", "").trim())) {
+            return p;
+        }
+        String value = env.getProperty("server.tomcat.remoteip.internal-proxies", "").trim();
+        if (value.isEmpty()) {
+            p.add("server.tomcat.remoteip.internal-proxies (ELEPAY_TOMCAT_INTERNAL_PROXIES, defaulting to "
+                    + "ELEPAY_TRUSTED_PROXIES) must be set when server.forward-headers-strategy=native; "
+                    + "Tomcat's default trusts every private address");
+            return p;
+        }
+        List<com.elepay.identity.CidrBlock> trusted = new ArrayList<>();
+        List<String> trustedSingleHosts = new ArrayList<>();
+        for (String entry : env.getProperty("elepay.security.trusted-proxies", "").split(",")) {
+            String trimmed = entry.trim();
+            if (trimmed.isEmpty()) continue;
+            try {
+                trusted.add(com.elepay.identity.CidrBlock.parse(trimmed));
+            } catch (IllegalArgumentException ignored) {
+                continue; // Reported by problems(env).
+            }
+            if (trimmed.indexOf('/') < 0 || trimmed.endsWith("/32") || trimmed.endsWith("/128")) {
+                trustedSingleHosts.add(trimmed.contains("/") ? trimmed.substring(0, trimmed.indexOf('/')) : trimmed);
+            }
+        }
+
+        if (value.indexOf('/') >= 0) {
+            // CIDR list: every entry must sit inside a trusted-proxies block.
+            List<String> outside = new ArrayList<>();
+            List<com.elepay.identity.CidrBlock> internal = new ArrayList<>();
+            for (String entry : value.split(",")) {
+                String trimmed = entry.trim();
+                if (trimmed.isEmpty()) continue;
+                com.elepay.identity.CidrBlock block;
+                try {
+                    block = com.elepay.identity.CidrBlock.parse(trimmed);
+                } catch (IllegalArgumentException e) {
+                    p.add("server.tomcat.remoteip.internal-proxies contains an invalid CIDR/IP literal: " + trimmed);
+                    continue;
+                }
+                internal.add(block);
+                if (trusted.stream().noneMatch(t -> within(block, t))) outside.add(trimmed);
+            }
+            if (!outside.isEmpty()) {
+                p.add("server.tomcat.remoteip.internal-proxies must not be broader than "
+                        + "elepay.security.trusted-proxies (Tomcat default or too broad); not trusted: "
+                        + String.join(", ", outside));
+            }
+            for (String host : trustedSingleHosts) {
+                if (internal.stream().noneMatch(b -> contains(b, host))) {
+                    p.add("server.tomcat.remoteip.internal-proxies must mirror elepay.security.trusted-proxies; "
+                            + "it does not include " + host);
+                }
+            }
+            return p;
+        }
+
+        // Regex form.
+        Pattern pattern;
+        try {
+            pattern = Pattern.compile(value);
+        } catch (PatternSyntaxException e) {
+            p.add("server.tomcat.remoteip.internal-proxies is not a valid regular expression");
+            return p;
+        }
+        boolean bareAddressList = true;
+        for (String entry : value.split(",")) {
+            try {
+                com.elepay.identity.CidrBlock.parse(entry.trim());
+            } catch (IllegalArgumentException e) {
+                bareAddressList = false;
+            }
+        }
+        if (bareAddressList) {
+            p.add("server.tomcat.remoteip.internal-proxies is a bare address list without '/', which Tomcat "
+                    + "reads as a regex ('.' matches any character); write single hosts as /32 or /128");
+        }
+        List<String> broad = new ArrayList<>();
+        for (String canary : PROXY_REGEX_CANARIES) {
+            if (pattern.matcher(canary).matches() && trusted.stream().noneMatch(b -> contains(b, canary))) {
+                broad.add(canary);
+            }
+        }
+        if (!broad.isEmpty()) {
+            p.add("server.tomcat.remoteip.internal-proxies must match only the edge proxies in "
+                    + "elepay.security.trusted-proxies (Tomcat default or too broad; it also matches "
+                    + String.join(", ", broad) + ")");
+        }
+        for (String host : trustedSingleHosts) {
+            if (!pattern.matcher(host).matches()) {
+                p.add("server.tomcat.remoteip.internal-proxies must mirror elepay.security.trusted-proxies; "
+                        + "it does not match " + host);
+            }
+        }
+        return p;
+    }
+
+    /** True when every address of {@code inner} lies inside {@code outer}. */
+    static boolean within(com.elepay.identity.CidrBlock inner, com.elepay.identity.CidrBlock outer) {
+        return inner.bytes() == outer.bytes()
+                && inner.mask().and(outer.mask()).equals(outer.mask())
+                && inner.network().and(outer.mask()).equals(outer.network());
+    }
+
+    private static boolean contains(com.elepay.identity.CidrBlock block, String address) {
+        try {
+            return block.contains(address);
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 
@@ -168,6 +378,7 @@ public class ProductionSafetyCheck {
                     + " must be explicitly set to false in production (current value: '"
                     + dormantModulesEnabled + "')");
         }
+        p.addAll(forwardedHeaderProblems(env));
         String proxies = env.getProperty("elepay.security.trusted-proxies", "");
         if ("native".equalsIgnoreCase(env.getProperty("server.forward-headers-strategy", "")) && proxies.isBlank()) {
             p.add("elepay.security.trusted-proxies must be non-blank when server.forward-headers-strategy=native");

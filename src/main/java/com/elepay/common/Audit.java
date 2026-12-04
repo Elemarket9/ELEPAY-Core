@@ -64,10 +64,12 @@ public class Audit {
 
         long nextId = db.sql("SELECT nextval('audit_log_id_seq')").query(Long.class).single();
 
+        // The advisory lock above already serialises chain appends. No row lock here: SELECT ... FOR UPDATE
+        // needs UPDATE privilege, and the runtime role elepay_app holds only SELECT, INSERT on audit_log.
         String prevHash = db.sql("""
                 SELECT entry_hash FROM audit_log
                 WHERE entry_hash IS NOT NULL
-                ORDER BY id DESC LIMIT 1 FOR UPDATE""")
+                ORDER BY id DESC LIMIT 1""")
                 .query(String.class).optional().orElse(GENESIS_HASH);
 
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
