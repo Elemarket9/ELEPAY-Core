@@ -31,6 +31,7 @@ public class AuthController {
     public record ForgotPasswordRequest(String identifier) {}
     public record ResetPasswordRequest(UUID challengeId, String emailCode, String smsCode, String newPassword) {}
     public record UpdateAccountRolesRequest(List<String> roles, String status) {}
+    public record VerifySecurityKeyRequest(UUID challengeId, String credential, String recoveryCode) {}
 
     @PostMapping("/register")
     public NativeAuthService.ChallengeResponse register(@RequestBody RegisterRequest req) {
@@ -45,6 +46,12 @@ public class AuthController {
     @PostMapping("/verify")
     public NativeAuthService.VerifyResponse verify(@RequestBody VerifyRequest req) {
         return auth.verify(req.challengeId(), req.emailCode(), req.smsCode());
+    }
+
+    /** Second sign-in step for accounts with a security key: a WebAuthn assertion or one recovery code. */
+    @PostMapping("/verify-security-key")
+    public NativeAuthService.VerifyResponse verifySecurityKey(@RequestBody VerifySecurityKeyRequest req) {
+        return auth.verifySecurityKey(req.challengeId(), req.credential(), req.recoveryCode());
     }
 
     @PostMapping("/resend")

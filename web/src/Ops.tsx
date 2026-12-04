@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, newKey } from "./api";
+import { SecurityKeysPanel } from "./SecurityKeysPanel";
 import { formatMoney, parseMoney } from "./money";
 import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
 import {
   IconActivity,
   IconAlertTriangle,
+  IconKey,
   IconArrowLeftRight,
   IconLandmark,
   IconLayoutGrid,
@@ -50,7 +52,7 @@ function useOpsPrompt() {
 
 const ALL_TABS = [
   "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Custodian Trust",
-  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health"
+  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Security"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
 
@@ -65,6 +67,7 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   Reconciliation: <IconArrowLeftRight size={15} />,
   Exceptions: <IconAlertTriangle size={15} />,
   "System Health": <IconActivity size={15} />,
+  Security: <IconKey size={15} />,
 };
 
 export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
@@ -75,6 +78,8 @@ export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
     if (t === "Kill Switches") return perms.canFreezeRisk;
     if (t === "Custodian Trust" || t === "Reconciliation") return perms.canManageFinance || perms.canApproveMakerChecker;
     if (t === "Onboarding") return perms.canOnboardMerchants;
+    // Security keys are offered to ops_admin and finance_ops (the roles that move money or grant roles).
+    if (t === "Security") return perms.canManageFinance || perms.canApproveMakerChecker;
     return true;
   });
 }
@@ -234,6 +239,7 @@ export function OpsConsole() {
                     />
                   )}
                   {tab === "Reconciliation" && <Reconciliation />}
+                  {tab === "Security" && <SecurityKeysPanel adminTools={me.roles.includes("ops_admin")} />}
                 </>
               )}
             </section>

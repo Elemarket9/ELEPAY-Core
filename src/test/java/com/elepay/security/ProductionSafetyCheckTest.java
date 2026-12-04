@@ -26,6 +26,7 @@ class ProductionSafetyCheckTest {
                 .withProperty("elepay.pos.dukpt.bdk-hex", "A1B2C3D4E5F60718293A4B5C6D7E8F90")
                 .withProperty("elepay.environment", "production")
                 .withProperty("elepay.security.trusted-proxies", "10.0.0.0/8")
+                .withProperty("server.tomcat.remoteip.internal-proxies", "10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}")
                 .withProperty("elepay.outbound.partner-egress.allowed-hosts", "api.ghipss.com,proxy.momoapi.mtn.com");
     }
 

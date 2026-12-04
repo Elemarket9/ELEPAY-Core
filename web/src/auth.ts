@@ -61,6 +61,29 @@ export interface VerifyResult {
   tokenType: string | null;
   expiresInSeconds: number;
   user: AuthUser | null;
+  /** Codes accepted; finish with a security key or a recovery code (verifySecurityKey). */
+  securityKeyRequired?: boolean;
+  /** navigator.credentials.get() options as JSON; null when only a recovery code can be used. */
+  securityKeyOptions?: string | null;
+  /** Keys are mandatory for this account's admin roles and none was used: register one, then sign in again. */
+  securityKeySetupRequired?: boolean;
+}
+
+const KEY_SETUP_KEY = "elepay.securityKeySetupRequired";
+
+function storeSession(result: VerifyResult): void {
+  if (result.verified && result.accessToken) {
+    sessionStorage.setItem(NATIVE_KEY, result.accessToken);
+    if (result.user) {
+      sessionStorage.setItem(USER_KEY, JSON.stringify(result.user));
+    }
+    if (result.securityKeySetupRequired) sessionStorage.setItem(KEY_SETUP_KEY, "1");
+    else sessionStorage.removeItem(KEY_SETUP_KEY);
+  }
+}
+
+export function securityKeySetupRequired(): boolean {
+  return sessionStorage.getItem(KEY_SETUP_KEY) === "1";
 }
 
 async function authPost<T>(path: string, body: unknown): Promise<T> {
@@ -109,12 +132,17 @@ export async function verifyEmailAndSms(
     emailCode: emailCode.trim(),
     smsCode: smsCode.trim(),
   });
-  if (result.verified && result.accessToken) {
-    sessionStorage.setItem(NATIVE_KEY, result.accessToken);
-    if (result.user) {
-      sessionStorage.setItem(USER_KEY, JSON.stringify(result.user));
-    }
-  }
+  storeSession(result);
+  return result;
+}
+
+/** Second sign-in step for accounts with a security key: the key's response or one recovery code. */
+export async function verifySecurityKey(
+  challengeId: string,
+  proof: { credential: string } | { recoveryCode: string },
+): Promise<VerifyResult> {
+  const result = await authPost<VerifyResult>("/v1/auth/verify-security-key", { challengeId, ...proof });
+  storeSession(result);
   return result;
 }
 
@@ -203,6 +231,7 @@ export async function completeSignIn(): Promise<string> {
 export async function signOut(): Promise<void> {
   sessionStorage.removeItem(NATIVE_KEY);
   sessionStorage.removeItem(USER_KEY);
+  sessionStorage.removeItem(KEY_SETUP_KEY);
   sessionStorage.removeItem(DEV_KEY);
   const pending = oidc();
   if (pending) {

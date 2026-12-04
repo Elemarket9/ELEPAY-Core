@@ -105,6 +105,7 @@ describe("Ops.tsx permissions and labels", () => {
         "Reconciliation",
         "Exceptions",
         "System Health",
+        "Security",
       ]);
       expect(tabs).not.toContain("Kill Switches");
       expect(tabs).not.toContain("Onboarding");
@@ -126,7 +127,7 @@ describe("Ops.tsx permissions and labels", () => {
       expect(tabs).not.toContain("Reconciliation");
     });
 
-    it("grants all 10 tabs to ops_admin and ops", () => {
+    it("grants all 11 tabs to ops_admin and ops", () => {
       const expectedAll = [
         "Overview",
         "Merchant Controls",
@@ -138,6 +139,7 @@ describe("Ops.tsx permissions and labels", () => {
         "Reconciliation",
         "Exceptions",
         "System Health",
+        "Security",
       ];
       expect(visibleTabsFor(ROLE_PERMISSIONS.ops_admin)).toEqual(expectedAll);
       expect(visibleTabsFor(ROLE_PERMISSIONS.ops)).toEqual(expectedAll);
