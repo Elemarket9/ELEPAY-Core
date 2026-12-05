@@ -127,11 +127,9 @@ public class AlertPrioritizationService {
         caseQueue.put(caseId, pCase);
 
         if (db != null) {
-            try {
-                db.sql("UPDATE compliance_case SET priority = ?, priority_score = ?, updated_at = now() WHERE id = ?")
-                        .params(breakdown.calculatedTier().name(), breakdown.totalScore(), caseId)
-                        .update();
-            } catch (Exception ignored) {}
+            db.sql("UPDATE compliance_case SET priority = ?, priority_score = ?, updated_at = now() WHERE id = ?")
+                    .params(breakdown.calculatedTier().name(), breakdown.totalScore(), caseId)
+                    .update();
         }
 
         return pCase;

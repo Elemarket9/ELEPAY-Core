@@ -396,12 +396,12 @@ public class KillSwitchService {
                             + PaymentCustody.PROPERTY + " is NON_CUSTODIAL");
         }
         moduleStates.put(key, enabled);
-        writeRedis(REDIS_MODULE_PREFIX + key, Boolean.toString(enabled));
+        writeRedisSafely(REDIS_MODULE_PREFIX + key, Boolean.toString(enabled), "true");
         if ("consumer-wallet".equals(key) || "consumer-w2w".equals(key)) {
             moduleStates.put("consumer-wallet", enabled);
             moduleStates.put("consumer-w2w", enabled);
-            writeRedis(REDIS_MODULE_PREFIX + "consumer-wallet", Boolean.toString(enabled));
-            writeRedis(REDIS_MODULE_PREFIX + "consumer-w2w", Boolean.toString(enabled));
+            writeRedisSafely(REDIS_MODULE_PREFIX + "consumer-wallet", Boolean.toString(enabled), "true");
+            writeRedisSafely(REDIS_MODULE_PREFIX + "consumer-w2w", Boolean.toString(enabled), "true");
         }
         if (actor != null) {
             moduleChangedBy.put(key, actor);
@@ -579,7 +579,7 @@ public class KillSwitchService {
         globalFrozen.set(frozen);
         globalFreezeReason = frozen ? (reason != null ? reason : "Emergency global kill switch activated") : null;
         globalFrozenBy = frozen ? actor : null;
-        writeRedis(REDIS_GLOBAL_KEY, Boolean.toString(frozen));
+        writeRedisSafely(REDIS_GLOBAL_KEY, Boolean.toString(frozen), "false");
         if (db != null) {
             db.sql("""
                     UPDATE payout_safety_control
@@ -644,7 +644,7 @@ public class KillSwitchService {
         } else {
             frozenMerchants.remove(merchantId);
             merchantFrozenBy.remove(merchantId);
-            removeSetRedis(REDIS_MERCHANTS_KEY, merchantId.toString());
+            afterCommit(() -> removeSetRedis(REDIS_MERCHANTS_KEY, merchantId.toString()));
         }
         if (db != null) {
             db.sql("""
@@ -729,6 +729,35 @@ public class KillSwitchService {
     }
 
     // ---- Redis helpers ----------------------------------------------------------------------
+
+    /**
+     * Bug-hunt C2: other instances read Redis first, so a change that makes payouts or modules MORE permissive
+     * (unfreeze, enable, remove a merchant freeze) must only reach Redis once the database change has
+     * committed. A rolled-back unfreeze would otherwise leave every instance unfrozen while the database of
+     * record says frozen. Restrictive changes (freeze, disable) are written at once: the safe direction.
+     */
+    private void afterCommit(Runnable write) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            write.run();
+                        }
+                    });
+        } else {
+            write.run();
+        }
+    }
+
+    /** Writes a flag whose permissive value is {@code permissiveValue} with the ordering described above. */
+    private void writeRedisSafely(String key, String value, String permissiveValue) {
+        if (permissiveValue.equals(value)) {
+            afterCommit(() -> writeRedis(key, value));
+        } else {
+            writeRedis(key, value);
+        }
+    }
 
     private void writeRedis(String key, String value) {
         if (redis == null || !redisBreaker.allow()) return;

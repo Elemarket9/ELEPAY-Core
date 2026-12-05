@@ -84,6 +84,30 @@ public class CreditPlatformTest extends PostgresTestBase {
     }
 
     @Test
+    @DisplayName("Bug-hunt M2: previews never count toward posted interest, and a period posts only once")
+    void interestPreviewsDoNotAccumulateAndPostingIsIdempotent() {
+        String product = "LIVE_TEST_" + UUID.randomUUID().toString().substring(0, 8);
+        interestService.createPolicy(product, 1200, DayCountConvention.ACT_365, "DAILY", true);
+        UUID account = UUID.randomUUID();
+        long principal = 1_000_000L;
+        LocalDate d0 = LocalDate.of(2026, 1, 1), d1 = LocalDate.of(2026, 2, 1), d2 = LocalDate.of(2026, 3, 1);
+
+        var preview1 = interestService.accrue(account, product, principal, d0, d1, false);
+        var preview2 = interestService.accrue(account, product, principal, d0, d1, false);
+        assertThat(preview2.cumulativePesewas()).isEqualTo(preview1.accruedPesewas());
+
+        var posted = interestService.accrue(account, product, principal, d0, d1, true);
+        assertThat(posted.cumulativePesewas()).isEqualTo(posted.accruedPesewas());
+
+        // Re-posting the same period returns the existing posting.
+        var again = interestService.accrue(account, product, principal, d0, d1, true);
+        assertThat(again.cumulativePesewas()).isEqualTo(posted.cumulativePesewas());
+
+        var next = interestService.accrue(account, product, principal, d1, d2, true);
+        assertThat(next.cumulativePesewas()).isEqualTo(posted.accruedPesewas() + next.accruedPesewas());
+    }
+
+    @Test
     @DisplayName("Algorithm 056: Float forecasting with seasonal variance and uncertainty reporting")
     void testFloatForecasting() {
         LocalDate today = LocalDate.now();

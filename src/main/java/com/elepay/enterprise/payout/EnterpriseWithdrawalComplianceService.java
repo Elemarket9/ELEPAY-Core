@@ -164,12 +164,20 @@ public class EnterpriseWithdrawalComplianceService {
      * Releases a previously reserved withdrawal amount if subsequent processing fails.
      */
     public void releaseReservation(UUID enterpriseId, String externalCustomerId, long amountPesewas) {
-        LocalDate today = LocalDate.now();
+        releaseReservation(enterpriseId, externalCustomerId, amountPesewas, LocalDate.now());
+    }
+
+    /**
+     * Releases a reservation against the day it was made (not the day it is released), so a release after
+     * midnight frees the right day's limit. Database errors propagate: a release that did not happen must
+     * not look as if it did.
+     */
+    public void releaseReservation(UUID enterpriseId, String externalCustomerId, long amountPesewas, LocalDate reservedOn) {
+        LocalDate today = reservedOn == null ? LocalDate.now() : reservedOn;
         String key = accumulatorKey(enterpriseId, externalCustomerId, today);
         dailyAccumulators.computeIfPresent(key, (k, v) -> Math.max(0L, v - amountPesewas));
 
         if (db != null) {
-            try {
                 db.sql("""
                     UPDATE enterprise_withdrawal_daily_accumulators
                     SET total_withdrawn_pesewas = GREATEST(0, total_withdrawn_pesewas - :amt),
@@ -182,7 +190,6 @@ public class EnterpriseWithdrawalComplianceService {
                     .param("cid", externalCustomerId)
                     .param("dt", today)
                     .update();
-            } catch (Exception ignored) {}
         }
     }
 
@@ -209,44 +216,38 @@ public class EnterpriseWithdrawalComplianceService {
         dailyAccumulators.merge(key, amountPesewas, Math::addExact);
 
         if (db != null) {
-            try {
-                db.sql("""
-                    INSERT INTO enterprise_withdrawal_daily_accumulators
-                    (id, enterprise_id, external_customer_id, accumulation_date, total_withdrawn_pesewas, transaction_count, updated_at)
-                    VALUES (:id, :eid, :cid, :dt, :amt, 1, now())
-                    ON CONFLICT (enterprise_id, external_customer_id, accumulation_date) DO UPDATE
-                    SET total_withdrawn_pesewas = enterprise_withdrawal_daily_accumulators.total_withdrawn_pesewas + EXCLUDED.total_withdrawn_pesewas,
-                        transaction_count = enterprise_withdrawal_daily_accumulators.transaction_count + 1,
-                        updated_at = now()
-                    """)
-                    .param("id", UUID.randomUUID())
-                    .param("eid", enterpriseId)
-                    .param("cid", externalCustomerId)
-                    .param("dt", today)
-                    .param("amt", amountPesewas)
-                    .update();
-            } catch (Exception ignored) {}
+            db.sql("""
+                INSERT INTO enterprise_withdrawal_daily_accumulators
+                (id, enterprise_id, external_customer_id, accumulation_date, total_withdrawn_pesewas, transaction_count, updated_at)
+                VALUES (:id, :eid, :cid, :dt, :amt, 1, now())
+                ON CONFLICT (enterprise_id, external_customer_id, accumulation_date) DO UPDATE
+                SET total_withdrawn_pesewas = enterprise_withdrawal_daily_accumulators.total_withdrawn_pesewas + EXCLUDED.total_withdrawn_pesewas,
+                    transaction_count = enterprise_withdrawal_daily_accumulators.transaction_count + 1,
+                    updated_at = now()
+                """)
+                .param("id", UUID.randomUUID())
+                .param("eid", enterpriseId)
+                .param("cid", externalCustomerId)
+                .param("dt", today)
+                .param("amt", amountPesewas)
+                .update();
         }
     }
 
+    /** The customer's withdrawn total for the day. With a database it is the only source; errors propagate. */
     public long getDailyTotal(UUID enterpriseId, String externalCustomerId, LocalDate date) {
         if (db != null) {
-            try {
-                Long total = db.sql("""
-                    SELECT total_withdrawn_pesewas FROM enterprise_withdrawal_daily_accumulators
-                    WHERE enterprise_id = :eid AND external_customer_id = :cid AND accumulation_date = :dt
-                    """)
-                    .param("eid", enterpriseId)
-                    .param("cid", externalCustomerId)
-                    .param("dt", date)
-                    .query(Long.class)
-                    .optional().orElse(null);
-                if (total != null) {
-                    return total;
-                }
-            } catch (Exception ignored) {}
+            Long total = db.sql("""
+                SELECT total_withdrawn_pesewas FROM enterprise_withdrawal_daily_accumulators
+                WHERE enterprise_id = :eid AND external_customer_id = :cid AND accumulation_date = :dt
+                """)
+                .param("eid", enterpriseId)
+                .param("cid", externalCustomerId)
+                .param("dt", date)
+                .query(Long.class)
+                .optional().orElse(null);
+            return total == null ? 0L : total;
         }
-
         String key = accumulatorKey(enterpriseId, externalCustomerId, date);
         return dailyAccumulators.getOrDefault(key, 0L);
     }

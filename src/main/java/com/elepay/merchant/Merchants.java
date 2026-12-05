@@ -26,6 +26,7 @@ class Merchants {
     private static final List<String> BUCKETS = List.of("pending", "available", "reserved");
     private static final Set<String> MOMO = Set.of("mtn", "telecel", "airteltigo");
 
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final JdbcClient db;
     private final MerchantAccess access;
     private final Ledger ledger;
@@ -49,7 +50,10 @@ class Merchants {
 
     Merchants(JdbcClient db, MerchantAccess access, Ledger ledger, Audit audit, ApiKeys apiKeys, Webhooks webhooks,
               com.elepay.rails.NameVerifications verifications, tools.jackson.databind.ObjectMapper json,
-              com.elepay.outbox.Outbox outbox, com.elepay.security.DualControl dualControl, OobDelivery oobDelivery) {
+              com.elepay.outbox.Outbox outbox, com.elepay.security.DualControl dualControl, OobDelivery oobDelivery,
+              @org.springframework.beans.factory.annotation.Autowired(required = false)
+              org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.outbox = outbox;
         this.dualControl = dualControl;
         this.oobDelivery = oobDelivery;
@@ -160,6 +164,9 @@ class Merchants {
                 .param("m", id).param("s", actor.subject()).update();
         for (String bucket : BUCKETS) ledger.open("merchant", id, bucket, Ledger.GHS);
         audit.record(actor.subject(), "merchant.applied", "merchant:" + id, Map.of("kind", request.kind()));
+        if (events != null) {
+            events.publishEvent(new com.elepay.common.SubjectOnboarded("merchant", id, request.legalName()));
+        }
         return view(id, "owner");
     }
 
