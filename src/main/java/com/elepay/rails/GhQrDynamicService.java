@@ -236,6 +236,45 @@ public class GhQrDynamicService {
         );
     }
 
+    /**
+     * Records a QR that the payment rail produced (the code the customer actually scans), keyed by the checkout
+     * reference so the payment can find it (gap Q-4: the POS used to show a second, unrelated code).
+     */
+    public GhQrIntentRecord recordRailIntent(UUID merchantId, String terminalId, long amountPesewas,
+                                             String checkoutReference, String payloadText, Duration ttl) {
+        if (payloadText == null || payloadText.length() < 8) {
+            throw new IllegalArgumentException("GhQR payload from the rail is missing");
+        }
+        UUID id = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime expiresAt = now.plus(ttl != null && !ttl.isNegative() && !ttl.isZero() ? ttl : Duration.ofMinutes(15));
+        String crc = payloadText.substring(payloadText.length() - 4);
+        db.sql("""
+            INSERT INTO ghqr_dynamic_intent (
+                id, qr_reference, merchant_id, terminal_id, amount_pesewas, currency, point_of_initiation_method,
+                crc_checksum, payload_text, status, expires_at, created_at
+            ) VALUES (:id, :ref, :m, :t, :amount, 'GHS', '12', :crc, :payload, 'ACTIVE', :exp, :now)
+            ON CONFLICT (qr_reference) DO UPDATE SET payload_text = EXCLUDED.payload_text,
+                crc_checksum = EXCLUDED.crc_checksum, expires_at = EXCLUDED.expires_at
+            WHERE ghqr_dynamic_intent.status = 'ACTIVE'
+        """)
+                .param("id", id).param("ref", checkoutReference).param("m", merchantId).param("t", terminalId)
+                .param("amount", amountPesewas).param("crc", crc).param("payload", payloadText)
+                .param("exp", expiresAt).param("now", now).update();
+        return findByReference(checkoutReference).orElseThrow();
+    }
+
+    /**
+     * Marks an intent paid once the ledger has the money, even if its display window has passed: the payment
+     * is settled, so the intent must say so. No-op when there is no intent for the reference.
+     */
+    public boolean settle(String qrReference, String paymentReference) {
+        return db.sql("""
+            UPDATE ghqr_dynamic_intent SET status = 'PAID', payment_reference = :p, paid_at = now()
+            WHERE qr_reference = :r AND status IN ('ACTIVE', 'EXPIRED')
+        """).param("p", paymentReference).param("r", qrReference).update() > 0;
+    }
+
     @Transactional
     public int expireStaleIntents() {
         return db.sql("""

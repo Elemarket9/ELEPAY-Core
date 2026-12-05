@@ -958,12 +958,14 @@ public class PosOrderService {
                         railRes.message() != null ? railRes.message() : "Complete card payment", order);
             }
             case GHQR -> {
-                String merchantName = merchants.find(order.merchantId())
-                        .map(MerchantAccess.Merchant::tradingName)
-                        .orElse("ELEPAY Merchant");
                 String terminalRef = order.terminalId() != null ? order.terminalId().toString().replace("-", "") : "POS";
-                var qr = checkout.createGhQrIntent(order.merchantId(), terminalRef, linkRecord.amount(), merchantName);
+                // Show the code the rail generated: its reference is the one GhIPSS reports back on payment.
                 var railRes = checkout.startAndSubmitRail(linkRecord.checkoutRef(), "ghqr", null, null, req.email());
+                if (railRes.redirectUrl() == null || railRes.redirectUrl().isBlank()) {
+                    throw ApiException.unprocessable("ghqr_unavailable", "GhQR is not available right now; choose another way to pay");
+                }
+                var qr = checkout.recordGhQrIntent(order.merchantId(), terminalRef, linkRecord.amount(),
+                        linkRecord.checkoutRef(), railRes.redirectUrl());
                 PosOrder latestOrder = getOrder(orderId).orElse(order);
                 yield new TenderResult(orderId, latestOrder.status(), TenderType.GHQR, linkRecord.amount(),
                         linkRecord.id(), linkRecord.checkoutRef(), railRes.attemptId(), railRes.status(),

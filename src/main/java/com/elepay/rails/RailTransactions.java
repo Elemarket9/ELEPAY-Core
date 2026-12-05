@@ -166,6 +166,21 @@ public class RailTransactions {
                 .param("type", eventType).param("payload", payload).update() == 1;
     }
 
+    /**
+     * The request for refunding {@code original} over its own rail: same channel, account and network (bank
+     * or wallet institution), so rails that refund by crediting the payer (GhIPSS) know where to send it.
+     */
+    public Request refundRequestFor(RailTx original, String description) {
+        String network = null;
+        try {
+            if (original.request() != null) network = json.readValue(original.request(), Request.class).network();
+        } catch (RuntimeException unreadable) {
+            log.warn("Could not read original request of {}: {}", original.reference(), unreadable.getMessage());
+        }
+        return new Request(original.channel(), original.msisdn(), network, null, null, description, null, null,
+                null, null, original.reference(), original.railReference());
+    }
+
     public Optional<RailTx> find(UUID id) {
         return db.sql("SELECT * FROM rail_transaction WHERE id = :id").param("id", id)
                 .query(RailTransactions::map).optional();

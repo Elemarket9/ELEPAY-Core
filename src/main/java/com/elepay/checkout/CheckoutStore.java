@@ -93,9 +93,8 @@ class CheckoutStore {
         UUID charge = db.sql("SELECT rail_tx FROM payment_attempt WHERE checkout_id = :c AND status = 'succeeded'")
                 .param("c", c.id()).query(UUID.class).single();
         var original = rails.find(charge).orElseThrow();
-        return rails.create(original.rail(), "refund", "refund", refundId, amount, new RailTransactions.Request(
-                original.channel(), original.msisdn(), null, null, null, "Refund " + c.reference(), null, null,
-                null, null, original.reference(), original.railReference())).id();
+        return rails.create(original.rail(), "refund", "refund", refundId, amount,
+                rails.refundRequestFor(original, "Refund " + c.reference())).id();
     }
 
     static Allocation allocation(Checkout c, int line) {

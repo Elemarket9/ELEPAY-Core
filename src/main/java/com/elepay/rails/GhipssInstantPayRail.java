@@ -74,6 +74,63 @@ public class GhipssInstantPayRail implements PaymentRail {
     private final NetworkHealthDetector health;
     private final HttpClient client;
 
+    /**
+     * GhIPSS institution codes for mobile money wallets ({@code mtn=...,telecel=...}), as issued by GhIPSS.
+     * A network with no code here is never routed through GhIPSS.
+     */
+    private Map<String, String> walletInstitutions = Map.of();
+    /** Route wallet payouts through GhIPSS when the network's own adapter is not connected (gap M-1). */
+    private boolean mobileMoneyFallback = false;
+    /** GhQR scheme identifier for tag 26 (the GhIPSS-assigned value in production; gap Q-2). */
+    private String ghQrSchemeId = EmvcoQr.REVERSE_DOMAIN;
+    private String ghQrMerchantCity = EmvcoQr.DEFAULT_CITY;
+    private String ghQrMcc = EmvcoQr.DEFAULT_MCC;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void configureInteroperability(
+            @Value("${elepay.rails.ghipss.wallet-institutions:}") String walletInstitutions,
+            @Value("${elepay.rails.ghipss.mobile-money-fallback:false}") boolean mobileMoneyFallback,
+            @Value("${elepay.ghqr.scheme-id:" + EmvcoQr.REVERSE_DOMAIN + "}") String ghQrSchemeId,
+            @Value("${elepay.ghqr.merchant-city:" + EmvcoQr.DEFAULT_CITY + "}") String ghQrMerchantCity,
+            @Value("${elepay.ghqr.mcc:" + EmvcoQr.DEFAULT_MCC + "}") String ghQrMcc) {
+        this.walletInstitutions = parseInstitutions(walletInstitutions);
+        this.mobileMoneyFallback = mobileMoneyFallback;
+        this.ghQrSchemeId = ghQrSchemeId == null || ghQrSchemeId.isBlank() ? EmvcoQr.REVERSE_DOMAIN : ghQrSchemeId.trim();
+        this.ghQrMerchantCity = ghQrMerchantCity == null || ghQrMerchantCity.isBlank() ? EmvcoQr.DEFAULT_CITY : ghQrMerchantCity;
+        this.ghQrMcc = ghQrMcc == null || !ghQrMcc.matches("\\d{4}") ? EmvcoQr.DEFAULT_MCC : ghQrMcc;
+        if (EmvcoQr.REVERSE_DOMAIN.equals(this.ghQrSchemeId)) {
+            log.warn("elepay.ghqr.scheme-id is not set: GhQR codes carry ELEPAY's own identifier and only ELEPAY "
+                    + "apps can pay them. Set the GhIPSS-assigned scheme identifier for interoperable GhQR.");
+        }
+    }
+
+    static Map<String, String> parseInstitutions(String spec) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        if (spec == null || spec.isBlank()) return Map.of();
+        for (String pair : spec.split(",")) {
+            String[] kv = pair.split("=", 2);
+            if (kv.length == 2 && !kv[0].isBlank() && !kv[1].isBlank()) {
+                out.put(kv[0].trim().toLowerCase(Locale.ROOT), kv[1].trim());
+            }
+        }
+        return Map.copyOf(out);
+    }
+
+    /** GhIPSS institution code for a wallet network, if configured. */
+    public java.util.Optional<String> walletInstitution(String network) {
+        return network == null ? java.util.Optional.empty()
+                : java.util.Optional.ofNullable(walletInstitutions.get(network.toLowerCase(Locale.ROOT)));
+    }
+
+    public boolean routesMobileMoney(String network) {
+        return mobileMoneyFallback && walletInstitution(network).isPresent();
+    }
+
+    static boolean isBankCode(String network) {
+        return network != null && network.trim().toUpperCase(Locale.ROOT).matches("^[A-Z0-9]{2,20}$")
+                && !Set.of("GHIPSS", "BANK").contains(network.trim().toUpperCase(Locale.ROOT));
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public GhipssInstantPayRail(
             ObjectMapper json,
@@ -136,18 +193,28 @@ public class GhipssInstantPayRail implements PaymentRail {
 
     @Override
     public boolean supports(String direction, String channel, String network) {
+        if ("refund".equals(direction)) {
+            return true; // a refund goes back over the rail that took the payment
+        }
         if (!Set.of("charge", "payout").contains(direction)) {
             return false;
         }
         if ("ghqr".equalsIgnoreCase(channel)) {
-            return network == null || "ghipss".equalsIgnoreCase(network) || "bank".equalsIgnoreCase(network);
+            return "charge".equals(direction)
+                    && (network == null || "ghipss".equalsIgnoreCase(network) || "bank".equalsIgnoreCase(network));
         }
         if ("bank".equalsIgnoreCase(channel)) {
+            // A payout must name the receiving bank: GhIPSS routes on that institution code (gap B-1).
+            if ("payout".equals(direction)) return isBankCode(network);
             return network == null
                     || network.isBlank()
                     || "ghipss".equalsIgnoreCase(network)
                     || "bank".equalsIgnoreCase(network)
-                    || network.trim().toUpperCase(Locale.ROOT).matches("^[A-Z0-9]{2,20}$");
+                    || isBankCode(network);
+        }
+        if ("momo".equalsIgnoreCase(channel)) {
+            // Mobile money interoperability: credit any network's wallet through GhIPSS when enabled.
+            return "payout".equals(direction) && routesMobileMoney(network);
         }
         return false;
     }
@@ -190,13 +257,15 @@ public class GhipssInstantPayRail implements PaymentRail {
     ) {
         String pointOfInitiation = amountPesewas > 0 ? EmvcoQr.POINT_DYNAMIC : EmvcoQr.POINT_STATIC;
         String name = (merchantName != null && !merchantName.isBlank()) ? merchantName : "ELEPAY Merchant";
-        String city = (merchantCity != null && !merchantCity.isBlank()) ? merchantCity : "Accra";
+        String city = (merchantCity != null && !merchantCity.isBlank()) ? merchantCity : ghQrMerchantCity;
         String term = (terminalId != null && !terminalId.isBlank()) ? terminalId : "ELE01";
 
         EmvcoQr.Builder builder = EmvcoQr.builder()
                 .pointOfInitiation(pointOfInitiation)
+                .schemeId(ghQrSchemeId)
                 .merchantCode(credentials != null ? credentials.institutionCode() : "ELEPAY")
-                .merchantCategoryCode(EmvcoQr.DEFAULT_MCC)
+                .terminalLabel(term)
+                .merchantCategoryCode(ghQrMcc)
                 .currency(EmvcoQr.DEFAULT_CURRENCY_GHS)
                 .countryCode(EmvcoQr.DEFAULT_COUNTRY)
                 .merchantName(name)
@@ -264,12 +333,13 @@ public class GhipssInstantPayRail implements PaymentRail {
         }
 
         if ("ghqr".equalsIgnoreCase(request.channel())) {
+            // The payer must see the merchant, never their own name (gap Q-3).
             String qrPayload = generateGhQrPayload(
                     request.reference(),
                     request.amount(),
-                    request.customerName(),
-                    "Accra",
-                    "TERM01"
+                    merchantNameFrom(request.description(), request.reference()),
+                    null,
+                    null
             );
             String railRef = "GIP-QR-" + request.reference();
             return new Result(Status.PENDING, railRef, request.amount(), request.currency(), FLAT_FEE_PESEWAS, qrPayload,
@@ -277,7 +347,7 @@ public class GhipssInstantPayRail implements PaymentRail {
         }
 
         return submitTransfer("charge", request.reference(), request.amount(), request.currency(),
-                request.msisdn(), request.customerName(), request.description());
+                request.network(), "BANK", request.msisdn(), request.customerName(), request.description());
     }
 
     @Override
@@ -288,13 +358,44 @@ public class GhipssInstantPayRail implements PaymentRail {
         if (!isConfigured()) {
             return Result.unavailable("GhIPSS Instant Pay production credentials not configured for payout");
         }
+        boolean wallet = "momo".equalsIgnoreCase(request.type());
+        String institution = wallet ? walletInstitution(request.network()).orElse(null) : request.network().trim();
         return submitTransfer("payout", request.reference(), request.amount(), request.currency(),
+                institution, wallet ? "MOBILE_MONEY" : "BANK",
                 request.accountNumber(), request.accountName(), request.description());
     }
 
+    /**
+     * Returns money by crediting the account the original payment came from (gap B-2). GIP has no reversal of
+     * a settled instant transfer, so a refund is a new credit transfer referencing the original.
+     */
     @Override
     public Result refund(Refund request) {
-        return Result.unknown("GhIPSS interbank refund requires formal return clearing message");
+        if (!isConfigured()) {
+            return Result.unavailable("GhIPSS Instant Pay production credentials not configured for refund");
+        }
+        if (request.msisdn() == null || request.msisdn().isBlank()) {
+            return new Result(Status.FAILED, null, request.amount(), request.currency(), null, null,
+                    "GhIPSS refund needs the original account; refund this payment manually");
+        }
+        String network = request.network();
+        boolean wallet = routesMobileMoney(network);
+        String institution = wallet ? walletInstitution(network).orElse(null) : (isBankCode(network) ? network.trim() : null);
+        if (institution == null) {
+            return new Result(Status.FAILED, null, request.amount(), request.currency(), null, null,
+                    "GhIPSS refund needs the original bank or wallet institution; refund this payment manually");
+        }
+        return submitTransfer("refund", request.reference(), request.amount(), request.currency(),
+                institution, wallet ? "MOBILE_MONEY" : "BANK", request.msisdn(), null,
+                "Refund " + (request.originalReference() == null ? "" : request.originalReference()));
+    }
+
+    /** Checkout descriptions are "{merchant} {reference}"; the QR shows the merchant part. */
+    static String merchantNameFrom(String description, String reference) {
+        if (description == null || description.isBlank()) return "ELEPAY Merchant";
+        String d = description.trim();
+        if (reference != null && d.endsWith(" " + reference)) d = d.substring(0, d.length() - reference.length() - 1).trim();
+        return d.isBlank() ? "ELEPAY Merchant" : d;
     }
 
     private Result submitTransfer(
@@ -302,6 +403,8 @@ public class GhipssInstantPayRail implements PaymentRail {
             String ref,
             long amount,
             String currency,
+            String destinationInstitution,
+            String destinationType,
             String accountNumber,
             String accountName,
             String narrative
@@ -309,23 +412,30 @@ public class GhipssInstantPayRail implements PaymentRail {
         if (amount <= 0 || !"GHS".equals(currency)) {
             return new Result(Status.FAILED, null, amount, currency, null, null, "Invalid Ghana currency or amount");
         }
+        boolean credit = !"charge".equals(direction);
+        if (credit && (destinationInstitution == null || destinationInstitution.isBlank())) {
+            return new Result(Status.FAILED, null, amount, currency, null, null,
+                    "GhIPSS transfer needs the receiving bank or wallet institution code");
+        }
         long start = System.currentTimeMillis();
         String session = sessionId(direction, ref).toString().replace("-", "").substring(0, 24);
         String railRef = "GIP-" + ref;
 
         try {
             String endpoint = direction.equals("charge") ? "/gip/v1/direct-debit" : "/gip/v1/transfer";
-            Map<String, Object> bodyMap = Map.of(
-                    "sessionID", session,
-                    "channelCode", "7",
-                    "institutionCode", credentials.institutionCode(),
-                    "accountNumber", accountNumber != null ? accountNumber : "",
-                    "accountName", accountName != null ? accountName : "Account Holder",
-                    "amount", BigDecimal.valueOf(amount, 2).toPlainString(),
-                    "currency", currency,
-                    "paymentReference", ref,
-                    "narrative", MtnProductionRail.sanitizeNote(narrative, ref)
-            );
+            Map<String, Object> bodyMap = new java.util.LinkedHashMap<>();
+            bodyMap.put("sessionID", session);
+            bodyMap.put("channelCode", "7");
+            bodyMap.put("institutionCode", credentials.institutionCode());
+            // Receiving (credit) or paying (debit) institution: the switch routes on it.
+            bodyMap.put("destinationInstitutionCode", destinationInstitution != null ? destinationInstitution : "");
+            bodyMap.put("destinationType", destinationType);
+            bodyMap.put("accountNumber", accountNumber != null ? accountNumber : "");
+            bodyMap.put("accountName", accountName != null ? accountName : "Account Holder");
+            bodyMap.put("amount", BigDecimal.valueOf(amount, 2).toPlainString());
+            bodyMap.put("currency", currency);
+            bodyMap.put("paymentReference", ref);
+            bodyMap.put("narrative", MtnProductionRail.sanitizeNote(narrative, ref));
             String payload = json.writeValueAsString(bodyMap);
             String signature = computeHmac(credentials.signingSecret(), payload);
 
@@ -385,9 +495,68 @@ public class GhipssInstantPayRail implements PaymentRail {
         }
     }
 
+    // ==================== Name enquiry (gaps M-2, B-3) ====================
+
+    /**
+     * Asks GhIPSS for the registered name of a bank account or wallet before money is sent. Returns the name
+     * the account system holds, NOT_FOUND when GhIPSS says the account does not exist (ISO 8583 response 14
+     * "invalid account" or 25 "unable to locate record"), and UNAVAILABLE for anything else.
+     */
+    public NameVerification.Result nameEnquiry(String destinationInstitution, String destinationType, String account) {
+        String source = "ghipss_name_enquiry";
+        if (!isConfigured() || destinationInstitution == null || destinationInstitution.isBlank()
+                || account == null || account.isBlank()) {
+            return NameVerification.Result.unavailable(source);
+        }
+        long start = System.currentTimeMillis();
+        try {
+            String session = sessionId("nec", destinationInstitution + ":" + account + ":" + start)
+                    .toString().replace("-", "").substring(0, 24);
+            Map<String, Object> bodyMap = new java.util.LinkedHashMap<>();
+            bodyMap.put("sessionID", session);
+            bodyMap.put("channelCode", "7");
+            bodyMap.put("institutionCode", credentials.institutionCode());
+            bodyMap.put("destinationInstitutionCode", destinationInstitution);
+            bodyMap.put("destinationType", destinationType);
+            bodyMap.put("accountNumber", account);
+            String payload = json.writeValueAsString(bodyMap);
+            HttpRequest req = buildRequest("/gip/v1/name-enquiry")
+                    .header("X-GhIPSS-Institution-Code", credentials.institutionCode())
+                    .header("X-GhIPSS-API-Key", credentials.apiKey())
+                    .header("X-GhIPSS-Signature", computeHmac(credentials.signingSecret(), payload))
+                    .header("X-Session-ID", session)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(payload)).build();
+            Response response = send(req);
+            health.record(name(), response.status() == 200, false, System.currentTimeMillis() - start);
+            if (response.status() != 200 || isNonJsonWafResponse(response)) {
+                return NameVerification.Result.unavailable(source);
+            }
+            return parseNameEnquiry(json.readTree(response.body()));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return NameVerification.Result.unavailable(source);
+        } catch (Exception e) {
+            health.record(name(), false, e instanceof HttpTimeoutException, System.currentTimeMillis() - start);
+            return NameVerification.Result.unavailable(source);
+        }
+    }
+
+    static NameVerification.Result parseNameEnquiry(JsonNode node) {
+        String code = node.path("responseCode").asString("");
+        String accountName = node.path("accountName").asString("").trim();
+        if ("00".equals(code) && !accountName.isBlank()) {
+            return new NameVerification.Result(NameVerification.Outcome.VERIFIED, accountName, "ghipss_name_enquiry");
+        }
+        if ("14".equals(code) || "25".equals(code)) {
+            return new NameVerification.Result(NameVerification.Outcome.NOT_FOUND, null, "ghipss_name_enquiry");
+        }
+        return NameVerification.Result.unavailable("ghipss_name_enquiry");
+    }
+
     @Override
     public Result query(String direction, String reference, String railReference) {
-        if (!Set.of("charge", "payout").contains(direction)) {
+        if (!Set.of("charge", "payout", "refund").contains(direction)) {
             return Result.unknown("Unsupported GhIPSS query direction: " + direction);
         }
         if (!isConfigured()) {
