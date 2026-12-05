@@ -98,42 +98,54 @@ public class TransactionMonitor {
 
     /** Records one movement and evaluates the rules for its subject. Visible for tests. */
     void record(String subjectType, UUID subject, String direction, long amount, String source, String sourceRef) {
+        // One subject at a time: the open-case checks below are check-then-insert, so two payments for the same
+        // subject evaluated concurrently could otherwise both open a case.
+        db.sql("SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext(:k))) l")
+                .param("k", "aml:" + subjectType + ":" + subject).query(Integer.class).single();
         UUID id = UUID.randomUUID();
-        int inserted = db.sql("""
+        Optional<OffsetDateTime> recordedAt = db.sql("""
                 INSERT INTO aml_monitoring_event (id, subject_type, subject_id, direction, amount_pesewas, source, source_ref)
                 VALUES (:id, :t, :s, :d, :a, :src, :ref)
-                ON CONFLICT (source_ref) DO NOTHING""")
+                ON CONFLICT (source_ref) DO NOTHING
+                RETURNING occurred_at""")
                 .param("id", id).param("t", subjectType).param("s", subject).param("d", direction)
-                .param("a", amount).param("src", source).param("ref", sourceRef).update();
-        if (inserted == 0) return; // already monitored (duplicate event)
-
-        record Movement(UUID id, String direction, long amount, Instant at) {}
-        List<Movement> history = db.sql("""
-                SELECT id, direction, amount_pesewas, occurred_at FROM aml_monitoring_event
-                WHERE subject_type = :t AND subject_id = :s AND occurred_at > now() - interval '400 days'
-                ORDER BY occurred_at DESC LIMIT 5000""")
-                .param("t", subjectType).param("s", subject)
-                .query((rs, i) -> new Movement(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3),
-                        rs.getObject(4, OffsetDateTime.class).toInstant()))
-                .list();
-        Instant now = history.stream().filter(m -> m.id().equals(id)).map(Movement::at).findFirst().orElse(Instant.now());
-        List<Movement> prior = history.stream().filter(m -> !m.id().equals(id)).toList();
-
-        Instant lastActivity = prior.isEmpty() ? null : prior.get(0).at();
+                .param("a", amount).param("src", source).param("ref", sourceRef)
+                .query(OffsetDateTime.class).optional();
+        if (recordedAt.isEmpty()) return; // already monitored (duplicate event)
+        Instant now = recordedAt.get().toInstant();
         Instant baselineFrom = now.minusSeconds(30L * 86_400);
-        long thirtyDayVolume = prior.stream().filter(m -> m.at().isAfter(baselineFrom)).mapToLong(Movement::amount).sum();
+
+        // History is aggregated in SQL so busy merchants are measured on all of it, not a truncated sample.
+        record Stats(Instant firstSeen, Instant lastActivity, long thirtyDayVolume) {}
+        Stats stats = db.sql("""
+                SELECT min(occurred_at), max(occurred_at),
+                       coalesce(sum(amount_pesewas) FILTER (WHERE occurred_at > :from), 0)
+                FROM aml_monitoring_event
+                WHERE subject_type = :t AND subject_id = :s AND id <> :id""")
+                .param("t", subjectType).param("s", subject).param("id", id)
+                .param("from", OffsetDateTime.ofInstant(baselineFrom, java.time.ZoneOffset.UTC))
+                .query((rs, i) -> new Stats(instant(rs.getObject(1, OffsetDateTime.class)),
+                        instant(rs.getObject(2, OffsetDateTime.class)), rs.getLong(3)))
+                .single();
+
         // A daily average means something only with a month of history, and a spike only matters above a floor;
         // otherwise every second payment of a new or occasional user would be a "4x spike".
-        boolean monthOfHistory = !prior.isEmpty() && !prior.get(prior.size() - 1).at().isAfter(baselineFrom);
-        long baseline = monthOfHistory && amount >= VELOCITY_FLOOR_PESEWAS ? thirtyDayVolume / 30 : 0;
+        boolean monthOfHistory = stats.firstSeen() != null && !stats.firstSeen().isAfter(baselineFrom);
+        long baseline = monthOfHistory && amount >= VELOCITY_FLOOR_PESEWAS ? stats.thirtyDayVolume() / 30 : 0;
 
-        List<AmlMonitoringService.AmlEvent> recent = prior.stream()
-                .filter(m -> m.at().isAfter(now.minusSeconds(15 * 60)))
-                .map(m -> new AmlMonitoringService.AmlEvent(m.id(), subject, m.direction(), m.amount(), "GHS",
-                        null, null, 0, m.at()))
-                .toList();
-        var event = new AmlMonitoringService.AmlEvent(id, subject, direction, amount, "GHS", null, lastActivity,
-                baseline, now);
+        // Rapid movement compares an outflow with the inflows of the last 15 minutes.
+        List<AmlMonitoringService.AmlEvent> recent = !"OUTFLOW".equals(direction) ? List.of() : db.sql("""
+                SELECT id, amount_pesewas, occurred_at FROM aml_monitoring_event
+                WHERE subject_type = :t AND subject_id = :s AND id <> :id AND direction = 'INFLOW'
+                  AND occurred_at > :from
+                ORDER BY occurred_at DESC LIMIT 500""")
+                .param("t", subjectType).param("s", subject).param("id", id)
+                .param("from", OffsetDateTime.ofInstant(now.minusSeconds(15 * 60), java.time.ZoneOffset.UTC))
+                .query((rs, i) -> new AmlMonitoringService.AmlEvent(rs.getObject(1, UUID.class), subject, "INFLOW",
+                        rs.getLong(2), "GHS", null, null, 0, rs.getObject(3, OffsetDateTime.class).toInstant()))
+                .list();
+        var event = new AmlMonitoringService.AmlEvent(id, subject, direction, amount, "GHS", null,
+                stats.lastActivity(), baseline, now);
         List<String> opened = new ArrayList<>();
         for (var c : aml.evaluateTransaction(event, recent, subjectType)) {
             if ("HIGH".equals(c.priority()) || "CRITICAL".equals(c.priority())) opened.add(c.caseNumber());
@@ -141,11 +153,15 @@ public class TransactionMonitor {
 
         // Structuring is a customer pattern: a merchant receiving many small payments from many payers is normal.
         if ("INFLOW".equals(direction) && "customer".equals(subjectType)) {
-            Instant dayAgo = now.minusSeconds(86_400);
-            List<StructuringDetectionService.TransactionRecord> day = history.stream()
-                    .filter(m -> "INFLOW".equals(m.direction()) && m.at().isAfter(dayAgo))
-                    .map(m -> new StructuringDetectionService.TransactionRecord(m.id(), subject, m.amount(), "GHS", m.at()))
-                    .toList();
+            List<StructuringDetectionService.TransactionRecord> day = db.sql("""
+                    SELECT id, amount_pesewas, occurred_at FROM aml_monitoring_event
+                    WHERE subject_type = :t AND subject_id = :s AND direction = 'INFLOW' AND occurred_at > :from
+                    ORDER BY occurred_at DESC LIMIT 1000""")
+                    .param("t", subjectType).param("s", subject)
+                    .param("from", OffsetDateTime.ofInstant(now.minusSeconds(86_400), java.time.ZoneOffset.UTC))
+                    .query((rs, i) -> new StructuringDetectionService.TransactionRecord(rs.getObject(1, UUID.class),
+                            subject, rs.getLong(2), "GHS", rs.getObject(3, OffsetDateTime.class).toInstant()))
+                    .list();
             var alert = structuring.evaluateCustomerTransactions(subject, day, subjectType);
             if (alert != null) opened.add(alert.caseNumber());
         }
@@ -154,6 +170,10 @@ public class TransactionMonitor {
             ops.raise("aml_case_opened", "high", "compliance_case:" + caseNumber, Map.of(
                     "subjectType", subjectType, "subjectId", subject.toString(), "source", source));
         }
+    }
+
+    private static Instant instant(OffsetDateTime t) {
+        return t == null ? null : t.toInstant();
     }
 
     private void guarded(String ref, Runnable work) {

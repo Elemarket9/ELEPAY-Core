@@ -97,7 +97,7 @@ public class Retention {
         UUID holdId = UUID.randomUUID();
         Instant now = Instant.now();
         LegalHold hold = new LegalHold(holdId, customerId, referenceId, reason, placedBy, true, now, null);
-        legalHolds.put(holdId, hold);
+        if (db == null) legalHolds.put(holdId, hold); // in-memory store is only for database-less unit tests
 
         if (db != null) {
             // No catch: a legal hold that was not stored must not look as if it was (redaction would ignore it).
@@ -131,7 +131,7 @@ public class Retention {
                 now
         );
 
-        legalHolds.put(holdId, released);
+        if (db == null) legalHolds.put(holdId, released);
 
         if (db != null) {
             db.sql("UPDATE legal_hold SET active = false, released_at = ? WHERE id = ?")
@@ -145,11 +145,15 @@ public class Retention {
     public boolean hasActiveLegalHold(UUID customerId) {
         if (db != null) {
             // The database is the record: a hold placed on another instance must block redaction here too.
-            return db.sql("SELECT EXISTS (SELECT 1 FROM legal_hold WHERE customer_id = ? AND active = true)")
-                    .params(customerId).query(Boolean.class).single();
+            // A hold may name the customer directly or carry the customer id as its reference.
+            return db.sql("""
+                    SELECT EXISTS (SELECT 1 FROM legal_hold
+                                   WHERE active = true AND (customer_id = ? OR reference_id = ?))""")
+                    .params(customerId, customerId.toString()).query(Boolean.class).single();
         }
         return legalHolds.values().stream()
-                .anyMatch(h -> h.active() && Objects.equals(h.customerId(), customerId));
+                .anyMatch(h -> h.active() && (Objects.equals(h.customerId(), customerId)
+                        || customerId.toString().equals(h.referenceId())));
     }
 
     public boolean isEligibleForRedaction(RecordCategory category, Instant recordCreatedAt, UUID customerId) {
@@ -185,11 +189,15 @@ public class Retention {
             throw ApiException.conflict("retention_period_active", "Cannot redact records: statutory retention period (60 months) has not expired");
         }
 
-        List<String> fieldsRedacted = List.of("id_number", "full_name", "date_of_birth", "verification_response", "id_photo_hash", "selfie_hash", "reviewer_notes");
+        List<String> fieldsRedacted = List.of("full_name", "email", "phone_number", "id_number", "date_of_birth",
+                "verification_response", "id_photo_hash", "selfie_hash", "reviewer_notes");
         UUID auditId = UUID.randomUUID();
 
         // Genuine database redaction: overwrite PII with redacted placeholder tokens in compliance-owned tables
         if (db != null) {
+            // Customer record (name, email, phone; account closed) through its owning module.
+            new com.elepay.wallet.CustomerDirectory(db).redactPii(customerId);
+
             // Redact Ghana Card verification records
             db.sql("""
                 UPDATE ghana_card_verification

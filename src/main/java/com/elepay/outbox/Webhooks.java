@@ -40,6 +40,42 @@ public class Webhooks implements OutboxConsumer {
     private final TransactionTemplate tx;
 
     private final com.elepay.common.OutboundUrlGuard guard;
+    private com.elepay.common.SecretProtector secrets;
+
+    /** Signing secrets are envelope-encrypted at rest when a protector is configured (bug-hunt II, W3). */
+    @Autowired(required = false)
+    void setSecretProtector(com.elepay.common.SecretProtector secrets) {
+        this.secrets = secrets;
+    }
+
+    private String protect(String secret, UUID endpointId) {
+        return secrets == null || secret == null ? secret : secrets.wrapSecret(secret, "webhook_endpoint:" + endpointId);
+    }
+
+    /** Stored value to signing secret; values written before encryption was added are plain text and pass through. */
+    private String reveal(String stored, UUID endpointId) {
+        return secrets == null || stored == null ? stored : secrets.unwrapSecret(stored, "webhook_endpoint:" + endpointId);
+    }
+
+    /** Encrypts signing secrets stored before encryption was added. Idempotent and safe on every instance. */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public int encryptLegacySecrets() {
+        if (secrets == null) return 0;
+        record Legacy(UUID id, String secret) {}
+        List<Legacy> legacy = db.sql("SELECT id, secret FROM webhook_endpoint WHERE secret NOT LIKE 'ENC:v1:%'")
+                .query((rs, i) -> new Legacy(rs.getObject(1, UUID.class), rs.getString(2))).list();
+        int done = 0;
+        for (Legacy l : legacy) {
+            try {
+                done += db.sql("UPDATE webhook_endpoint SET secret = :enc WHERE id = :id AND secret = :plain")
+                        .param("enc", protect(l.secret(), l.id())).param("id", l.id()).param("plain", l.secret()).update();
+            } catch (RuntimeException e) {
+                log.warn("Could not encrypt webhook secret for endpoint {}: {}", l.id(), e.getMessage());
+            }
+        }
+        if (done > 0) log.info("Encrypted {} legacy webhook signing secrets", done);
+        return done;
+    }
 
     Webhooks(JdbcClient db, boolean enabled, com.elepay.common.OutboundUrlGuard guard) {
         this(db, enabled, guard, null);
@@ -102,7 +138,7 @@ public class Webhooks implements OutboxConsumer {
         new SecureRandom().nextBytes(bytes);
         var endpoint = new Endpoint(UUID.randomUUID(), url, "whsec_" + HexFormat.of().formatHex(bytes), true);
         db.sql("INSERT INTO webhook_endpoint (id, merchant_id, url, secret) VALUES (:id, :m, :url, :secret)")
-                .param("id", endpoint.id()).param("m", merchantId).param("url", url).param("secret", endpoint.secret()).update();
+                .param("id", endpoint.id()).param("m", merchantId).param("url", url).param("secret", protect(endpoint.secret(), endpoint.id())).update();
         return endpoint;
     }
 
@@ -118,20 +154,21 @@ public class Webhooks implements OutboxConsumer {
         db.sql("""
                 INSERT INTO webhook_endpoint (id, merchant_id, url, secret, active, environment, description, event_types)
                 VALUES (:id, :m, :url, :secret, true, :env, :desc, :events)""")
-                .param("id", id).param("m", merchantId).param("url", url).param("secret", secret)
+                .param("id", id).param("m", merchantId).param("url", url).param("secret", protect(secret, id))
                 .param("env", environment).param("desc", description)
                 .param("events", eventTypes.toArray(String[]::new)).update();
     }
 
-    private static EndpointView endpointView(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
-        return new EndpointView(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+    private EndpointView endpointView(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        UUID id = rs.getObject(1, UUID.class);
+        return new EndpointView(id, rs.getString(2), reveal(rs.getString(3), id), rs.getString(4),
                 rs.getString(5), List.of((String[]) rs.getArray(6).getArray()), rs.getBoolean(7), rs.getInt(8),
                 rs.getObject(9, java.time.OffsetDateTime.class), rs.getObject(10, java.time.OffsetDateTime.class));
     }
 
     private static final String ENDPOINT_COLUMNS = """
             SELECT id, url, secret, COALESCE(environment, 'live'), description,
-                   COALESCE(event_types, '{checkout.paid,payment.failed,payout.completed,refund.created,mandate.active}'),
+                   COALESCE(event_types, '{*}'),
                    active, COALESCE(failure_count, 0), last_delivery_at, created_at
             FROM webhook_endpoint""";
 
@@ -141,12 +178,12 @@ public class Webhooks implements OutboxConsumer {
                 + (filter ? " AND COALESCE(environment, 'live') = :env" : "") + " ORDER BY created_at DESC")
                 .param("m", merchantId);
         if (filter) client = client.param("env", environment.toLowerCase());
-        return client.query(Webhooks::endpointView).list();
+        return client.query(this::endpointView).list();
     }
 
     public java.util.Optional<EndpointView> endpoint(UUID merchantId, UUID id) {
         return db.sql(ENDPOINT_COLUMNS + " WHERE id = :id AND merchant_id = :m")
-                .param("id", id).param("m", merchantId).query(Webhooks::endpointView).optional();
+                .param("id", id).param("m", merchantId).query(this::endpointView).optional();
     }
 
     public boolean updateEndpoint(UUID merchantId, UUID id, String url, List<String> eventTypes, Boolean active,
@@ -168,7 +205,7 @@ public class Webhooks implements OutboxConsumer {
 
     public boolean setSecret(UUID merchantId, UUID id, String secret) {
         return db.sql("UPDATE webhook_endpoint SET secret = :secret, updated_at = now() WHERE id = :id AND merchant_id = :m")
-                .param("secret", secret).param("id", id).param("m", merchantId).update() > 0;
+                .param("secret", protect(secret, id)).param("id", id).param("m", merchantId).update() > 0;
     }
 
     /** Why ELEPAY refuses to call this URL, or null when it may. */
@@ -200,9 +237,12 @@ public class Webhooks implements OutboxConsumer {
         if (event.merchantIds().length == 0) return;
         db.sql("""
                 INSERT INTO webhook_delivery (event_id, endpoint_id)
-                SELECT :event, id FROM webhook_endpoint WHERE active AND environment = 'live' AND merchant_id = ANY(:merchants)
+                SELECT :event, id FROM webhook_endpoint
+                WHERE active AND environment = 'live' AND merchant_id = ANY(:merchants)
+                  AND ('*' = ANY(event_types) OR :type = ANY(event_types)
+                       OR split_part(:type, '.', 1) || '.*' = ANY(event_types))
                 ON CONFLICT DO NOTHING""")
-                .param("event", event.id()).param("merchants", event.merchantIds()).update();
+                .param("event", event.id()).param("merchants", event.merchantIds()).param("type", event.type()).update();
     }
 
     @Scheduled(fixedDelayString = "${elepay.outbox.poll-ms:1000}")
@@ -223,7 +263,11 @@ public class Webhooks implements OutboxConsumer {
     }
 
     public int sendBatch(int limit) {
-        record Pending(UUID event, UUID endpoint, String url, String secret, String body, int attempts) {}
+        record Pending(UUID event, UUID endpoint, String url, String secret, String body, int attempts,
+                       java.time.OffsetDateTime claimedUntil) {}
+        // The claim must outlive the whole batch (each send can take up to 15 s), or another instance re-claims
+        // and re-sends deliveries still in progress here (duplicate webhooks).
+        long leaseSeconds = 60L + 16L * limit;
         List<Pending> batch = inTx(() -> {
             List<Pending> claimed = db.sql("""
                     SELECT d.event_id, d.endpoint_id, w.url, w.secret, e.payload::text, d.attempts
@@ -233,16 +277,21 @@ public class Webhooks implements OutboxConsumer {
                     ORDER BY d.next_attempt_at LIMIT :limit FOR UPDATE OF d SKIP LOCKED""")
                     .param("limit", limit)
                     .query((rs, i) -> new Pending(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                            rs.getString(3), rs.getString(4), rs.getString(5), rs.getInt(6)))
+                            rs.getString(3), reveal(rs.getString(4), rs.getObject(2, UUID.class)), rs.getString(5),
+                            rs.getInt(6), null))
                     .list();
+            List<Pending> leased = new java.util.ArrayList<>(claimed.size());
             for (Pending p : claimed) {
-                db.sql("""
+                java.time.OffsetDateTime until = db.sql("""
                         UPDATE webhook_delivery
-                        SET next_attempt_at = now() + interval '60 seconds'
-                        WHERE event_id = :e AND endpoint_id = :w""")
-                        .param("e", p.event()).param("w", p.endpoint()).update();
+                        SET next_attempt_at = date_trunc('milliseconds', now()) + make_interval(secs => :lease)
+                        WHERE event_id = :e AND endpoint_id = :w
+                        RETURNING next_attempt_at""")
+                        .param("lease", leaseSeconds).param("e", p.event()).param("w", p.endpoint())
+                        .query(java.time.OffsetDateTime.class).single();
+                leased.add(new Pending(p.event(), p.endpoint(), p.url(), p.secret(), p.body(), p.attempts(), until));
             }
-            return claimed;
+            return leased;
         });
         if (batch == null || batch.isEmpty()) return 0;
 
@@ -276,9 +325,9 @@ public class Webhooks implements OutboxConsumer {
                     UPDATE webhook_delivery SET status = :status, attempts = attempts + 1, last_status = :code,
                            last_error = :err, delivered_at = CASE WHEN :ok THEN now() END,
                            next_attempt_at = now() + make_interval(secs => least(3600, 5 * power(2, attempts)))
-                    WHERE event_id = :e AND endpoint_id = :w""")
+                    WHERE event_id = :e AND endpoint_id = :w AND status = 'pending' AND next_attempt_at = :claim""")
                     .param("status", next).param("code", finalStatus).param("err", finalError).param("ok", ok)
-                    .param("e", p.event()).param("w", p.endpoint()).update());
+                    .param("e", p.event()).param("w", p.endpoint()).param("claim", p.claimedUntil()).update());
             if (!ok) log.info("Webhook {} endpoint {} failed: {} {}", p.event(), p.endpoint(), status, error);
         }
         return delivered;

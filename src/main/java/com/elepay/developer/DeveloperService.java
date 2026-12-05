@@ -29,9 +29,19 @@ public class DeveloperService {
     private static final Logger log = LoggerFactory.getLogger(DeveloperService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     public static final Set<String> ALLOWED_SCOPES = Set.of("view", "collect", "refund", "withdraw", "payouts");
-    public static final Set<String> DEFAULT_EVENT_TYPES = Set.of(
-            "checkout.paid", "payment.failed", "payout.completed", "refund.created", "mandate.active"
-    );
+    /**
+     * New endpoints receive every event unless the merchant picks types. Subscriptions match an exact type
+     * ({@code checkout.paid}), a group ({@code refund.*}) or everything ({@code *}).
+     */
+    public static final Set<String> DEFAULT_EVENT_TYPES = Set.of("*");
+
+    /** Event types the platform publishes to merchant webhooks. */
+    public static final List<String> SUPPORTED_EVENT_TYPES = List.of(
+            "checkout.paid", "checkout.cancelled", "checkout.delivered", "checkout.reserve.released",
+            "refund.pending", "refund.completed", "dispute.opened", "dispute.resolved",
+            "mandate.created", "mandate.charge_succeeded", "mandate.charge_failed", "mandate.suspended",
+            "mandate.cancelled", "settlement.completed", "fx.transfer.paid", "fx.transfer.failed",
+            "fx.transfer.returned");
 
     private final JdbcClient db;
     private final MerchantAccess access;
@@ -648,7 +658,9 @@ public class DeveloperService {
         String checklistJson = "{}";
         try {
             if (checklist != null) checklistJson = json.writeValueAsString(checklist);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            throw ApiException.badRequest("invalid_checklist", "The compliance checklist could not be read");
+        }
 
         db.sql("""
                 INSERT INTO partner_certification (id, merchant_id, partner_name, partner_type, certification_level,

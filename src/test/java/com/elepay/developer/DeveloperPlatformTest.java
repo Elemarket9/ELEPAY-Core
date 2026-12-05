@@ -87,8 +87,8 @@ class DeveloperPlatformTest {
         @SuppressWarnings("unchecked")
         List<String> events = (List<String>) summary.get("supportedEvents");
         assertTrue(events.contains("checkout.paid"));
-        assertTrue(events.contains("payment.failed"));
-        assertTrue(events.contains("payout.completed"));
+        assertTrue(events.contains("refund.completed"));
+        assertTrue(events.contains("dispute.opened"));
     }
 
     @Test
