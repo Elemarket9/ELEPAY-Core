@@ -552,11 +552,21 @@ public class RailTransactions {
      * Resolves delayed or missing confirmations by querying rails. With
      * {@code force}, ignores the backoff schedule (operator action and tests).
      */
+    /** Moves a held record to the back of the recovery queue so it cannot be picked first on every run. */
+    private void deferRecovery(UUID id) {
+        tx.executeWithoutResult(s -> db.sql("""
+                UPDATE rail_transaction SET next_check_at = now() + interval '5 minutes', updated_at = now()
+                WHERE id = :id AND status = 'created'""").param("id", id).update());
+    }
+
     public int recover(int limit, boolean force) {
         List<UUID> due = db.sql("""
                 SELECT id FROM rail_transaction
                 WHERE status IN ('created', 'pending', 'unknown') AND (:force OR next_check_at <= now())
-                ORDER BY next_check_at LIMIT :limit""")
+                -- Confirmations first: unsent payouts (which a kill switch may be holding) can never crowd
+                -- out the polling that confirms customers' payments (MTN confirms by polling only).
+                ORDER BY (status = 'created' AND direction <> 'charge'), next_check_at
+                LIMIT :limit""")
                 .param("force", force).param("limit", limit).query(UUID.class).list();
         int resolved = 0;
         for (UUID id : due) {
@@ -580,7 +590,8 @@ public class RailTransactions {
                             if (killSwitch != null && !killSwitch.isRailAllowed(t.direction(), t.rail())) {
                                 log.warn("Skipping recovery resubmission of {} {}: rail switched off",
                                         t.direction(), t.reference());
-                                continue; // stays 'created'; resent once the switch is back on
+                                deferRecovery(id); // stays 'created'; resent once the switch is back on
+                                continue;
                             }
                             if ("payout".equals(t.direction()) && killSwitch != null) {
                                 try {
@@ -591,6 +602,7 @@ public class RailTransactions {
                                 } catch (ApiException blocked) {
                                     log.warn("Skipping recovery resubmission of payout {} due to kill switch: {}",
                                             t.reference(), blocked.getMessage());
+                                    deferRecovery(id);
                                     continue;
                                 }
                             }

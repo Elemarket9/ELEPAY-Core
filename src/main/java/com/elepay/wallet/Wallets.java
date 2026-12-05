@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/v1")
 public class Wallets {
     private static final List<String> BUCKETS = List.of("available", "pending", "reserved");
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final JdbcClient db;
     private final Ledger ledger;
     private final Idempotency idempotency;
@@ -49,7 +50,10 @@ public class Wallets {
 
     Wallets(JdbcClient db, Ledger ledger, Idempotency idempotency, Audit audit, TransferLimits limits, Outbox outbox,
             EmtechCapture regulatory,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) KillSwitchService killSwitch) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) KillSwitchService killSwitch,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+            org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.db = db;
         this.ledger = ledger;
         this.idempotency = idempotency;
@@ -98,6 +102,9 @@ public class Wallets {
         if (inserted == 0) throw ApiException.conflict("customer_exists", "Customer subject or phone is already registered");
         for (String bucket : BUCKETS) ledger.open("customer", id, bucket, Ledger.GHS);
         audit.record(actor.subject(), "customer.enrolled", id.toString(), Map.of());
+        if (events != null && request.displayName() != null) {
+            events.publishEvent(new com.elepay.common.SubjectOnboarded("customer", id, request.displayName()));
+        }
         return wallet(id);
     }
 

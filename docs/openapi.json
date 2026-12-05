@@ -166,6 +166,60 @@
         "required" : [ "merchantId" ],
         "type" : "object"
       },
+      "AmlCase" : {
+        "properties" : {
+          "assignedTo" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "caseNumber" : {
+            "type" : "string"
+          },
+          "confidenceScore" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "customerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "evidencePayload" : {
+            "type" : "string"
+          },
+          "exposurePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "priority" : {
+            "type" : "string"
+          },
+          "priorityScore" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "status" : {
+            "enum" : [ "OPEN", "INVESTIGATING", "ESCALATED_STR", "CLOSED_FALSE_POSITIVE" ],
+            "type" : "string"
+          },
+          "triggeredRule" : {
+            "enum" : [ "RAPID_MOVEMENT", "VELOCITY_SPIKE", "HIGH_RISK_JURISDICTION", "DORMANT_ACTIVATION" ],
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "AmountRequest" : {
         "properties" : {
           "amount" : {
@@ -708,6 +762,21 @@
             "type" : "string"
           }
         },
+        "type" : "object"
+      },
+      "CaseStatusChange" : {
+        "properties" : {
+          "note" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "status" : {
+            "enum" : [ "OPEN", "INVESTIGATING", "ESCALATED_STR", "CLOSED_FALSE_POSITIVE" ],
+            "type" : "string"
+          }
+        },
+        "required" : [ "status" ],
         "type" : "object"
       },
       "Cashier" : {
@@ -3289,6 +3358,26 @@
         },
         "type" : "object"
       },
+      "HoldRequest" : {
+        "properties" : {
+          "customerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "maxLength" : 1000,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "referenceId" : {
+            "maxLength" : 128,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "reason" ],
+        "type" : "object"
+      },
       "IngestRateRequest" : {
         "properties" : {
           "askRate" : {
@@ -3829,6 +3918,40 @@
           "ticketCount" : {
             "format" : "int32",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "LegalHold" : {
+        "properties" : {
+          "active" : {
+            "type" : "boolean"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "customerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "holdId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "placedBy" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "referenceId" : {
+            "type" : "string"
+          },
+          "releasedAt" : {
+            "format" : "date-time",
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -5643,6 +5766,64 @@
           "taxableIncomePesewas" : {
             "format" : "int64",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "PepDecision" : {
+        "properties" : {
+          "decision" : {
+            "enum" : [ "SENIOR_REVIEW_REQUIRED", "APPROVED_BY_SENIOR", "REJECTED" ],
+            "type" : "string"
+          },
+          "eddNotes" : {
+            "maxLength" : 4000,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "decision", "eddNotes" ],
+        "type" : "object"
+      },
+      "PepScreeningCase" : {
+        "properties" : {
+          "caseId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "customerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "eddNotes" : {
+            "type" : "string"
+          },
+          "matchConfidence" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "matchedPepId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "queryName" : {
+            "type" : "string"
+          },
+          "seniorReviewerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "signedOffAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "status" : {
+            "enum" : [ "SENIOR_REVIEW_REQUIRED", "APPROVED_BY_SENIOR", "REJECTED" ],
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -15395,6 +15576,165 @@
         "tags" : [ "cell-admin-controller" ]
       }
     },
+    "/v1/ops/compliance/cases" : {
+      "get" : {
+        "operationId" : "cases",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "status",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 100,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "additionalProperties" : { },
+                    "type" : "object"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
+    "/v1/ops/compliance/cases/{id}/status" : {
+      "post" : {
+        "operationId" : "updateCase",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CaseStatusChange"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AmlCase"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
+    "/v1/ops/compliance/legal-holds" : {
+      "get" : {
+        "operationId" : "holds",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "customerId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/LegalHold"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      },
+      "post" : {
+        "operationId" : "placeHold",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/HoldRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LegalHold"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
+    "/v1/ops/compliance/legal-holds/{id}/release" : {
+      "post" : {
+        "operationId" : "releaseHold",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LegalHold"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
     "/v1/ops/compliance/mml-transactions" : {
       "get" : {
         "operationId" : "mmlTransactions",
@@ -15434,6 +15774,64 @@
           }
         },
         "tags" : [ "operations" ]
+      }
+    },
+    "/v1/ops/compliance/pep/pending" : {
+      "get" : {
+        "operationId" : "pendingPep",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/PepScreeningCase"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
+    "/v1/ops/compliance/pep/{id}/sign-off" : {
+      "post" : {
+        "operationId" : "signOff",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PepDecision"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PepScreeningCase"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
       }
     },
     "/v1/ops/custodian/config" : {

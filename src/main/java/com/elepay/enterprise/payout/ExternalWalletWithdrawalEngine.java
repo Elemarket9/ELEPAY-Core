@@ -191,7 +191,7 @@ public class ExternalWalletWithdrawalEngine {
                         item, authoritativeKycTier, now);
             }
         } catch (org.springframework.dao.DuplicateKeyException dup) {
-            complianceService.releaseReservation(request.enterpriseId(), request.externalCustomerId(), request.amountPesewas());
+            releaseQuietly(request.enterpriseId(), request.externalCustomerId(), request.amountPesewas(), null);
             if (db != null) {
                 var committed = findByIdempotencyInDb(request.enterpriseId(), request.idempotencyKey());
                 if (committed.isPresent()) {
@@ -209,7 +209,7 @@ public class ExternalWalletWithdrawalEngine {
             throw ApiException.conflict("idempotency_conflict",
                     "Idempotency conflict for key: " + request.idempotencyKey());
         } catch (Exception e) {
-            complianceService.releaseReservation(request.enterpriseId(), request.externalCustomerId(), request.amountPesewas());
+            releaseQuietly(request.enterpriseId(), request.externalCustomerId(), request.amountPesewas(), null);
             throw e;
         }
 
@@ -568,5 +568,60 @@ public class ExternalWalletWithdrawalEngine {
                         rs.getObject("completed_at", OffsetDateTime.class)
                 ))
                 .optional();
+    }
+
+    /** Release used on an error path: never let a release failure hide the original exception. */
+    private void releaseQuietly(UUID enterpriseId, String customerId, long amount, java.time.LocalDate reservedOn) {
+        try {
+            complianceService.releaseReservation(enterpriseId, customerId, amount,
+                    reservedOn == null ? java.time.LocalDate.now() : reservedOn);
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(ExternalWalletWithdrawalEngine.class)
+                    .error("Could not release withdrawal limit reservation for {}/{}: {}", enterpriseId, customerId, e.getMessage());
+        }
+    }
+
+    /**
+     * Keeps the withdrawal record in step with its payout and frees the customer's daily limit when the money
+     * never reached them (failed or returned), against the day the limit was reserved.
+     */
+    @org.springframework.context.event.EventListener
+    @org.springframework.transaction.annotation.Transactional
+    void onPayoutFailed(com.elepay.rails.RailEvents.Failed event) {
+        if ("payout".equals(event.purpose())) settleWithdrawal(event.purposeId(), "FAILED", event.reason());
+    }
+
+    @org.springframework.context.event.EventListener
+    @org.springframework.transaction.annotation.Transactional
+    void onPayoutReturned(com.elepay.rails.RailEvents.Returned event) {
+        if ("payout".equals(event.purpose())) settleWithdrawal(event.purposeId(), "RETURNED", event.reason());
+    }
+
+    @org.springframework.context.event.EventListener
+    @org.springframework.transaction.annotation.Transactional
+    void onPayoutSucceeded(com.elepay.rails.RailEvents.Succeeded event) {
+        if (!"payout".equals(event.purpose()) || event.purposeId() == null) return;
+        db.sql("""
+                UPDATE enterprise_wallet_withdrawal SET status = 'SUCCEEDED', completed_at = now()
+                WHERE payout_id = :p AND status IN ('PENDING', 'SUBMITTED')""")
+                .param("p", event.purposeId()).update();
+    }
+
+    private void settleWithdrawal(UUID payoutId, String status, String reason) {
+        if (payoutId == null) return;
+        record Row(UUID enterpriseId, String customerId, long amount, OffsetDateTime createdAt) {}
+        // Only a withdrawal still in flight (or one that had succeeded, for a return) releases its limit, once.
+        Optional<Row> row = db.sql("""
+                UPDATE enterprise_wallet_withdrawal
+                SET status = :s, failure_reason = :r, completed_at = now()
+                WHERE payout_id = :p
+                  AND status IN ('PENDING', 'SUBMITTED', CASE WHEN :s = 'RETURNED' THEN 'SUCCEEDED' ELSE 'SUBMITTED' END)
+                RETURNING enterprise_id, external_customer_id, amount_pesewas, created_at""")
+                .param("s", status).param("r", reason).param("p", payoutId)
+                .query((rs, i) -> new Row(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3),
+                        rs.getObject(4, OffsetDateTime.class)))
+                .optional();
+        row.ifPresent(r -> complianceService.releaseReservation(r.enterpriseId(), r.customerId(), r.amount(),
+                r.createdAt().atZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDate()));
     }
 }

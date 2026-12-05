@@ -470,6 +470,15 @@ public class Payouts implements PayoutMerchantResolver {
                 .param("id", payoutId).query(String.class).optional();
     }
 
+    /** Who a payout pays out for: {@code merchant} or {@code customer}, and the owner's id. */
+    public record Owner(String type, UUID id) {}
+
+    public Optional<Owner> findOwner(UUID payoutId) {
+        if (payoutId == null) return Optional.empty();
+        return db.sql("SELECT owner_type, owner_id FROM payout WHERE id = :id").param("id", payoutId)
+                .query((rs, i) -> new Owner(rs.getString(1), rs.getObject(2, UUID.class))).optional();
+    }
+
     @Override
     public Optional<UUID> findMerchantOwner(UUID payoutId) {
         if (payoutId == null) return Optional.empty();

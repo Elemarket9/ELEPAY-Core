@@ -70,8 +70,30 @@ public class InterestAccrualService {
 
         long accrued = calculateAccrual(principalPesewas, policy.rateBps(), startDate, endDate, policy.convention());
 
-        Long priorCumulative = db.sql("SELECT COALESCE(SUM(accrued_pesewas), 0) FROM interest_accrual_record WHERE account_id = ?")
-                .param(accountId)
+        // One accrual run per account at a time, so the posted cumulative total cannot be computed twice.
+        db.sql("SELECT pg_advisory_xact_lock(hashtext('interest_accrual:' || CAST(:a AS text)))")
+                .param("a", accountId).query(Object.class).single();
+
+        if (liveRequested) {
+            // Posting the same period again returns the existing posting instead of paying interest twice.
+            Optional<AccrualCalculation> existing = db.sql("""
+                    SELECT principal_pesewas, rate_bps, day_count_convention, accrued_pesewas, cumulative_pesewas
+                    FROM interest_accrual_record
+                    WHERE account_id = :a AND calculation_date = :d AND status = 'POSTED'""")
+                    .param("a", accountId).param("d", endDate)
+                    .query((rs, i) -> new AccrualCalculation(accountId, endDate, rs.getLong(1), rs.getInt(2),
+                            DayCountConvention.valueOf(rs.getString(3)), rs.getLong(4), rs.getLong(5), policy.liveEnabled()))
+                    .optional();
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+        }
+
+        // Cumulative interest counts POSTED accruals only; previews never add to what the customer is owed.
+        Long priorCumulative = db.sql("""
+                SELECT COALESCE(SUM(accrued_pesewas), 0) FROM interest_accrual_record
+                WHERE account_id = :a AND status = 'POSTED'""")
+                .param("a", accountId)
                 .query(Long.class)
                 .single();
 
