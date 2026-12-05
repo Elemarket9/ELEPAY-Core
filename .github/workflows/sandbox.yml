@@ -88,7 +88,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U elepay -d elepay_sandbox"
+          --health-cmd "pg_isready -h 127.0.0.1 -U elepay -d elepay_sandbox"
           --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine
@@ -189,6 +189,33 @@ jobs:
             exit 1
           fi
           echo "Non-root user validation passed (UID: ${RUNNING_UID}, Configured: ${USER_SPEC})"
+
+      - name: Smoke-test first production migration with a fresh database
+        env:
+          ELEPAY_IMAGE_TAG: ci-test
+          ELEPAY_DB_NAME: elepay_ci
+          ELEPAY_DB_PASSWORD: ci-only-elepay-app-password
+          ELEPAY_DB_SUPERUSER_PASSWORD: ci-only-elepay-bootstrap-password
+          ELEPAY_FLYWAY_PASSWORD: ci-only-elepay-migrator-password
+          ELEPAY_REDIS_PASSWORD: unused-ci-redis-password
+          ELEPAY_OIDC_ISSUER: https://issuer.example.invalid
+          ELEPAY_OIDC_CLIENT_ID: ci-test
+          ELEPAY_OIDC_AUDIENCE: ci-test
+          ELEPAY_PUBLIC_BASE_URL: https://elepay.example.invalid
+          ELEPAY_VAULT_MASTER_KEY: unused-ci-only
+          ELEPAY_INTEGRITY_MAC_KEY: unused-ci-only
+          ELEPAY_INTEGRITY_ED25519_KEY: unused-ci-only
+          ELEPAY_INTEGRITY_MLDSA65_KEY: unused-ci-only
+          ELEPAY_TRUSTED_PROXIES: 172.30.240.1/32
+        run: |
+          compose=(docker compose --project-name "elepay-prod-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f deploy/docker-compose.prod.yml)
+          cleanup() {
+            "${compose[@]}" logs --no-color postgres elepay-migrate
+            "${compose[@]}" down --volumes
+          }
+          trap cleanup EXIT
+          # Start only Postgres and the one-shot migration; no app, credentials, or external payment rails.
+          "${compose[@]}" up --no-build --abort-on-container-exit --exit-code-from elepay-migrate elepay-migrate
 
       - name: Container Build Secret Scan (TruffleHog)
         uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # audited 2026-11-23
