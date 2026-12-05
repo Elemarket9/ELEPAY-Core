@@ -18,7 +18,7 @@
   - KYC including Sanctions & PEP screening: `YES` — implemented in `SanctionsScreeningService.java` and `PepScreeningService.java`
   - Prevention, detection & reporting of suspicious activity: `YES` — implemented in `AmlMonitoringService.java`, `StructuringDetectionService.java`, and `RegulatoryReportingService.java`
   - AML training for staff: `YES` (attach staff & agent AML training materials)
-  - Statutory record retention: `YES` — implemented in `Retention.java` and `RetentionRedactionService.java` (append-only ledger & audit tables protected by PostgreSQL immutability triggers in `V49`)
+  - Statutory record retention: `YES` — implemented in `Retention.java` (append-only ledger & audit tables protected by PostgreSQL immutability triggers in `V49`)
   - Agent due diligence & training: `YES` (where agent network is active)
 - **1D. Designated MLRO / Compliance Officer:** `YES` — `[FILL IN: MLRO Name, Email, Phone]`
 - **1E. Written STR processes:** `YES` — FIC Ghana suspicious transaction reporting workflow supported by `RegulatoryReportingService.java`

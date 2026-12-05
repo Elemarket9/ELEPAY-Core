@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Service
 public class DistributedSessionService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DistributedSessionService.class);
     private static final String REDIS_PREFIX = "elepay:session:";
     private static final String REDIS_USER_PREFIX = "elepay:user_sessions:";
     private static final String REDIS_REVOKED_JTI_PREFIX = "elepay:revoked:jti:";
@@ -286,6 +287,7 @@ public class DistributedSessionService {
             } catch (Exception e) {
                 throw new IllegalStateException("Failed to revoke user sessions in PostgreSQL", e);
             }
+            persistUserRevocation(userId, now);
         }
     }
 
@@ -330,6 +332,7 @@ public class DistributedSessionService {
         if (subject != null && !subject.isBlank() && !subject.equals(userId)) {
             String normalized = subject.trim().toLowerCase(Locale.ROOT);
             revokedUsersBefore.put(normalized, now);
+            if (db != null) persistUserRevocation(normalized, now);
             if (redisTemplate != null) {
                 try {
                     redisTemplate.opsForValue().set(
@@ -393,8 +396,10 @@ public class DistributedSessionService {
                             }
                             effectiveIssuedAt = row.get().createdAt();
                         }
-                    } catch (Exception ignored) {
-                        // Fall through to Redis/user-level check
+                    } catch (Exception e) {
+                        log.warn("Session revocation lookup failed for {}: {}", jti, e.getMessage());
+                        // Production fails closed: an unreadable revocation record must not admit a revoked session.
+                        if (requireRedis) return true;
                     }
                 }
                 if (!resolvedFromDb) {
@@ -441,10 +446,56 @@ public class DistributedSessionService {
             revokedBefore = redisTs;
             revokedUsersBefore.put(key, redisTs);
         }
+        Instant dbTs = persistedRevocation(key);
+        if (dbTs != null && (revokedBefore == null || dbTs.isAfter(revokedBefore))) {
+            revokedBefore = dbTs;
+            revokedUsersBefore.put(key, dbTs);
+        }
         if (revokedBefore == null) {
             return false;
         }
         // JWT iat has 1-second resolution; treat tokens issued at or before the revocation second as revoked.
         return issuedAt == null || !issuedAt.isAfter(revokedBefore);
+    }
+
+    // ---- durable user-level revocation (bug-hunt II, S1) ------------------------------------------
+
+    private static final Duration PERSISTED_REVOCATION_CACHE = Duration.ofSeconds(15);
+    private record CachedRevocation(Instant revokedBefore, Instant fetchedAt) {}
+    private final Map<String, CachedRevocation> persistedRevocations = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Records "every token issued before {@code at} is revoked" for a user id or subject, in Postgres. */
+    private void persistUserRevocation(String key, Instant at) {
+        db.sql("""
+                INSERT INTO auth_token_revocation (subject_key, revoked_before) VALUES (:k, :t)
+                ON CONFLICT (subject_key) DO UPDATE
+                SET revoked_before = GREATEST(auth_token_revocation.revoked_before, EXCLUDED.revoked_before),
+                    updated_at = now()""")
+                .param("k", key).param("t", OffsetDateTime.ofInstant(at, ZoneOffset.UTC)).update();
+        persistedRevocations.put(key, new CachedRevocation(at, Instant.now()));
+    }
+
+    /**
+     * The durable revocation time for a key, cached briefly per instance so a request does not always hit the
+     * database. Survives Redis restarts and applies on every instance.
+     */
+    private Instant persistedRevocation(String key) {
+        if (db == null) return null;
+        Instant now = Instant.now();
+        CachedRevocation cached = persistedRevocations.get(key);
+        if (cached != null && cached.fetchedAt().plus(PERSISTED_REVOCATION_CACHE).isAfter(now)) {
+            return cached.revokedBefore();
+        }
+        try {
+            Instant value = db.sql("SELECT revoked_before FROM auth_token_revocation WHERE subject_key = :k")
+                    .param("k", key).query(OffsetDateTime.class).optional().map(OffsetDateTime::toInstant).orElse(null);
+            if (persistedRevocations.size() > 50_000) persistedRevocations.clear();
+            persistedRevocations.put(key, new CachedRevocation(value, now));
+            return value;
+        } catch (Exception e) {
+            log.warn("Token revocation lookup failed for {}: {}", key, e.getMessage());
+            // Production fails closed (treat everything as revoked); elsewhere fall back to memory/Redis.
+            return requireRedis ? Instant.now().plusSeconds(1) : null;
+        }
     }
 }

@@ -219,17 +219,43 @@ class FxService {
                     .query(String.class).single();
             boolean submitted = db.sql("SELECT partner_reference IS NOT NULL FROM fx_transfer WHERE reference = :r")
                     .param("r", reference).query(Boolean.class).single();
-            FxPartner.Execution e = partner(partnerName).query(reference);
-            if (e.status() == FxPartner.Status.NOT_FOUND && !submitted) {
-                // Legacy record only: international payout resubmission is disabled.
-                ops.raise("fx_legacy_unsubmitted", "high", "fx:" + reference,
-                        Map.of("note", "Manual investigation required; foreign recipient payout is out of scope"));
-                continue;
+            try {
+                FxPartner.Execution e = partner(partnerName).query(reference);
+                if (e.status() == FxPartner.Status.NOT_FOUND && !submitted) {
+                    // Legacy record only: international payout resubmission is disabled.
+                    ops.raise("fx_legacy_unsubmitted", "high", "fx:" + reference,
+                            Map.of("note", "Manual investigation required; foreign recipient payout is out of scope"));
+                    continue;
+                }
+                apply(reference, e.status(), e.partnerReference(), e.message());
+                resolved++;
+            } catch (RuntimeException failure) {
+                // One partner outage or bad record must not stop recovery of every transfer after it.
+                org.slf4j.LoggerFactory.getLogger(FxService.class)
+                        .warn("FX recovery failed for {}: {}", reference, failure.getMessage());
+                ops.raise("fx_recovery_failed", "medium", "fx:" + reference, Map.of(
+                        "partner", String.valueOf(partnerName),
+                        "error", failure.getClass().getSimpleName(),
+                        "message", String.valueOf(failure.getMessage())));
             }
-            apply(reference, e.status(), e.partnerReference(), e.message());
-            resolved++;
         }
         return resolved;
+    }
+
+    private com.elepay.common.ScheduledJobLock jobLock;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setJobLock(com.elepay.common.ScheduledJobLock jobLock) {
+        this.jobLock = jobLock;
+    }
+
+    /** Follows up pending outbound transfers automatically once an FX partner is connected. */
+    @org.springframework.scheduling.annotation.Scheduled(
+            fixedDelayString = "${elepay.fx.recover-ms:300000}", initialDelayString = "${elepay.fx.recover-ms:300000}")
+    void scheduledRecover() {
+        if (partners.isEmpty()) return;
+        if (jobLock != null) jobLock.runIfLeader("fx-recover", this::recover);
+        else recover();
     }
 
     Transfer transfer(UUID id) {

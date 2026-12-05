@@ -343,7 +343,7 @@ class ComplianceAlgorithmsTest {
     @Test
     @DisplayName("048: Enforces 5-year statutory retention, respects legal holds, and executes controlled PII redaction")
     void testRetentionAndRedaction() {
-        RetentionRedactionService service = new RetentionRedactionService(null);
+        Retention service = new Retention(null);
         UUID customerId = UUID.randomUUID();
         UUID officerId = UUID.randomUUID();
 

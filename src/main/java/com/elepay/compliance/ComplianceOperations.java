@@ -17,7 +17,8 @@ import org.springframework.web.bind.annotation.*;
 /**
  * Operations API for the compliance team (bug-hunt I1): AML / structuring cases opened by transaction
  * monitoring, PEP reviews needing senior sign-off, and legal holds that block data redaction. Every change
- * is audited. Viewing needs an operations role; legal holds and PEP sign-off need risk/compliance or ops admin.
+ * is audited. Everything here needs risk/compliance, ops or ops admin: frontline support and onboarding staff
+ * must not learn that a customer is under investigation (tipping-off, Act 1044). Releasing a hold needs ops admin.
  */
 @RestController
 @RequestMapping("/v1/ops/compliance")
@@ -41,7 +42,7 @@ class ComplianceOperations {
     @GetMapping("/cases")
     public List<Map<String, Object>> cases(@RequestParam(required = false) String status,
                                            @RequestParam(defaultValue = "100") int limit) {
-        Actor.current().requireOps();
+        Actor.current().requireFreezeRisk();
         return aml.listCases(status, Math.max(1, Math.min(limit, 500)));
     }
 
@@ -58,7 +59,7 @@ class ComplianceOperations {
 
     @GetMapping("/pep/pending")
     public List<PepScreeningService.PepScreeningCase> pendingPep() {
-        Actor.current().requireOps();
+        Actor.current().requireFreezeRisk();
         return pep.getPendingSeniorReviews();
     }
 
@@ -75,7 +76,7 @@ class ComplianceOperations {
 
     @GetMapping("/legal-holds")
     public List<Retention.LegalHold> holds(@RequestParam(required = false) UUID customerId) {
-        Actor.current().requireOps();
+        Actor.current().requireFreezeRisk();
         return retention.listLegalHolds(customerId);
     }
 

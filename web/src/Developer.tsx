@@ -337,6 +337,18 @@ function ApiKeysView({ merchantId }: { merchantId: string }) {
 // -------------------------------------------------------------------------------------------------
 // 2. Webhooks View
 // -------------------------------------------------------------------------------------------------
+/** Subscriptions match an exact event type, a group ("refund.*") or every event ("*"). */
+export const WEBHOOK_EVENT_OPTIONS: { value: string; label: string }[] = [
+  { value: "*", label: "All events" },
+  { value: "checkout.paid", label: "checkout.paid" },
+  { value: "checkout.*", label: "checkout.* (paid, cancelled, delivered, reserve released)" },
+  { value: "refund.*", label: "refund.* (pending, completed)" },
+  { value: "dispute.*", label: "dispute.* (opened, resolved)" },
+  { value: "mandate.*", label: "mandate.* (created, charges, suspended, cancelled)" },
+  { value: "settlement.completed", label: "settlement.completed" },
+  { value: "fx.*", label: "fx.* (transfer paid, failed, returned)" },
+];
+
 export function validateWebhookInput(url: string, selectedEvents: string[]): string | null {
   const trimmed = url.trim();
   if (!trimmed) return "Webhook URL is required.";
@@ -362,9 +374,7 @@ function WebhooksView({ merchantId }: { merchantId: string }) {
   const [url, setUrl] = useState("");
   const [env, setEnv] = useState<"live" | "test">("live");
   const [desc, setDesc] = useState("");
-  const [selectedEvents, setSelectedEvents] = useState<string[]>([
-    "checkout.paid", "payment.failed", "payout.completed", "refund.created"
-  ]);
+  const [selectedEvents, setSelectedEvents] = useState<string[]>(["*"]);
   const [busy, setBusy] = useState(false);
 
   const load = () => {
@@ -508,7 +518,7 @@ function WebhooksView({ merchantId }: { merchantId: string }) {
               </label>
               <fieldset>
                 <legend>Subscribed Events</legend>
-                {["checkout.paid", "payment.failed", "payout.completed", "refund.created", "mandate.active"].map((ev) => (
+                {WEBHOOK_EVENT_OPTIONS.map(({ value: ev, label }) => (
                   <label key={ev} className="choice">
                     <input
                       type="checkbox"
@@ -518,7 +528,7 @@ function WebhooksView({ merchantId }: { merchantId: string }) {
                         else setSelectedEvents(selectedEvents.filter((x) => x !== ev));
                       }}
                     />
-                    {ev}
+                    {label}
                   </label>
                 ))}
               </fieldset>

@@ -184,7 +184,7 @@ public class AmlMonitoringService {
                 now
         );
 
-        cases.put(caseId, updated);
+        if (db == null) cases.put(caseId, updated);
 
         if (db != null) {
             db.sql("UPDATE compliance_case SET status = ?, assigned_to = COALESCE(?, assigned_to), updated_at = ? WHERE id = ?")
@@ -209,7 +209,7 @@ public class AmlMonitoringService {
         String caseNumber = CaseNumbers.next(db, "AML-" + rule.name().substring(0, 4));
         Instant now = Instant.now();
         AmlCase c = new AmlCase(id, caseNumber, customerId, rule, priority, priorityScore, exposure, confidence, CaseStatus.OPEN, evidence, null, now, now);
-        cases.put(id, c);
+        if (db == null) cases.put(id, c); // in-memory store is only for database-less unit tests
 
         if (db != null) {
             // No catch: a case that was not stored must not look as if it was.
