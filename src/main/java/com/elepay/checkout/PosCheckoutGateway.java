@@ -75,17 +75,15 @@ public class PosCheckoutGateway {
                 status.railStatus(), status.redirectUrl(), status.message());
     }
 
+    /**
+     * Records the GhQR the rail generated for a POS checkout. The customer scans that code, so the GhIPSS
+     * payment carries the checkout's rail reference and completes the checkout (gap Q-4).
+     */
     @Transactional
-    public GhQrResult createGhQrIntent(UUID merchantId, String terminalId, long amountPesewas, String merchantName) {
-        var intent = ghQrDynamicService.createDynamicIntent(
-                merchantId,
-                terminalId != null ? terminalId : "POS",
-                amountPesewas,
-                "GHS",
-                merchantName,
-                "Accra",
-                Duration.ofMinutes(15)
-        );
+    public GhQrResult recordGhQrIntent(UUID merchantId, String terminalId, long amountPesewas, String checkoutReference,
+                                       String railPayload) {
+        var intent = ghQrDynamicService.recordRailIntent(merchantId, terminalId != null ? terminalId : "POS",
+                amountPesewas, checkoutReference, railPayload, Duration.ofMinutes(15));
         return new GhQrResult(intent.qrReference(), intent.payloadText());
     }
 
@@ -108,6 +106,7 @@ public class PosCheckoutGateway {
         }
         CheckoutService.Checkout c = checkouts.load(refOpt.get(), false);
         if ("paid".equals(c.status()) && c.journalTx() != null) {
+            ghQrDynamicService.settle(c.reference(), c.journalTx().toString());
             events.publishEvent(new CheckoutPaidEvent(
                     c.reference(), c.collectorId(), c.branchId(), c.paymentMethod(), c.subtotal(), c.journalTx()));
         }

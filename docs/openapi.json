@@ -14542,6 +14542,55 @@
         "tags" : [ "merchant-payouts" ]
       }
     },
+    "/v1/merchants/{merchantId}/payout-batches/pain001" : {
+      "post" : {
+        "operationId" : "batchFromPain001",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/xml" : {
+              "schema" : {
+                "type" : "string"
+              }
+            },
+            "text/xml" : {
+              "schema" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Batch"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "merchant-payouts" ]
+      }
+    },
     "/v1/merchants/{merchantId}/payout-batches/{reference}" : {
       "get" : {
         "operationId" : "getBatch",
@@ -15064,6 +15113,49 @@
           }
         },
         "tags" : [ "checkouts" ]
+      }
+    },
+    "/v1/merchants/{merchantId}/statements/camt053" : {
+      "get" : {
+        "operationId" : "camt053",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "from",
+          "required" : true,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : true,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/xml" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "merchant-statements" ]
       }
     },
     "/v1/merchants/{merchantId}/transactions" : {

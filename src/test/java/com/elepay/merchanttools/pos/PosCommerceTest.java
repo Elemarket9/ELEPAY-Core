@@ -341,7 +341,8 @@ public class PosCommerceTest extends PostgresTestBase {
         assertThat(tender.tenderType()).isEqualTo(TenderType.GHQR);
         assertThat(tender.checkoutRef()).isNotBlank();
         assertThat(tender.attemptId()).isNotNull();
-        assertThat(tender.qrReference()).startsWith("GHQR-");
+        // The QR shown is the one the rail generated, recorded under the checkout reference (gap Q-4).
+        assertThat(tender.qrReference()).isEqualTo(tender.checkoutRef());
         assertThat(tender.qrPayload()).isNotBlank();
 
         String attemptMethod = db.sql("SELECT method FROM payment_attempt WHERE id = :id")
