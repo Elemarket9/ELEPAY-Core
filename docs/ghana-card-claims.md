@@ -3,11 +3,21 @@
 The first slice stores immutable, **unfunded** domestic GHS intents keyed by merchant and
 client reference. Exact retries return the same claim; a changed amount, expiry,
 key version, or recipient tag is rejected. New intents require an active merchant.
-The admission statement holds a shared lock on the merchant row until commit,
+The merchant module’s eligibility check holds a shared lock until commit,
 so admission and suspension are ordered. An exact replay can return a previously
 recorded intent after expiry or suspension; it cannot create a new intent or move
 funds. No public or partner route is exposed.
 An intent does not reserve or move money and cannot be shown as ready to claim.
+
+The next internal slice is opt-in using `elepay.claims.holds-enabled=true` in a
+sandbox or test profile only. It reserves exact pesewas in a dedicated merchant
+claim bucket, separate from ordinary payout and checkout reservations. The
+existing Core ledger posts the hold and its exact reversal on expiry; hold and
+release records are append-only. There is no automated expiry worker yet, and
+the service cannot send a payout. Reconcile the open holds against the claim
+bucket before enabling any caller. Before any production use, extend merchant
+statement and custody reporting to include the dedicated claim bucket.
+
 
 | Core component | Role in the eventual flow |
 | --- | --- |

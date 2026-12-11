@@ -1,6 +1,7 @@
 package com.elepay.payout.claim;
 
 import com.elepay.common.ApiException;
+import com.elepay.merchant.MerchantAccess;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -20,9 +21,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 class ClaimIntentStore {
     private final JdbcClient db;
+    private final MerchantAccess merchantAccess;
 
-    ClaimIntentStore(JdbcClient db) {
+    ClaimIntentStore(JdbcClient db, MerchantAccess merchantAccess) {
         this.db = db;
+        this.merchantAccess = merchantAccess;
     }
 
     record Receipt(UUID claimId, long amountPesewas, OffsetDateTime expiresAt) {}
@@ -41,21 +44,21 @@ class ClaimIntentStore {
         }
         byte[] tag = recipientTag.clone();
         OffsetDateTime expiry = expiresAt.withOffsetSameInstant(ZoneOffset.UTC);
-        var inserted = db.sql("""
-                INSERT INTO ghana_card_claim_intent
-                    (id, merchant_id, client_reference, identity_key_version, recipient_tag, amount_pesewas, expires_at)
-                SELECT :id, m.id, :reference, :keyVersion, :tag, :amount, :expiry
-                FROM merchant m
-                WHERE m.id = :merchant AND m.status = 'active' AND :expiry > statement_timestamp()
-                FOR SHARE OF m
-                ON CONFLICT (merchant_id, client_reference) DO NOTHING
-                RETURNING id, amount_pesewas, expires_at
-                """)
-                .param("id", UUID.randomUUID()).param("merchant", merchantId).param("reference", clientReference)
-                .param("keyVersion", keyVersion).param("tag", tag).param("amount", amountPesewas).param("expiry", expiry)
-                .query((rs, row) -> new Receipt(rs.getObject(1, UUID.class), rs.getLong(2),
-                        rs.getObject(3, OffsetDateTime.class))).optional();
-        if (inserted.isPresent()) return inserted.get();
+        if (merchantAccess.lockIfActive(merchantId)) {
+            var inserted = db.sql("""
+                    INSERT INTO ghana_card_claim_intent
+                        (id, merchant_id, client_reference, identity_key_version, recipient_tag, amount_pesewas, expires_at)
+                    SELECT :id, :merchant, :reference, :keyVersion, :tag, :amount, :expiry
+                    WHERE :expiry > statement_timestamp()
+                    ON CONFLICT (merchant_id, client_reference) DO NOTHING
+                    RETURNING id, amount_pesewas, expires_at
+                    """)
+                    .param("id", UUID.randomUUID()).param("merchant", merchantId).param("reference", clientReference)
+                    .param("keyVersion", keyVersion).param("tag", tag).param("amount", amountPesewas).param("expiry", expiry)
+                    .query((rs, row) -> new Receipt(rs.getObject(1, UUID.class), rs.getLong(2),
+                            rs.getObject(3, OffsetDateTime.class))).optional();
+            if (inserted.isPresent()) return inserted.get();
+        }
 
         // A separate read-committed statement can see a concurrent winner after the unique index wait.
         // Exact replays still return the original reference after expiry or merchant suspension.
