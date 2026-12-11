@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
  * Internal persistence for unfunded domestic GHS claims. No HTTP entry point or ledger access.
  * Future callers must supply an already authorized merchant and an identity-service HMAC tag,
  * never a raw or unkeyed Ghana Card identifier. Call at the read-committed transaction boundary.
+ * This store verifies merchant status, not the caller’s authorization to act as that merchant.
  */
 @Repository
 class ClaimIntentStore {
@@ -43,8 +44,10 @@ class ClaimIntentStore {
         var inserted = db.sql("""
                 INSERT INTO ghana_card_claim_intent
                     (id, merchant_id, client_reference, identity_key_version, recipient_tag, amount_pesewas, expires_at)
-                SELECT :id, :merchant, :reference, :keyVersion, :tag, :amount, :expiry
-                WHERE :expiry > statement_timestamp()
+                SELECT :id, m.id, :reference, :keyVersion, :tag, :amount, :expiry
+                FROM merchant m
+                WHERE m.id = :merchant AND m.status = 'active' AND :expiry > statement_timestamp()
+                FOR SHARE OF m
                 ON CONFLICT (merchant_id, client_reference) DO NOTHING
                 RETURNING id, amount_pesewas, expires_at
                 """)
@@ -55,7 +58,7 @@ class ClaimIntentStore {
         if (inserted.isPresent()) return inserted.get();
 
         // A separate read-committed statement can see a concurrent winner after the unique index wait.
-        // Exact replays still return the original reference after the intent expires.
+        // Exact replays still return the original reference after expiry or merchant suspension.
         var stored = db.sql("""
                 SELECT id, amount_pesewas, expires_at, identity_key_version, recipient_tag
                 FROM ghana_card_claim_intent
@@ -65,7 +68,8 @@ class ClaimIntentStore {
                 .query((rs, row) -> new Stored(new Receipt(rs.getObject(1, UUID.class), rs.getLong(2),
                         rs.getObject(3, OffsetDateTime.class)), rs.getInt(4), rs.getBytes(5)))
                 .optional()
-                .orElseThrow(() -> ApiException.badRequest("claim_expired", "Claim expiry must be in the future"));
+                .orElseThrow(() -> ApiException.conflict("claim_not_admitted",
+                        "A new claim requires an active merchant and a future expiry"));
         if (stored.keyVersion() != keyVersion || stored.receipt().amountPesewas() != amountPesewas
                 || !stored.receipt().expiresAt().isEqual(expiry) || !MessageDigest.isEqual(stored.tag(), tag)) {
             throw ApiException.conflict("claim_reference_conflict", "Claim reference is already bound to different terms");

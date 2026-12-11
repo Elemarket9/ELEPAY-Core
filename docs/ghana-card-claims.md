@@ -2,7 +2,11 @@
 
 The first slice stores immutable, **unfunded** domestic GHS intents keyed by merchant and
 client reference. Exact retries return the same claim; a changed amount, expiry,
-key version, or recipient tag is rejected. No public or partner route is exposed.
+key version, or recipient tag is rejected. New intents require an active merchant.
+The admission statement holds a shared lock on the merchant row until commit,
+so admission and suspension are ordered. An exact replay can return a previously
+recorded intent after expiry or suspension; it cannot create a new intent or move
+funds. No public or partner route is exposed.
 An intent does not reserve or move money and cannot be shown as ready to claim.
 
 | Core component | Role in the eventual flow |
@@ -16,7 +20,9 @@ An intent does not reserve or move money and cannot be shown as ready to claim.
 Before wiring endpoints: bind identity and destination-account ownership evidence to
 the same authorized partner, exact claim and destination. Derive versioned keyed
 recipient tags in a trusted identity boundary, never store or log the raw ID in
-Core's claim records, and define retention/key rotation before production. Under
+Core's claim records, and define retention/key rotation before production. Set bounded claim lifetimes from configuration before enabling
+intake, and authenticate merchant and partner access independently of any claim
+reference or tag. Under
 one transaction lock, consume the one-time authorization and bind one Core payout
 to the original claim. Dispatch only after commit. Confirm **Paid** only with
 authenticated, correlated recipient-credit evidence; keep uncertain attempts

@@ -25,9 +25,9 @@ class ClaimIntentStoreIT extends PostgresTestBase {
 
     private UUID merchant() {
         return db.sql("""
-                INSERT INTO merchant (id, legal_name, trading_name, kind, contact_phone, merchant_code, created_by)
+                INSERT INTO merchant (id, legal_name, trading_name, kind, contact_phone, merchant_code, created_by, status)
                 SELECT gen_random_uuid(), 'Fixture', 'Fixture', 'merchant', '0240000000',
-                       lpad(n::text, 6, '0'), 'claim-test'
+                       lpad(n::text, 6, '0'), 'claim-test', 'active'
                 FROM generate_series(970000, 974000) n
                 WHERE NOT EXISTS (SELECT 1 FROM merchant WHERE merchant_code = lpad(n::text, 6, '0'))
                 LIMIT 1 RETURNING id
@@ -78,6 +78,32 @@ class ClaimIntentStoreIT extends PostgresTestBase {
         }
         assertEquals(1, db.sql("SELECT count(*) FROM ghana_card_claim_intent WHERE merchant_id = :m AND client_reference = :r")
                 .param("m", m).param("r", ref).query(Integer.class).single());
+    }
+
+    @Test
+    void suspensionBlocksNewIntentsButPreservesAnExactReplay() {
+        var m = merchant();
+        var ref = UUID.randomUUID();
+        var exp = future();
+        var original = store.create(m, ref, 1, tag((byte) 1), 150, exp);
+        db.sql("UPDATE merchant SET status = 'suspended' WHERE id = :id").param("id", m).update();
+
+        assertEquals(original, store.create(m, ref, 1, tag((byte) 1), 150, exp));
+        var blocked = assertThrows(ApiException.class,
+                () -> store.create(m, UUID.randomUUID(), 1, tag((byte) 1), 150, exp));
+        assertEquals("claim_not_admitted", blocked.code());
+        var changed = assertThrows(ApiException.class,
+                () -> store.create(m, ref, 1, tag((byte) 1), 151, exp));
+        assertEquals("claim_reference_conflict", changed.code());
+        assertEquals(1, db.sql("SELECT count(*) FROM ghana_card_claim_intent WHERE merchant_id = :m")
+                .param("m", m).query(Integer.class).single());
+    }
+
+    @Test
+    void missingMerchantCannotAdmitAnIntent() {
+        var blocked = assertThrows(ApiException.class,
+                () -> store.create(UUID.randomUUID(), UUID.randomUUID(), 1, tag((byte) 1), 150, future()));
+        assertEquals("claim_not_admitted", blocked.code());
     }
 
     @Test
