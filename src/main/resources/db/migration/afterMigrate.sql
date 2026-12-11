@@ -19,7 +19,7 @@ DECLARE
     t          text;
     immutable  text[] := ARRAY[
         'ledger_move', 'ledger_operation', 'journal_transaction', 'journal_entry', 'audit_log',
-        'audit_checkpoint', 'integrity_key'];
+        'audit_checkpoint', 'integrity_key', 'ghana_card_claim_intent'];
     -- Every table the application issues DELETE against (grep "DELETE FROM" in src/main/java).
     deletable  text[] := ARRAY[
         'custodian_daily_outflow', 'distributed_lock', 'loan_repayment_schedule', 'marketplace_fee_rule',
