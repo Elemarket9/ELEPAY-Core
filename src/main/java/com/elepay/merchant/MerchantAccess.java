@@ -10,8 +10,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Server-side merchant authorization. Every merchant-scoped endpoint calls
@@ -126,16 +124,6 @@ public class MerchantAccess {
         return db.sql("""
                 SELECT id, trading_name, kind, status, merchant_code, fee_bps, fee_fixed, settlement_delay_hours
                 FROM merchant WHERE id = :id""").param("id", id).query(MerchantAccess::map).optional();
-    }
-
-    /**
-     * Internal lifecycle check, not caller authorization. The caller's transaction
-     * retains a shared row lock so a new financial obligation is ordered against merchant suspension.
-     */
-    @Transactional(propagation = Propagation.MANDATORY)
-    public boolean lockIfActive(UUID merchantId) {
-        return db.sql("SELECT 1 FROM merchant WHERE id = :id AND status = 'active' FOR SHARE")
-                .param("id", merchantId).query(Integer.class).optional().isPresent();
     }
 
     /** The merchant's contact phone, for notifications. */
