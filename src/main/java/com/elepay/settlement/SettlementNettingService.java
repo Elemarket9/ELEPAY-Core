@@ -222,7 +222,7 @@ public class SettlementNettingService {
 
     /**
      * Calculates multilateral netting across multiple counterparties within a single currency and legal entity.
-     * Enforces the zero-sum balance invariant and computes the minimal set of settlement transfers.
+     * Enforces the zero-sum balance invariant and computes a greedy set of settlement transfers; it does not guarantee a globally minimal count.
      */
     public MultilateralNettingBatch calculateMultilateralNetting(
             String legalEntity,
@@ -304,7 +304,7 @@ public class SettlementNettingService {
     }
 
     /**
-     * Minimizes settlement transfers by greedily clearing largest net debtor with largest net creditor.
+     * Reduces settlement transfers by greedy matching, with stable participant-ID tie breaking.
      */
     private List<NetSettlementTransfer> optimizeTransfers(
             String legalEntity,
@@ -313,11 +313,11 @@ public class SettlementNettingService {
     ) {
         // Debtors have netAmount < 0, remaining debt is positive
         PriorityQueue<DebtorEntry> debtorQueue = new PriorityQueue<>(
-                Comparator.comparingLong((DebtorEntry d) -> d.remainingDebt).reversed()
+                Comparator.comparingLong((DebtorEntry d) -> d.remainingDebt).reversed().thenComparing(d -> d.id)
         );
         // Creditors have netAmount > 0, remaining credit is positive
         PriorityQueue<CreditorEntry> creditorQueue = new PriorityQueue<>(
-                Comparator.comparingLong((CreditorEntry c) -> c.remainingCredit).reversed()
+                Comparator.comparingLong((CreditorEntry c) -> c.remainingCredit).reversed().thenComparing(c -> c.id)
         );
 
         for (ParticipantPosition pos : positions.values()) {

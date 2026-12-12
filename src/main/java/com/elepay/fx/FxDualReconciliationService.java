@@ -7,6 +7,11 @@ import com.elepay.ledger.Ledger;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.OffsetDateTime;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.Year;
+import java.time.ZoneOffset;
+import java.time.DateTimeException;
 import java.util.*;
 import java.util.stream.Collectors;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -50,6 +55,12 @@ public class FxDualReconciliationService {
                                   String overallStatus, Map<String, Long> itemSummary,
                                   List<DualReconItem> items) {}
 
+    private int currencyExponent(String currency) {
+        return db.sql("SELECT exponent FROM currency WHERE code = :c").param("c", currency)
+                .query(Integer.class).optional()
+                .orElseThrow(() -> ApiException.badRequest("unknown_currency", "Unsupported currency " + currency));
+    }
+
     @Transactional
     public DualReconReport reconcileDual(String partner, String period, String sourceCurrency,
                                          String destinationCurrency, long statedClosingClearingBalance,
@@ -58,6 +69,26 @@ public class FxDualReconciliationService {
             throw ApiException.badRequest("invalid_statement_line",
                     "Stated closing clearing balance is out of supported range");
         }
+        LocalDate periodStart;
+        LocalDate periodEnd;
+        try {
+            if (period != null && period.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
+                periodStart = LocalDate.parse(period);
+                periodEnd = periodStart.plusDays(1);
+            } else if (period != null && period.matches("[0-9]{4}-[0-9]{2}")) {
+                periodStart = YearMonth.parse(period).atDay(1);
+                periodEnd = periodStart.plusMonths(1);
+            } else if (period != null && period.matches("[0-9]{4}")) {
+                periodStart = Year.parse(period).atDay(1);
+                periodEnd = periodStart.plusYears(1);
+            } else {
+                throw new DateTimeException("Invalid period");
+            }
+        } catch (DateTimeException e) {
+            throw ApiException.badRequest("invalid_period", "Use YYYY, YYYY-MM or YYYY-MM-DD");
+        }
+        OffsetDateTime from = periodStart.atStartOfDay().atOffset(ZoneOffset.UTC);
+        OffsetDateTime to = periodEnd.atStartOfDay().atOffset(ZoneOffset.UTC);
         String pair = sourceCurrency + "/" + destinationCurrency;
         UUID statementId = UUID.randomUUID();
         List<DualReconItem> items = new ArrayList<>();
@@ -66,11 +97,23 @@ public class FxDualReconciliationService {
         long totalSource = 0;
         long totalDest = 0;
         long totalFee = 0;
+        String statementFeeCurrency = null;
 
         for (DualStatementLine line : lines) {
             if (line.sourceAmount() < 0 || line.destinationAmount() < 0 || line.feeAmount() < 0) {
                 throw com.elepay.common.ApiException.badRequest("invalid_statement_line",
                         "Statement amounts and fees must be non-negative");
+            }
+            if (!Objects.equals(sourceCurrency, line.sourceCurrency())
+                    || !Objects.equals(destinationCurrency, line.destinationCurrency())) {
+                throw ApiException.badRequest("invalid_statement_line", "Statement line currency pair differs from the report");
+            }
+            if (line.feeCurrency() == null || !line.feeCurrency().matches("[A-Z]{3}")) {
+                throw ApiException.badRequest("invalid_statement_line", "Fee currency is required");
+            }
+            if (statementFeeCurrency == null) statementFeeCurrency = line.feeCurrency();
+            if (!statementFeeCurrency.equals(line.feeCurrency())) {
+                throw ApiException.badRequest("mixed_fee_currencies", "Submit separate statements per fee currency");
             }
             try {
                 totalSource = Math.addExact(totalSource, line.sourceAmount());
@@ -85,8 +128,9 @@ public class FxDualReconciliationService {
                     SELECT id, reference, source_currency, source_amount, destination_currency, destination_amount,
                            rate, fee, status
                     FROM fx_transfer
-                    WHERE partner = :p AND (reference = :r OR partner_reference = :r)""")
-                    .param("p", partner).param("r", line.reference())
+                    WHERE partner = :p AND (reference = :r OR partner_reference = :r)
+                      AND created_at >= :from AND created_at < :to""")
+                    .param("p", partner).param("r", line.reference()).param("from", from).param("to", to)
                     .query((rs, i) -> new Object[]{rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                             rs.getLong(4), rs.getString(5), rs.getLong(6), rs.getBigDecimal(7), rs.getLong(8),
                             rs.getString(9)})
@@ -102,7 +146,9 @@ public class FxDualReconciliationService {
 
             Object[] t = internal.get();
             String intRef = (String) t[1];
-            seen.add(intRef);
+            if (!seen.add(intRef)) {
+                throw ApiException.badRequest("duplicate_statement_line", "Multiple statement lines match the same transfer");
+            }
 
             String intSrcCur = (String) t[2];
             long intSrcAmt = (long) t[3];
@@ -132,8 +178,22 @@ public class FxDualReconciliationService {
             } else if (!intStatus.equalsIgnoreCase(line.status())) {
                 result = "status_mismatch";
                 detail = "Internal status is " + intStatus + ", partner reported " + line.status();
+            } else if (!intSrcCur.equals(line.feeCurrency()) || line.feeAmount() != (long) t[7]) {
+                // The transfer records a source-currency fee; a different partner fee or
+                // denomination requires independent accounting evidence before a match.
+                result = "fee_review_required";
+                detail = "Reported fee cannot be reconciled to the recorded source-currency fee";
             } else {
-                result = "matched";
+                int srcExp = currencyExponent(intSrcCur);
+                int dstExp = currencyExponent(intDstCur);
+                BigDecimal expected = BigDecimal.valueOf(intSrcAmt).multiply((BigDecimal) t[6])
+                        .movePointRight(dstExp - srcExp).setScale(0, RoundingMode.DOWN);
+                if (expected.subtract(BigDecimal.valueOf(intDstAmt)).abs().compareTo(BigDecimal.ONE) > 0) {
+                    result = "rate_review_required";
+                    detail = "Recorded rate and currency amounts require reconciliation";
+                } else {
+                    result = "matched";
+                }
             }
 
             if (!result.equals("matched")) {
@@ -149,9 +209,9 @@ public class FxDualReconciliationService {
                 SELECT reference FROM fx_transfer
                 WHERE partner = :p AND source_currency = :sc AND destination_currency = :dc
                   AND status IN ('paid', 'returned')
-                  AND to_char(created_at, 'YYYY-MM-DD') LIKE :period || '%'""")
+                  AND created_at >= :from AND created_at < :to""")
                 .param("p", partner).param("sc", sourceCurrency).param("dc", destinationCurrency)
-                .param("period", period).query(String.class).list();
+                .param("from", from).param("to", to).query(String.class).list();
 
         for (String ref : internalPendingOrPaid) {
             if (!seen.contains(ref)) {
@@ -163,7 +223,7 @@ public class FxDualReconciliationService {
 
         // Authoritative ledger clearing balance check for destination currency
         String partnerClearingCode = "system:clearing:fx-" + partner + ":" + destinationCurrency;
-        long computedClearingBalance = ledger.balance(partnerClearingCode);
+        long computedClearingBalance = ledger.balanceBefore(partnerClearingCode, to);
         long balanceDifference;
         try {
             balanceDifference = Math.subtractExact(statedClosingClearingBalance, computedClearingBalance);
@@ -188,7 +248,8 @@ public class FxDualReconciliationService {
                 VALUES (:id, :p, :per, :pair, :sc, :dc, :ts, :td, :fee, :fc, :cbs, :cbc, :st, now(), :notes)""")
                 .param("id", statementId).param("p", partner).param("per", period).param("pair", pair)
                 .param("sc", sourceCurrency).param("dc", destinationCurrency).param("ts", totalSource)
-                .param("td", totalDest).param("fee", totalFee).param("fc", destinationCurrency)
+                .param("td", totalDest).param("fee", totalFee)
+                .param("fc", statementFeeCurrency == null ? sourceCurrency : statementFeeCurrency)
                 .param("cbs", statedClosingClearingBalance).param("cbc", computedClearingBalance)
                 .param("st", overallStatus)
                 .param("notes", "Reconciled " + items.size() + " items, status=" + overallStatus).update();

@@ -157,7 +157,8 @@ public class ConditionalSettlementReleaseEngine {
 
         SettlementRule rule = getSettlementRule(enterpriseId, null, cur);
 
-        // 1. Fetch eligible delivered items and unconfirmed held items (bounded per batch for 1M+ scale)
+        // Prioritize eligible records before applying the bounded batch size.
+        // Keep the existing Java eligibility checks and row locks as a second check.
         List<DeliveryEscrowRecord> allHeld = db.sql("""
                 SELECT id, enterprise_id, order_reference, item_reference, merchant_id,
                        gross_amount_pesewas, net_payable_pesewas, commission_pesewas,
@@ -165,12 +166,17 @@ public class ConditionalSettlementReleaseEngine {
                        ledger_hold_tx_id, ledger_release_tx_id, notes, created_at, updated_at
                 FROM enterprise_delivery_escrow
                 WHERE enterprise_id = :enterpriseId AND escrow_status = 'HELD' AND currency = :cur
-                ORDER BY created_at ASC, id ASC
+                ORDER BY CASE
+                    WHEN delivery_status = 'DELIVERED' THEN 0
+                    WHEN NOT :deliveryRequired AND delivery_status NOT IN ('MISSING_CONFIRMATION', 'DISPUTED') THEN 0
+                    ELSE 1 END,
+                    created_at ASC, id ASC
                 LIMIT 500
                 FOR UPDATE SKIP LOCKED
                 """)
                 .param("cur", cur)
                 .param("enterpriseId", enterpriseId)
+                .param("deliveryRequired", rule.deliveryConditionRequired())
                 .query(this::mapEscrowRecord)
                 .list();
 
