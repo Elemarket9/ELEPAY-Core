@@ -23,6 +23,7 @@ import java.util.*;
  */
 @Service
 public class RollingReserveScheduleService {
+    public static final int MAX_RELEASE_BATCH = 250;
 
     public record ReserveTranche(
             UUID id,
@@ -136,10 +137,20 @@ public class RollingReserveScheduleService {
     }
 
     /**
-     * Finds and releases all matured reserve tranches whose maturity date is on or before asOf.
+     * Releases one bounded batch of matured reserve tranches in an atomic transaction.
+     * Call again in a separate transaction to drain remaining eligible rows.
      */
     @Transactional
     public List<ReserveTranche> releaseMaturedTranches(OffsetDateTime asOf) {
+        return releaseMaturedTranches(asOf, MAX_RELEASE_BATCH);
+    }
+
+    /** Releases at most batchSize matured tranches; retry-safe through row locks and journal keys. */
+    @Transactional
+    public List<ReserveTranche> releaseMaturedTranches(OffsetDateTime asOf, int batchSize) {
+        if (batchSize < 1 || batchSize > MAX_RELEASE_BATCH) {
+            throw ApiException.badRequest("invalid_batch_size", "Reserve release batch size must be between 1 and " + MAX_RELEASE_BATCH);
+        }
         OffsetDateTime cutoff = (asOf != null) ? asOf : OffsetDateTime.now();
 
         List<Map<String, Object>> rows = jdbc.sql("""
@@ -148,10 +159,12 @@ public class RollingReserveScheduleService {
                    held_at, matures_at, hold_journal_tx_id
             FROM settlement_rolling_reserve_tranche
             WHERE status = 'HELD' AND matures_at <= :cutoff
-            ORDER BY id ASC
+            ORDER BY matures_at ASC, id ASC
+            LIMIT :batchSize
             FOR UPDATE SKIP LOCKED
         """)
         .param("cutoff", cutoff)
+        .param("batchSize", batchSize)
         .query()
         .listOfRows();
 

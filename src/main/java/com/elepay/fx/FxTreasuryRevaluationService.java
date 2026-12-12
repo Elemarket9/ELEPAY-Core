@@ -83,7 +83,7 @@ public class FxTreasuryRevaluationService {
         UUID id = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now();
 
-        jdbc.sql("""
+        int inserted = jdbc.sql("""
             INSERT INTO treasury_fx_position_snapshot (
                 id, snapshot_date, currency, position_balance,
                 bog_mid_rate_e4, revalued_ghs_amount, unrealized_gain_loss, created_at
@@ -91,12 +91,7 @@ public class FxTreasuryRevaluationService {
                 :id, :snapshotDate, :currency, :positionBalance,
                 :bogMidRateE4, :revaluedGhsAmount, :unrealizedGainLoss, :createdAt
             )
-            ON CONFLICT (snapshot_date, currency) DO UPDATE SET
-                position_balance = EXCLUDED.position_balance,
-                bog_mid_rate_e4 = EXCLUDED.bog_mid_rate_e4,
-                revalued_ghs_amount = EXCLUDED.revalued_ghs_amount,
-                unrealized_gain_loss = EXCLUDED.unrealized_gain_loss,
-                created_at = EXCLUDED.created_at
+            ON CONFLICT (snapshot_date, currency) DO NOTHING
         """)
         .param("id", id)
         .param("snapshotDate", snapshotDate)
@@ -107,6 +102,18 @@ public class FxTreasuryRevaluationService {
         .param("unrealizedGainLoss", unrealizedGainLoss)
         .param("createdAt", now)
         .update();
+
+        if (inserted == 0) {
+            TreasuryFxSnapshot existing = getSnapshot(snapshotDate, currency);
+            if (existing.positionBalance() != positionBalance
+                    || existing.bogMidRateE4() != bogMidRateE4
+                    || existing.revaluedGhsAmount() != revaluedGhsAmount
+                    || existing.unrealizedGainLoss() != unrealizedGainLoss) {
+                throw ApiException.conflict("fx_snapshot_already_posted",
+                        "A different valuation is already recorded; an explicit accounting adjustment is required");
+            }
+            return existing;
+        }
 
         // If ledger is present and there is an unrealized gain/loss to recognize, post balanced entry in GHS
         if (ledger != null && unrealizedGainLoss != 0) {

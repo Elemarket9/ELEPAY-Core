@@ -553,6 +553,24 @@ public class Ledger {
         return rawBalance(code);
     }
 
+    /** Posted journal balance strictly before an exclusive reporting cutoff, including system stripes. */
+    public long balanceBefore(String code, OffsetDateTime exclusiveEnd) {
+        Objects.requireNonNull(code, "account code");
+        Objects.requireNonNull(exclusiveEnd, "reporting cutoff");
+        boolean includeStripes = code.startsWith("system:") && !isStripeCode(code);
+        return db.sql("""
+                SELECT COALESCE(SUM(e.amount), 0)::bigint
+                FROM journal_entry e
+                JOIN journal_transaction t ON t.id = e.transaction_id
+                JOIN ledger_account a ON a.id = e.account_id
+                WHERE (a.code = :code OR (:includeStripes AND starts_with(a.code, :stripePrefix)))
+                  AND t.posted_at < :exclusiveEnd
+                """)
+                .param("code", code).param("includeStripes", includeStripes)
+                .param("stripePrefix", code + ":s").param("exclusiveEnd", exclusiveEnd)
+                .query(Long.class).single();
+    }
+
     /** Per-stripe balances (including base code if present) ordered by account code. */
     public Map<String, Long> stripeBalances(String baseCode) {
         Map<String, Long> balances = new LinkedHashMap<>();
