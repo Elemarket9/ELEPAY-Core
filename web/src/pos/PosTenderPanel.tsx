@@ -743,7 +743,7 @@ export function PosTenderPanel({
       } else if (normalized.checkoutRef && !isTerminalStatusFailed(normalized.status)) {
         setPendingRef(normalized.checkoutRef);
         setCheckoutRef(normalized.checkoutRef);
-        setCardPayUrl(normalized.payUrl);
+        setCardPayUrl(safeRedirectUrl(normalized.payUrl));
         startPolling(ord, normalized.checkoutRef, false);
       } else if (isTerminalStatusFailed(normalized.status)) {
         setError(normalized.message ?? `NFC card authorization ${normalized.status.toLowerCase()}.`);

@@ -48,6 +48,7 @@ public class CellAdminController {
             @NotBlank String displayName,
             String jdbcUrl,
             String replicaJdbcUrl,
+            @jakarta.validation.constraints.Min(1)
             Integer weight
     ) {}
 

@@ -451,6 +451,14 @@ public class KillSwitchService {
      * Returns the disabled module name if blocked, or {@code null} if allowed.
      */
     public String resolveDisabledModuleForPath(String path) {
+        return resolveDisabledModuleForPath(null, path);
+    }
+
+    /**
+     * Resolves whether a request (HTTP method + normalized path) belongs to a disabled module.
+     * Returns the disabled module name if blocked, or {@code null} if allowed.
+     */
+    public String resolveDisabledModuleForPath(String method, String path) {
         if (path == null) return null;
 
         // 1. Lending & Credit
@@ -489,13 +497,17 @@ public class KillSwitchService {
         if (path.startsWith("/v1/rails/card/tokens")) {
             return isModuleEnabled(CARD_PAYMENTS) ? null : CARD_PAYMENTS;
         }
-        // 6b. Checkout: creating checkouts (merchant API, public links, merchant codes) and paying them.
-        // Order lookups and status pages stay up so customers who already paid can still see their order.
-        if (path.matches("/v1/merchants/[^/]+/checkouts/?")
+        // 6b. Checkout: creating checkouts (merchant API sync/async/batch, public links, merchant codes) and paying them.
+        // Order lookups and status pages (GET/HEAD/OPTIONS) stay up so customers and merchants who already paid can still see orders.
+        boolean isReadMethod = "GET".equalsIgnoreCase(method)
+                || "HEAD".equalsIgnoreCase(method)
+                || "OPTIONS".equalsIgnoreCase(method);
+        if (!isReadMethod && (path.matches("/v1/merchants/[^/]+/checkouts(?:/(?:async|batch))?/?")
                 || path.matches("/v1/public/checkouts/[^/]+/pay(/.*)?")
                 || path.matches("/v1/public/links/[^/]+/checkouts/?")
+                || path.matches("/v1/public/merchant-codes/[^/]+/checkouts/?")
                 || path.matches("/v1/public/merchants/[^/]+/checkouts/?")
-                || (path.startsWith("/v1/checkouts/") && path.endsWith("/pay/wallet"))) {
+                || (path.startsWith("/v1/checkouts/") && path.endsWith("/pay/wallet")))) {
             if (!isModuleEnabled(CHECKOUT)) {
                 return CHECKOUT;
             }

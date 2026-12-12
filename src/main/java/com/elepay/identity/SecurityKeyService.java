@@ -299,6 +299,9 @@ public class SecurityKeyService {
             throw ApiException.forbidden("Another ops admin must reset your security keys");
         }
         Account target = requireAccount(targetAccountId);
+        if (isSameOperatorEmail(target.email(), actor.subject())) {
+            throw ApiException.forbidden("Another ops admin must reset your security keys");
+        }
         String why = reason == null || reason.isBlank() ? "admin_reset" : reason.strip();
         if (why.length() > 200) why = why.substring(0, 200);
         int revoked = db.sql("""
@@ -312,6 +315,24 @@ public class SecurityKeyService {
                     Map.of("email", target.email(), "revokedKeys", revoked, "reason", why));
         }
         return revoked;
+    }
+
+    static boolean isSameOperatorEmail(String targetEmail, String actorSubject) {
+        if (targetEmail == null || targetEmail.isBlank()) return false;
+        String normalizedTarget = targetEmail.trim().toLowerCase(Locale.ROOT);
+        if (actorSubject != null && normalizedTarget.equals(actorSubject.trim().toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt) {
+            for (String claim : List.of("email", "preferred_username", "sub")) {
+                String value = jwt.getToken().getClaimAsString(claim);
+                if (value != null && normalizedTarget.equals(value.trim().toLowerCase(Locale.ROOT))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // ---- sign-in -------------------------------------------------------------------------------------------
@@ -349,21 +370,32 @@ public class SecurityKeyService {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "security_key_unavailable",
                     "Security key sign-in is not configured; use a recovery code");
         }
-        Optional<String> requestJson = db.sql("""
-                UPDATE auth_security_key_ceremony SET consumed_at = now()
+        record Ceremony(UUID id, String requestJson) {}
+        Optional<Ceremony> ceremony = db.sql("""
+                SELECT id, request_json FROM auth_security_key_ceremony
                 WHERE login_challenge_id = :c AND account_id = :a AND kind = 'login'
                   AND consumed_at IS NULL AND expires_at > now()
-                RETURNING request_json""")
-                .param("c", loginChallengeId).param("a", accountId).query(String.class).optional();
-        if (requestJson.isEmpty()) {
+                ORDER BY created_at DESC LIMIT 1
+                FOR UPDATE""")
+                .param("c", loginChallengeId).param("a", accountId)
+                .query((rs, i) -> new Ceremony(rs.getObject(1, UUID.class), rs.getString(2)))
+                .optional();
+        if (ceremony.isEmpty()) {
             return false;
         }
         try {
             AssertionResult result = relyingParty.finishAssertion(FinishAssertionOptions.builder()
-                    .request(AssertionRequest.fromJson(requestJson.get()))
+                    .request(AssertionRequest.fromJson(ceremony.get().requestJson()))
                     .response(PublicKeyCredential.parseAssertionResponseJson(requireJson(credentialJson)))
                     .build());
             if (!result.isSuccess() || !accountId.toString().equals(result.getUsername())) {
+                return false;
+            }
+            int consumed = db.sql("""
+                    UPDATE auth_security_key_ceremony SET consumed_at = now()
+                    WHERE id = :id AND consumed_at IS NULL""")
+                    .param("id", ceremony.get().id()).update();
+            if (consumed != 1) {
                 return false;
             }
             db.sql("""

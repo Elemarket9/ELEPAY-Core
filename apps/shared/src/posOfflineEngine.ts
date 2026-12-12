@@ -43,6 +43,7 @@ export interface OfflineOrderPayload {
   totalPesewas: number;
   payments: OfflinePayment[];
   conflictStrategy: OfflineConflictStrategy;
+  discountReason?: string | null;
 }
 
 export interface PosOfflineSyncResult {
@@ -162,6 +163,7 @@ export interface EnqueueOfflineCashOrderArgs {
   tipPesewas?: number;
   cashReceivedPesewas: number;
   conflictStrategy?: OfflineConflictStrategy;
+  discountReason?: string | null;
 }
 
 export function posEnqueueOfflineCashOrder(
@@ -232,6 +234,7 @@ export function posEnqueueOfflineCashOrder(
     notes: null,
   }));
 
+  const trimmedDiscountReason = args.discountReason?.trim();
   const payload: OfflineOrderPayload = {
     offlineTxId,
     idempotencyKey,
@@ -245,14 +248,18 @@ export function posEnqueueOfflineCashOrder(
     taxPesewas,
     tipPesewas,
     totalPesewas,
-    payments: [
-      {
-        tenderType: "CASH",
-        amountPesewas: cashReceivedPesewas,
-        reference: `OFFLINE:${offlineTxId}`,
-      },
-    ],
+    payments:
+      totalPesewas > 0
+        ? [
+            {
+              tenderType: "CASH",
+              amountPesewas: cashReceivedPesewas,
+              reference: `OFFLINE:${offlineTxId}`,
+            },
+          ]
+        : [],
     conflictStrategy: args.conflictStrategy ?? "SERVER_ADJUSTED",
+    ...(discountPesewas > 0 && trimmedDiscountReason ? { discountReason: trimmedDiscountReason } : {}),
   };
 
   const queued: PosOfflineQueuedOrder = {

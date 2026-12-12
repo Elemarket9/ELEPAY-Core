@@ -141,7 +141,11 @@ public class MerchantPayouts {
         long batchTotal = 0L;
         long maxItem = 0L;
         for (ItemInput item : request.items()) {
-            batchTotal = Math.addExact(batchTotal, item.amount());
+            try {
+                batchTotal = Math.addExact(batchTotal, item.amount());
+            } catch (ArithmeticException e) {
+                throw ApiException.badRequest("amount_overflow", "Batch total amount exceeds maximum supported value");
+            }
             if (item.amount() > maxItem) {
                 maxItem = item.amount();
             }

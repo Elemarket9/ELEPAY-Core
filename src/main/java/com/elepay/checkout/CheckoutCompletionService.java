@@ -171,6 +171,10 @@ class CheckoutCompletionService {
             throw ApiException.notFound("Checkout not found");
         }
         if (c.status().equals("paid")) throw ApiException.conflict("already_paid", "A paid checkout cannot be reset");
+        if (!c.status().equals("processing")) {
+            throw ApiException.conflict("not_processing",
+                    "Only a processing checkout can be reset (current status: " + c.status() + ")");
+        }
         List<UUID> pendingRailTxs = db.sql("""
                 SELECT rail_tx FROM payment_attempt
                 WHERE checkout_id = :c AND status = 'pending' AND rail_tx IS NOT NULL""")

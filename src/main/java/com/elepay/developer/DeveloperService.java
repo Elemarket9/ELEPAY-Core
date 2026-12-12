@@ -136,8 +136,14 @@ public class DeveloperService {
         access.require(merchantId, MerchantAccess.Permission.MANAGE);
         var old = apiKeys.rotationSource(merchantId, oldKeyId)
                 .orElseThrow(() -> ApiException.notFound("Active API key not found to rotate"));
+        if (!com.elepay.identity.ApiKeys.isRotatableKeyType(old.keyType())) {
+            throw ApiException.badRequest("device_key_not_rotatable",
+                    "Paired device keys (" + old.keyType() + ") cannot be rotated via the developer portal; revoke and re-pair the device");
+        }
 
-        revokeApiKey(merchantId, oldKeyId, rotatedBy);
+        if (!revokeApiKey(merchantId, oldKeyId, rotatedBy)) {
+            throw ApiException.conflict("api_key_already_revoked", "API key has already been revoked or rotated");
+        }
         String newLabel = (label != null && !label.isBlank()) ? label : (old.label() == null ? "Rotated key" : old.label());
         ApiKeyCreated created = createApiKey(merchantId, newLabel, old.environment(), old.scopes(),
                 old.keyType(), old.allowedIps(), rotatedBy);
@@ -300,19 +306,21 @@ public class DeveloperService {
                 )).optional().orElseThrow(() -> ApiException.notFound("Delivery log entry not found"));
     }
 
-    @Transactional
     public ReplayResult replayDelivery(UUID merchantId, UUID logId, String replayedBy) {
         access.require(merchantId, MerchantAccess.Permission.MANAGE);
         var old = getDeliveryLog(merchantId, logId);
-        var ep = webhooks.endpoint(merchantId, old.endpointId()).map(Webhooks.EndpointView::secret)
+        var ep = webhooks.endpoint(merchantId, old.endpointId())
                 .orElseThrow(() -> ApiException.badRequest("endpoint_missing", "Associated webhook endpoint no longer exists"));
+        if (!ep.active()) {
+            throw ApiException.conflict("webhook_inactive", "Cannot replay deliveries for a deactivated webhook endpoint");
+        }
 
         audit.record(replayedBy, "developer.webhook_delivery_replayed", "merchant:" + merchantId,
                 Map.of("originalLogId", logId.toString(), "endpointId", old.endpointId().toString()));
 
         UUID headerEventId = old.eventId() != null ? old.eventId() : UUID.randomUUID();
         return executeAndLogDelivery(merchantId, old.endpointId(), old.eventId(), headerEventId, old.eventType(),
-                old.requestUrl(), ep, old.requestPayload(), true);
+                ep.url(), ep.secret(), old.requestPayload(), true);
     }
 
     private ReplayResult executeAndLogDelivery(UUID merchantId, UUID endpointId, UUID eventId, UUID headerEventId,

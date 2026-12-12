@@ -19,9 +19,16 @@ import org.springframework.stereotype.Service;
 public class CellRegistryService {
 
     private final JdbcClient db;
+    private final CellProperties properties;
 
     public CellRegistryService(JdbcClient db) {
+        this(db, new CellProperties());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CellRegistryService(JdbcClient db, CellProperties properties) {
         this.db = db;
+        this.properties = properties != null ? properties : new CellProperties();
     }
 
     public List<CellRecord> listCells() {
@@ -61,8 +68,10 @@ public class CellRegistryService {
         if (displayName == null || displayName.isBlank()) {
             throw ApiException.badRequest("invalid_display_name", "displayName must not be blank");
         }
-        if (weight <= 0) {
-            throw ApiException.badRequest("invalid_cell_weight", "weight must be greater than zero");
+        int maxWeight = Math.max(1, properties.getMaxWeight());
+        if (weight <= 0 || weight > maxWeight) {
+            throw ApiException.badRequest("invalid_cell_weight",
+                    "weight must be between 1 and " + maxWeight);
         }
 
         String trimmedCellId = cellId.trim();

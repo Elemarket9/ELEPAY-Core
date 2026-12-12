@@ -111,8 +111,24 @@ public class RequestSigningFilter extends OncePerRequestFilter {
                         "X-Elepay-Signature header required for non-public mutations");
                 return;
             }
+            if (hasMultipleValues(request, "Idempotency-Key")) {
+                sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "duplicate_header",
+                        "Duplicate Idempotency-Key header is not allowed");
+                return;
+            }
             chain.doFilter(request, response);
             return;
+        }
+
+        // 0. Reject duplicate signing or idempotency headers (request.getHeader returns only the first value,
+        //    whereas Spring MVC @RequestHeader joins multi-value headers with commas).
+        for (String h : List.of("Idempotency-Key", HEADER_SIGNATURE, HEADER_TIMESTAMP, HEADER_NONCE,
+                "X-Elepay-Signature-Version", HEADER_API_KEY, HEADER_ENFORCE)) {
+            if (hasMultipleValues(request, h)) {
+                sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "duplicate_header",
+                        "Duplicate header is not allowed: " + h);
+                return;
+            }
         }
 
         // 1. Validate Timestamp (within strict 300s window)
@@ -208,6 +224,13 @@ public class RequestSigningFilter extends OncePerRequestFilter {
             return;
         }
         chain.doFilter(wrappedRequest, response);
+    }
+
+    private static boolean hasMultipleValues(HttpServletRequest request, String headerName) {
+        var values = request.getHeaders(headerName);
+        if (values == null || !values.hasMoreElements()) return false;
+        values.nextElement();
+        return values.hasMoreElements();
     }
 
     private boolean isPublicPath(String path) {

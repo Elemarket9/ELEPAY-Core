@@ -4,7 +4,6 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 import { ApiError, ElepayClient, MerchantView, formatMoney, newKey } from "@elepay/mobile-core";
 import {
-  TERMINAL_WAITER_SUBMIT_ERROR_CODES,
   WAITER_COURSES,
   WaiterCourse,
   WaiterDraft,
@@ -16,6 +15,7 @@ import {
   canSelectTable,
   formatTableButtonLabel,
   isOrderModifiableStatus,
+  isTerminalWaiterSubmitError,
   normalizeStoredDraft,
 } from "./src/waiterOrderHelpers";
 
@@ -122,12 +122,26 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
       setPending(null);setLines([]);setTable("");setNotes("");setTab("track");
       setNotice((submission.isAddOn?"Added to kitchen: ":"Sent to kitchen: ")+result.orderNumber+" · "+formatMoney(result.totalPesewas));
      } catch(e) {
-      if(e instanceof ApiError && TERMINAL_WAITER_SUBMIT_ERROR_CODES.has(e.code)) {
-        try {await SecureStore.deleteItemAsync(PENDING);setPending(null);} catch(storageError){setError(message(storageError));}
+      let cleared = false;
+      if(e instanceof ApiError && isTerminalWaiterSubmitError(e.status, e.code)) {
+        try {await SecureStore.deleteItemAsync(PENDING);setPending(null);cleared=true;} catch(storageError){setError(message(e)+" — also could not clear pending draft: "+message(storageError));return;}
       }
-      setError(message(e)+" — retry the same order if submission remains pending.");
+      setError(cleared ? message(e) : message(e)+" — retry the same order or discard pending draft.");
     }
     finally {sending.current=false;setBusy(false);}
+  }
+  async function discardPending() {
+    if (sending.current || !pending) return;
+    sending.current = true; setBusy(true); setError("");
+    try {
+      await SecureStore.deleteItemAsync(PENDING);
+      setPending(null);
+      setNotice("Pending draft discarded.");
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      sending.current = false; setBusy(false);
+    }
   }
   async function action(order:Order,kind:"served"|"bill"|"close-table") {
     if(sending.current)return;
@@ -140,7 +154,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
   }
   const total=lines.reduce((sum,line)=>sum+(menu.find(x=>x.variantId===line.variantId)?.pricePesewas??0)*line.quantity,0);
   return <SafeAreaView style={s.root}>
-    <View style={s.header}><Text style={s.heading}>ELEPAY Waiter</Text><Text style={s.white}>{merchant.tradingName}</Text><Button label="Sign out" disabled={busy||!!pending} onPress={logout}/></View>
+    <View style={s.header}><Text style={s.heading}>ELEPAY Waiter</Text><Text style={s.white}>{merchant.tradingName}</Text><Button label="Sign out" disabled={busy} onPress={logout}/></View>
     <View style={s.row}><Button label="New order" disabled={busy} onPress={()=>setTab("order")}/><Button label="My orders" disabled={busy} onPress={()=>setTab("track")}/></View>
     {!!error&&<Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     {!!notice&&<Text accessibilityRole="alert" style={s.notice}>{notice}</Text>}
@@ -172,6 +186,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
         <TextInput style={s.input} accessibilityLabel="Order notes" placeholder="Order notes" maxLength={500} value={notes} editable={!busy&&!pending} onChangeText={setNotes}/>
         <Text style={s.title}>Estimated total: {formatMoney(total)}</Text>
         <Button label={pending?"Retry same submission":busy?"Sending…":activeAddOnOrderId?"Add to table":"Send to kitchen"} disabled={!booted||storageBlocked||busy||(!pending&&(!table||!lines.length||!selectedTable||!canSelectTable(selectedTable, orders)))} onPress={()=>void submit()}/>
+        {!!pending&&<Button label="Discard pending order" disabled={busy} onPress={()=>void discardPending()}/>}
       </>:<>
         <Text style={s.title}>My active tables and orders</Text>
         {!orders.length&&<Text>No active orders.</Text>}

@@ -1,6 +1,7 @@
 package com.elepay.fx;
 
 import com.elepay.common.ApiException;
+import com.elepay.fx.FxDualReconciliationService.DualStatementLine;
 import com.elepay.identity.Actor;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -31,7 +32,7 @@ class FxApi {
                          @NotBlank @Size(min = 3, max = 3) String sourceCurrency,
                          @NotBlank @Size(min = 3, max = 3) String destinationCurrency,
                          @NotBlank String fundingMethod, @NotBlank String deliveryMethod, @NotBlank String partner,
-                         @PositiveOrZero long feeFixed, @Min(0) @Max(10000) int feeBps, @Positive long minAmount,
+                         @PositiveOrZero long feeFixed, @Min(0) @Max(9999) int feeBps, @Positive long minAmount,
                          @Positive long maxAmount, @Min(30) @Max(3600) int quoteTtlSeconds,
                          @Positive int estDeliveryMinutes, boolean active) {}
 
@@ -49,7 +50,7 @@ class FxApi {
 
     record DualReconRequest(@NotBlank String period, @NotBlank String sourceCurrency,
                             @NotBlank String destinationCurrency, long statedClosingBalance,
-                            @NotNull List<FxDualReconciliationService.DualStatementLine> lines) {}
+                            @NotNull List<@Valid DualStatementLine> lines) {}
 
     // ---- partner entry points (signed) --------------------------------------------------
 
@@ -156,8 +157,11 @@ class FxApi {
 
     @GetMapping("/v1/fx/corridors/{code}/routes")
     public List<FxRoutingService.PartnerRoute> routes(@PathVariable String code,
-                                                      @RequestParam(defaultValue = "10000") long amount) {
+                                                      @RequestParam(defaultValue = "10000") @Positive long amount) {
         Actor.current();
+        if (amount <= 0) {
+            throw ApiException.badRequest("invalid_amount", "Amount must be strictly positive");
+        }
         return fx.rankRoutes(code, amount);
     }
 

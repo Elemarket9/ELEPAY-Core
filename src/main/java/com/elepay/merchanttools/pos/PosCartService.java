@@ -89,9 +89,16 @@ public class PosCartService {
 
     @Transactional
     public HeldCart recallHeldCart(UUID id) {
-        HeldCart cart = getHeldCart(id).orElseThrow(() -> new IllegalArgumentException("Held cart not found: " + id));
-        db.sql("DELETE FROM pos_cart_held WHERE id = :id").param("id", id).update();
-        return cart;
+        return db.sql("""
+            DELETE FROM pos_cart_held
+            WHERE id = :id
+            RETURNING id, terminal_id, cashier_id, merchant_id, customer_name,
+                      cart_payload_json, total_pesewas, held_at
+            """)
+            .param("id", id)
+            .query(HeldCart.class)
+            .optional()
+            .orElseThrow(() -> com.elepay.common.ApiException.notFound("Held cart not found"));
     }
 
     @Transactional

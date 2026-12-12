@@ -63,6 +63,12 @@ public class ReliabilityPlatformTest extends PostgresTestBase {
         Thread.sleep(250L);
         assertThat(cb.getState()).isEqualTo(PartnerCircuitBreaker.State.HALF_OPEN);
 
+        // CRD-9: In HALF_OPEN, only permittedHalfOpenProbes (2) concurrent trial probes are allowed
+        cb.acquirePermission();
+        cb.acquirePermission();
+        assertThatThrownBy(cb::acquirePermission)
+                .isInstanceOf(PartnerCircuitBreaker.CircuitBreakerOpenException.class);
+
         // Probing in HALF_OPEN: 2 successes recover circuit back to CLOSED
         cb.recordSuccess();
         cb.recordSuccess();

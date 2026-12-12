@@ -39,6 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 public class PosOrderService {
     private static final Set<String> MOMO_NETWORKS = Set.of("mtn", "telecel", "airteltigo");
     private static final Set<String> PAYABLE_STATUSES = Set.of("PENDING", "PARTIAL");
+    private static final Set<String> RESTAURANT_ORDER_TYPES = Set.of("DINE_IN", "TAKEAWAY", "TAKEOUT", "DELIVERY", "RESTAURANT");
 
     private final PaymentCustody custody;
     private final JdbcClient db;
@@ -233,7 +234,11 @@ public class PosOrderService {
             PosOrder order
     ) {}
 
-    private long resolveAuthoritativeUnitPrice(UUID merchantId, OrderItemInput item) {
+    private static boolean isRestaurantOrderType(String orderType) {
+        return orderType != null && RESTAURANT_ORDER_TYPES.contains(orderType.trim().toUpperCase(Locale.ROOT));
+    }
+
+    private long resolveAuthoritativeUnitPrice(UUID merchantId, OrderItemInput item, String orderType) {
         if (item == null || item.quantity() == null || item.quantity().signum() <= 0
                 || item.unitPricePesewas() < 0 || item.discountPesewas() < 0 || item.taxPesewas() < 0) {
             throw new IllegalArgumentException("Invalid POS item amounts");
@@ -249,11 +254,11 @@ public class PosOrderService {
                     .optional()
                     .orElseThrow(() -> ApiException.notFound("Variant not found"));
         }
-        long modifierPrice = resolveModifierAdditionalPrice(merchantId, item.modifiersJson());
+        long modifierPrice = resolveModifierAdditionalPrice(merchantId, item.variantId(), item.modifiersJson(), orderType);
         return Math.addExact(basePrice, modifierPrice);
     }
 
-    private long resolveModifierAdditionalPrice(UUID merchantId, String modifiersJson) {
+    private long resolveModifierAdditionalPrice(UUID merchantId, UUID variantId, String modifiersJson, String orderType) {
         long total = 0L;
         java.util.Set<UUID> seenOptionIds = new java.util.HashSet<>();
         java.util.Map<UUID, Integer> groupCounts = new java.util.HashMap<>();
@@ -314,25 +319,34 @@ public class PosOrderService {
             }
         }
 
-        record RequiredGroup(UUID id, String name, int minSelection, boolean isRequired) {}
-        List<RequiredGroup> requiredGroups = db.sql("""
-                SELECT id, name, min_selection, is_required
-                FROM restaurant_modifier_group
-                WHERE merchant_id = :m AND (is_required = true OR min_selection > 0)
-                """)
-                .param("m", merchantId)
-                .query((rs, i) -> new RequiredGroup(
-                        rs.getObject(1, UUID.class),
-                        rs.getString(2),
-                        rs.getInt(3),
-                        rs.getBoolean(4)))
-                .list();
-        for (RequiredGroup group : requiredGroups) {
-            int requiredMin = Math.max(group.minSelection(), group.isRequired() ? 1 : 0);
-            int selected = groupCounts.getOrDefault(group.id(), 0);
-            if (selected < requiredMin) {
-                throw ApiException.badRequest("required_modifier_missing",
-                        "Modifier group '" + group.name() + "' requires at least " + requiredMin + " selection(s)");
+        // Enforce merchant-wide required modifier groups only on restaurant catalog items (variantId != null
+        // and restaurant dining mode), or on any modifier group explicitly referenced in this item's selection.
+        // Non-restaurant/standard POS orders and ad-hoc custom items must not be blocked by restaurant modifier groups.
+        boolean enforceMerchantRequiredGroups = variantId != null && isRestaurantOrderType(orderType);
+        if (enforceMerchantRequiredGroups || !groupCounts.isEmpty()) {
+            record RequiredGroup(UUID id, String name, int minSelection, boolean isRequired) {}
+            List<RequiredGroup> requiredGroups = db.sql("""
+                    SELECT id, name, min_selection, is_required
+                    FROM restaurant_modifier_group
+                    WHERE merchant_id = :m AND (is_required = true OR min_selection > 0)
+                    """)
+                    .param("m", merchantId)
+                    .query((rs, i) -> new RequiredGroup(
+                            rs.getObject(1, UUID.class),
+                            rs.getString(2),
+                            rs.getInt(3),
+                            rs.getBoolean(4)))
+                    .list();
+            for (RequiredGroup group : requiredGroups) {
+                if (!enforceMerchantRequiredGroups && !groupCounts.containsKey(group.id())) {
+                    continue;
+                }
+                int requiredMin = Math.max(group.minSelection(), group.isRequired() ? 1 : 0);
+                int selected = groupCounts.getOrDefault(group.id(), 0);
+                if (selected < requiredMin) {
+                    throw ApiException.badRequest("required_modifier_missing",
+                            "Modifier group '" + group.name() + "' requires at least " + requiredMin + " selection(s)");
+                }
             }
         }
         return total;
@@ -389,11 +403,12 @@ public class PosOrderService {
             effectiveCashierId = cashier.id();
         }
 
+        String effectiveOrderType = orderType == null ? "STANDARD" : orderType;
         List<Long> unitPrices = new ArrayList<>(items.size());
         List<Long> lineTotals = new ArrayList<>(items.size());
         long subtotal = 0L;
         for (OrderItemInput item : items) {
-            long unitPrice = resolveAuthoritativeUnitPrice(merchantId, item);
+            long unitPrice = resolveAuthoritativeUnitPrice(merchantId, item, effectiveOrderType);
             long lineTotal = itemTotal(item, unitPrice);
             unitPrices.add(unitPrice);
             lineTotals.add(lineTotal);
@@ -536,7 +551,7 @@ public class PosOrderService {
         List<Long> unitPrices = new ArrayList<>(items.size());
         List<Long> lineTotals = new ArrayList<>(items.size());
         for (OrderItemInput item : items) {
-            long unitPrice = resolveAuthoritativeUnitPrice(order.merchantId(), item);
+            long unitPrice = resolveAuthoritativeUnitPrice(order.merchantId(), item, order.orderType());
             long lineTotal = itemTotal(item, unitPrice);
             unitPrices.add(unitPrice);
             lineTotals.add(lineTotal);
@@ -1204,12 +1219,36 @@ public class PosOrderService {
 
         PosOrder updated = getOrder(orderId).orElseThrow();
         if ("PAID".equals(status)) {
-            deductInventoryForOrder(updated);
-            receiptServiceProvider.ifAvailable(receipts -> receipts.generateReceipt(orderId));
-            autoCreateKdsTicketIfKitchenOrder(updated);
+            finalizePaidOrder(updated);
         }
 
         return updated;
+    }
+
+    @Transactional
+    PosOrder settleOrderAsPaid(UUID orderId) {
+        PosOrder order = lockOrder(orderId);
+        if ("PAID".equals(order.status())) {
+            return order;
+        }
+        if (!PAYABLE_STATUSES.contains(order.status())) {
+            throw ApiException.conflict("order_not_payable", "Order is " + order.status() + " and cannot be settled");
+        }
+        if (order.paidPesewas() < order.totalPesewas()) {
+            throw ApiException.conflict("order_unpaid", "Order balance is not yet fully covered");
+        }
+        db.sql("UPDATE pos_order SET status = 'PAID' WHERE id = :id")
+                .param("id", orderId)
+                .update();
+        PosOrder updated = getOrder(orderId).orElseThrow();
+        finalizePaidOrder(updated);
+        return updated;
+    }
+
+    void finalizePaidOrder(PosOrder updated) {
+        deductInventoryForOrder(updated);
+        receiptServiceProvider.ifAvailable(receipts -> receipts.generateReceipt(updated.id()));
+        autoCreateKdsTicketIfKitchenOrder(updated);
     }
 
     private void autoCreateKdsTicketIfKitchenOrder(PosOrder order) {

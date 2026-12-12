@@ -119,16 +119,25 @@ public class RestaurantSplitBillService {
     private static long[] allocateLargestRemainder(long totalToAllocate, List<Long> weights, long totalWeight) {
         int n = weights.size();
         long[] result = new long[n];
-        if (n == 0 || totalToAllocate == 0 || totalWeight <= 0) {
+        if (n == 0 || totalToAllocate == 0) {
             return result;
         }
+        List<Long> effectiveWeights = weights;
+        long effectiveTotalWeight = totalWeight;
+        if (effectiveTotalWeight <= 0) {
+            effectiveWeights = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                effectiveWeights.add(1L);
+            }
+            effectiveTotalWeight = n;
+        }
         BigInteger totalBig = BigInteger.valueOf(totalToAllocate);
-        BigInteger weightSumBig = BigInteger.valueOf(totalWeight);
+        BigInteger weightSumBig = BigInteger.valueOf(effectiveTotalWeight);
         BigInteger[] remainders = new BigInteger[n];
         long allocatedSum = 0L;
 
         for (int i = 0; i < n; i++) {
-            BigInteger numerator = totalBig.multiply(BigInteger.valueOf(weights.get(i)));
+            BigInteger numerator = totalBig.multiply(BigInteger.valueOf(effectiveWeights.get(i)));
             BigInteger[] divRem = numerator.divideAndRemainder(weightSumBig);
             result[i] = divRem[0].longValueExact();
             remainders[i] = divRem[1];

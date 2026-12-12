@@ -1,4 +1,4 @@
-import { api, ApiError, type CallOptions } from "../api";
+import { api, ApiError, DEFAULT_TIMEOUT_MS, type CallOptions } from "../api";
 
 /**
  * A paired kitchen device. Pairing gives the device its own kitchen-only key, so it keeps working after
@@ -51,10 +51,44 @@ export function kitchenClient(device: DeviceCredential | null): KitchenCall {
       headers["X-Elepay-Signature"] = await sign(device.signingSecret,
         canonicalV2([timestamp, method, url.pathname, url.search.replace(/^\?/, "") || null, nonce, null, body]));
     }
-    const response = await fetch(path, { method, headers, body: options.body === undefined ? undefined : body });
+    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const controller = typeof AbortController !== "undefined" && timeoutMs > 0 ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        method,
+        headers,
+        body: options.body === undefined ? undefined : body,
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (e) {
+      if (controller?.signal.aborted) {
+        throw new ApiError(408, "request_timeout", "Request timed out. Retrying shortly.");
+      }
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     const text = await response.text();
-    const data = text ? JSON.parse(text) : null;
-    if (!response.ok) throw new ApiError(response.status, data?.code ?? "error", data?.message ?? data?.detail ?? response.statusText);
+    let data: { code?: string; message?: string; detail?: string } | null = null;
+    if (text) {
+      try {
+        data = JSON.parse(text) as { code?: string; message?: string; detail?: string };
+      } catch {
+        if (!response.ok) {
+          throw new ApiError(response.status, "error", response.statusText || `HTTP ${response.status}`);
+        }
+        throw new ApiError(response.status, "invalid_response", response.statusText || `HTTP ${response.status}`);
+      }
+    }
+    if (!response.ok) {
+      throw new ApiError(
+        response.status,
+        data?.code ?? "error",
+        data?.message ?? data?.detail ?? (response.statusText || `HTTP ${response.status}`),
+      );
+    }
     return data as T;
   };
 }

@@ -108,7 +108,7 @@ public class KillSwitchController {
                 propose("KILL_SWITCH_CHANGE", "kill_switch", "global", null,
                         Map.of("target", "global", "frozen", false), reason, actor.subject());
             }
-            if (freezer != null && freezer.equals(actor.subject())) {
+            if (freezer != null && freezer.trim().equalsIgnoreCase(actor.subject().trim())) {
                 throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN,
                         "maker_checker_self_approval",
                         "Dual control violation: the operator who froze payouts cannot unfreeze them");
@@ -141,7 +141,7 @@ public class KillSwitchController {
                         Map.of("merchantId", merchantId.toString(), "frozen", false), reason, actor.subject());
             }
             String freezer = killSwitchService.merchantFrozenBy(merchantId);
-            if (freezer != null && freezer.equals(actor.subject())) {
+            if (freezer != null && freezer.trim().equalsIgnoreCase(actor.subject().trim())) {
                 throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN,
                         "maker_checker_self_approval",
                         "Dual control violation: the operator who froze this merchant cannot unfreeze it");
@@ -182,7 +182,7 @@ public class KillSwitchController {
                         "Module '" + moduleKey + "' is not loaded in this deployment's application context and cannot be enabled at runtime");
             }
             String disabler = killSwitchService.moduleDisabledBy(moduleKey);
-            if (disabler != null && disabler.equals(actor.subject())) {
+            if (disabler != null && disabler.trim().equalsIgnoreCase(actor.subject().trim())) {
                 throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN,
                         "maker_checker_self_approval",
                         "Dual control violation: the operator who disabled this module cannot re-enable it");
@@ -238,7 +238,9 @@ public class KillSwitchController {
     private void propose(String action, String resourceType, String resourceId, UUID merchantId,
                          Map<String, Object> payload, String reason, String proposer) {
         UUID id = UUID.randomUUID();
-        String payloadJson = json.writeValueAsString(payload != null ? payload : Map.of());
+        Map<String, Object> enriched = new LinkedHashMap<>(payload != null ? payload : Map.of());
+        enrichProposerIdentity(proposer, enriched);
+        String payloadJson = json.writeValueAsString(enriched);
         db.sql("""
                 INSERT INTO maker_checker_proposal (
                     id, action_type, resource_type, resource_id, merchant_id,
@@ -250,5 +252,38 @@ public class KillSwitchController {
                 .update();
         throw new ApiException(org.springframework.http.HttpStatus.ACCEPTED, "pending_approval",
                 "A different operations administrator must approve proposal " + id);
+    }
+
+    private static void enrichProposerIdentity(String proposer, Map<String, Object> target) {
+        Set<String> tokens = new LinkedHashSet<>();
+        if (proposer != null && !proposer.isBlank()) {
+            tokens.add(proposer.trim().toLowerCase(Locale.ROOT));
+        }
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt) {
+            String sub = jwt.getToken().getSubject();
+            if (sub != null && !sub.isBlank()) {
+                tokens.add(sub.trim().toLowerCase(Locale.ROOT));
+            }
+            String email = jwt.getToken().getClaimAsString("email");
+            if (email != null && !email.isBlank()) {
+                String normEmail = email.trim().toLowerCase(Locale.ROOT);
+                tokens.add(normEmail);
+                target.putIfAbsent("_proposerEmail", normEmail);
+            }
+            String uid = jwt.getToken().getClaimAsString("uid");
+            if (uid != null && !uid.isBlank()) {
+                String normUid = uid.trim().toLowerCase(Locale.ROOT);
+                tokens.add(normUid);
+                target.putIfAbsent("_proposerUid", normUid);
+            }
+            String preferred = jwt.getToken().getClaimAsString("preferred_username");
+            if (preferred != null && !preferred.isBlank()) {
+                tokens.add(preferred.trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        if (!tokens.isEmpty()) {
+            target.put("_proposerIdentities", new ArrayList<>(tokens));
+        }
     }
 }

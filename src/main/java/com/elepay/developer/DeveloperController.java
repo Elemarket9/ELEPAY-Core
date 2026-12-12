@@ -98,7 +98,7 @@ public class DeveloperController {
     public DeveloperService.ApiKeyCreated rotateKey(
             @PathVariable UUID merchantId,
             @PathVariable UUID keyId,
-            @RequestBody(required = false) RotateKeyRequest request
+            @Valid @RequestBody(required = false) RotateKeyRequest request
     ) {
         Actor actor = Actor.current();
         actor.requireUser();

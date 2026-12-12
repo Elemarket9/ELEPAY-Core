@@ -544,4 +544,65 @@ describe("posOfflineEngine (Phase 8 POS Offline Queue + Phases 2 & 5 helpers)", 
     expect(payload.items[0].seatNumber).toBe(1);
     expect(payload.items[1].seatNumber).toBe(2);
   });
+
+  it("includes discountReason in POS order and offline payloads when discountPesewas > 0 (MOB-5)", () => {
+    const online = buildPosOrderPayload({
+      merchantId: "m-1",
+      branchId: "br-1",
+      terminalId: "term-1",
+      cashierId: "c-1",
+      orderType: "DINE_IN",
+      lines: [{ variantId: "var-jollof", label: "Jollof Rice", unitPricePesewas: 4500, qty: 1 }],
+      discountPesewas: 500,
+      taxPesewas: 0,
+      discountReason: "  Staff meal  ",
+    });
+    expect(online.discountReason).toBe("Staff meal");
+
+    const noDiscount = buildPosOrderPayload({
+      merchantId: "m-1",
+      branchId: "br-1",
+      terminalId: "term-1",
+      cashierId: "c-1",
+      orderType: "DINE_IN",
+      lines: [{ variantId: "var-jollof", label: "Jollof Rice", unitPricePesewas: 4500, qty: 1 }],
+      discountPesewas: 0,
+      taxPesewas: 0,
+      discountReason: "Ignored when zero",
+    });
+    expect("discountReason" in noDiscount).toBe(false);
+
+    const offline = posEnqueueOfflineCashOrder(emptyPosOfflineState(), {
+      offlineTxId: "off-disc-1",
+      idempotencyKey: "idem-disc-1",
+      merchantId: "m-1",
+      branchId: "br-1",
+      terminalId: "term-1",
+      cashierId: "c-1",
+      lines: [{ variantId: "var-jollof", label: "Jollof Rice", unitPricePesewas: 4500, qty: 1 }],
+      discountPesewas: 500,
+      taxPesewas: 0,
+      cashReceivedPesewas: 4000,
+      discountReason: "Manager comp",
+    });
+    expect(offline.queued.payload.discountReason).toBe("Manager comp");
+  });
+
+  it("omits 0-pesewa CASH payment for zero-total offline orders (MOB-7)", () => {
+    const res = posEnqueueOfflineCashOrder(emptyPosOfflineState(), {
+      offlineTxId: "off-free-1",
+      idempotencyKey: "idem-free-1",
+      merchantId: "m-1",
+      branchId: "br-1",
+      terminalId: "term-1",
+      cashierId: "c-1",
+      lines: [{ variantId: "var-free", label: "Complimentary Water", unitPricePesewas: 0, qty: 1 }],
+      discountPesewas: 0,
+      taxPesewas: 0,
+      cashReceivedPesewas: 0,
+    });
+    expect(res.queued.payload.totalPesewas).toBe(0);
+    expect(res.queued.payload.payments).toEqual([]);
+    expect(res.changePesewas).toBe(0);
+  });
 });

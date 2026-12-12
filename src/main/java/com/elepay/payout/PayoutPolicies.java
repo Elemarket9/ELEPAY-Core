@@ -37,10 +37,22 @@ public class PayoutPolicies {
     private final TransactionTemplate tx;
     private final boolean autoEnabled;
     private com.elepay.common.ScheduledJobLock jobLock;
+    private com.elepay.security.DualControl dualControl;
+    private long largePayoutPesewas = 5_000_000L;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setJobLock(com.elepay.common.ScheduledJobLock jobLock) {
         this.jobLock = jobLock;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDualControl(com.elepay.security.DualControl dualControl) {
+        this.dualControl = dualControl;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLargePayoutPesewas(@Value("${elepay.security.large-payout-pesewas:5000000}") long largePayoutPesewas) {
+        this.largePayoutPesewas = largePayoutPesewas;
     }
 
     PayoutPolicies(JdbcClient db, Ledger ledger, Payouts payouts, MerchantAccess merchants, Audit audit, OpsQueue ops,
@@ -242,7 +254,7 @@ public class PayoutPolicies {
     /** Error codes that just mean "nothing to pay this merchant right now"; no ops item. */
     private static final java.util.Set<String> AUTO_WITHDRAWAL_SKIP_CODES = java.util.Set.of(
             "insufficient_funds", "merchant_not_active", "GLOBAL_KILL_SWITCH_ACTIVE",
-            "MERCHANT_KILL_SWITCH_ACTIVE", "payout_velocity_ceiling_exceeded");
+            "MERCHANT_KILL_SWITCH_ACTIVE", "payout_velocity_ceiling_exceeded", "pending_approval");
 
     /**
      * Pays out the available balance of every merchant on automatic withdrawal. Returns the batches created.
@@ -279,6 +291,26 @@ public class PayoutPolicies {
             String availCode = Ledger.code("merchant", merchant, "available", Ledger.GHS);
             long available = ledger.lockBalance(availCode);
             if (available <= 0 || available < policy.minAmount()) return null;
+            if (dualControl != null && dualControl.enforced() && available >= largePayoutPesewas) {
+                long existingPending = db.sql("""
+                        SELECT count(*) FROM maker_checker_proposal
+                        WHERE action_type = 'LARGE_PAYOUT'
+                          AND resource_type = 'withdrawal'
+                          AND merchant_id = :m
+                          AND status = 'PENDING'
+                          AND expires_at > now()""")
+                        .param("m", merchant).query(Long.class).single();
+                if (existingPending > 0) {
+                    return null;
+                }
+                dualControl.hold("LARGE_PAYOUT", "withdrawal", merchant.toString(), merchant,
+                        Map.of("merchantId", merchant.toString(),
+                                "amount", available,
+                                "destinationId", destination.get().id().toString(),
+                                "idempotencyKey", "auto-withdrawal-" + UUID.randomUUID()),
+                        "large automatic withdrawal",
+                        new com.elepay.identity.Actor(SYSTEM_ACTOR, Set.of(), null, null));
+            }
             return payouts.create("merchant", merchant, List.of(new Payouts.Item(
                     "auto-withdrawal-" + UUID.randomUUID(), available, destination.get().destination(), null,
                     destination.get().verifiedName())), null, SYSTEM_ACTOR);

@@ -574,20 +574,44 @@ public class KdsService {
     // Course firing: fire a specific course (e.g. fire APPETIZER or fire MAIN)
     @Transactional
     public void fireCourse(UUID orderId, Course course) {
-        db.sql("""
-            UPDATE restaurant_kds_ticket
-            SET status = 'PREPARING', started_at = COALESCE(started_at, now())
-            WHERE order_id = :orderId AND course = :course AND status = 'NEW'
+        List<UUID> ticketIds = db.sql("""
+            SELECT id FROM restaurant_kds_ticket t
+            WHERE t.order_id = :orderId
+              AND t.status IN ('NEW', 'PREPARING')
+              AND (
+                  t.course = :course
+                  OR t.course = 'ALL'
+                  OR EXISTS (
+                      SELECT 1 FROM restaurant_kds_item i
+                      WHERE i.ticket_id = t.id AND i.course = :course AND i.item_status = 'NEW'
+                  )
+              )
+            ORDER BY t.id ASC
+            FOR UPDATE
             """)
             .param("orderId", orderId)
             .param("course", course.name())
-            .update();
+            .query(UUID.class)
+            .list();
 
         db.sql("""
             UPDATE restaurant_kds_item
             SET item_status = 'PREPARING'
             WHERE ticket_id IN (SELECT id FROM restaurant_kds_ticket WHERE order_id = :orderId)
               AND course = :course AND item_status = 'NEW'
+            """)
+            .param("orderId", orderId)
+            .param("course", course.name())
+            .update();
+
+        for (UUID ticketId : ticketIds) {
+            deriveTicketStatus(ticketId);
+        }
+        // Fallback for course-specific tickets with no matching item rows
+        db.sql("""
+            UPDATE restaurant_kds_ticket
+            SET status = 'PREPARING', started_at = COALESCE(started_at, now())
+            WHERE order_id = :orderId AND course = :course AND status = 'NEW'
             """)
             .param("orderId", orderId)
             .param("course", course.name())

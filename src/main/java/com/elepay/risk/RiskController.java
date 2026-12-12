@@ -38,7 +38,11 @@ public class RiskController {
     public ResponseEntity<StepUpAuthService.VerificationResult> verifyStepUp(
             @RequestBody StepUpVerificationRequest request
     ) {
-        Actor actor = ops();
+        Actor actor = Actor.current();
+        if (request == null || request.submittedPayload() == null) {
+            return ResponseEntity.badRequest()
+                    .body(new StepUpAuthService.VerificationResult(false, "Submitted action payload is required"));
+        }
         return ResponseEntity.ok(riskEngine.getStepUpAuthService().verifyChallenge(
                 request.challengeToken(),
                 request.secretCode(),

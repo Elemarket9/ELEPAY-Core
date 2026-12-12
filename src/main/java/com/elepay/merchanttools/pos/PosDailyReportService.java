@@ -219,10 +219,11 @@ public class PosDailyReportService {
 
     private RawSales querySales(UUID merchantId, UUID branchId, OffsetDateTime dayStart, OffsetDateTime dayEnd) {
         String branchClause = branchId != null ? " AND o.branch_id = :branchId" : "";
+        String itemVoidFilter = hasOrderItemVoidedColumn() ? " AND NOT i.voided" : "";
         var query = db.sql("""
                 SELECT
-                    COALESCE(SUM(o.subtotal_pesewas) FILTER (WHERE o.status <> 'VOIDED'), 0) AS gross_sales,
-                    COALESCE(SUM(o.discount_pesewas) FILTER (WHERE o.status <> 'VOIDED'), 0) AS discounts,
+                    COALESCE(SUM(o.subtotal_pesewas + COALESCE(item_disc.disc, 0)) FILTER (WHERE o.status <> 'VOIDED'), 0) AS gross_sales,
+                    COALESCE(SUM(o.discount_pesewas + COALESCE(item_disc.disc, 0)) FILTER (WHERE o.status <> 'VOIDED'), 0) AS discounts,
                     COALESCE(SUM(o.tax_pesewas) FILTER (WHERE o.status <> 'VOIDED'), 0) AS tax,
                     COALESCE(SUM(o.tip_pesewas) FILTER (WHERE o.status <> 'VOIDED'), 0) AS tips,
                     COUNT(*) FILTER (WHERE o.status <> 'VOIDED')::int AS order_count,
@@ -230,6 +231,12 @@ public class PosDailyReportService {
                     COUNT(*) FILTER (WHERE o.status IN ('PENDING', 'PARTIAL'))::int AS open_count,
                     COUNT(*) FILTER (WHERE o.status = 'VOIDED')::int AS voided_count
                 FROM pos_order o
+                LEFT JOIN LATERAL (
+                    SELECT COALESCE(SUM(i.discount_pesewas), 0) AS disc
+                    FROM pos_order_item i
+                    WHERE i.order_id = o.id
+                """ + itemVoidFilter + """
+                ) item_disc ON true
                 WHERE o.merchant_id = :merchantId
                 """ + branchClause + """
                   AND o.created_at >= :dayStart

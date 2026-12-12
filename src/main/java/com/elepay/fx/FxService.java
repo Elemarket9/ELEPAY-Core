@@ -123,8 +123,32 @@ class FxService {
     }
 
     void upsertCorridor(Corridor c, String actor) {
+        if (c.feeBps() < 0 || c.feeBps() >= 10_000) {
+            throw ApiException.badRequest("invalid_margin", "Corridor fee basis points must be between 0 and 9999");
+        }
+        if (c.minAmount() > c.maxAmount()) {
+            throw ApiException.badRequest("invalid_amount_bounds", "Minimum amount cannot exceed maximum amount");
+        }
+        if (c.sourceCurrency().equals(c.destinationCurrency())) {
+            throw ApiException.badRequest("invalid_currency_pair", "Source and destination currencies must differ");
+        }
         exponent(c.sourceCurrency());
         exponent(c.destinationCurrency());
+        var existingOpt = db.sql("SELECT * FROM fx_corridor WHERE code = :c").param("c", c.code())
+                .query(FxService::corridor).optional();
+        if (existingOpt.isPresent()) {
+            Corridor existing = existingOpt.get();
+            if (!Objects.equals(existing.direction(), c.direction())
+                    || !Objects.equals(existing.sendingCountry(), c.sendingCountry())
+                    || !Objects.equals(existing.receivingCountry(), c.receivingCountry())
+                    || !Objects.equals(existing.sourceCurrency(), c.sourceCurrency())
+                    || !Objects.equals(existing.destinationCurrency(), c.destinationCurrency())
+                    || !Objects.equals(existing.fundingMethod(), c.fundingMethod())
+                    || !Objects.equals(existing.deliveryMethod(), c.deliveryMethod())) {
+                throw ApiException.conflict("corridor_immutable_field",
+                        "Corridor direction, countries, currencies, funding method, and delivery method cannot be modified");
+            }
+        }
         db.sql("""
                 INSERT INTO fx_corridor (code, direction, sending_country, receiving_country, source_currency,
                     destination_currency, funding_method, delivery_method, partner, fee_fixed, fee_bps, min_amount,

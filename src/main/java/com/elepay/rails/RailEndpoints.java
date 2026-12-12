@@ -21,14 +21,21 @@ public class RailEndpoints {
     private final NetworkHealthDetector health;
     private final CustodianBankBackstopService custodianBackstop;
     private final DualControl dualControl;
+    private final RailRegistry railRegistry;
+    private final long maxRouteAmount;
+    private final int maxCardholderNameLength;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public RailEndpoints(
             CardBinLookupService binService,
             CardTokenVault vault,
             SmartPaymentRouter router,
             NetworkHealthDetector health,
             DualControl dualControl,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) CustodianBankBackstopService custodianBackstop
+            @org.springframework.beans.factory.annotation.Autowired(required = false) CustodianBankBackstopService custodianBackstop,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) RailRegistry railRegistry,
+            @org.springframework.beans.factory.annotation.Value("${elepay.rails.routing.max-amount-pesewas:10000000000000}") long maxRouteAmount,
+            @org.springframework.beans.factory.annotation.Value("${elepay.rails.card.max-cardholder-name-length:200}") int maxCardholderNameLength
     ) {
         this.binService = binService;
         this.vault = vault;
@@ -36,6 +43,9 @@ public class RailEndpoints {
         this.health = health;
         this.dualControl = dualControl;
         this.custodianBackstop = custodianBackstop;
+        this.railRegistry = railRegistry;
+        this.maxRouteAmount = Math.max(1L, maxRouteAmount);
+        this.maxCardholderNameLength = Math.max(1, maxCardholderNameLength);
     }
 
     // --- Card BIN Lookup (017) ---
@@ -64,6 +74,11 @@ public class RailEndpoints {
             } catch (Exception ignored) {}
         }
         if (actor == null) throw ApiException.forbidden("Sign in to save a card");
+        if (req == null) throw ApiException.badRequest("invalid_request", "Card tokenization payload is required");
+        if (req.cardholderName() != null && req.cardholderName().length() > maxCardholderNameLength) {
+            throw ApiException.badRequest("invalid_cardholder_name",
+                    "Cardholder name must be at most " + maxCardholderNameLength + " characters");
+        }
         return vault.tokenize(new CardTokenVault.CardInput(
                 req.pan(), req.expiryMonth(), req.expiryYear(), req.cardholderName(), req.cvv(), customerId,
                 ownerKey(actor)
@@ -117,6 +132,9 @@ public class RailEndpoints {
         if (amount <= 0) {
             throw com.elepay.common.ApiException.badRequest("invalid_amount", "Amount must be positive");
         }
+        if (amount > maxRouteAmount) {
+            throw com.elepay.common.ApiException.badRequest("amount_too_large", "Amount exceeds maximum routable limit");
+        }
         return router.selectRoute(channel, network, amount, currency);
     }
 
@@ -124,6 +142,14 @@ public class RailEndpoints {
     @GetMapping("/v1/ops/rails/health/{rail}")
     public NetworkHealthDetector.RailHealth getHealth(@PathVariable String rail) {
         Actor.current().requireOps();
+        if (rail == null || rail.isBlank()) {
+            throw ApiException.badRequest("invalid_rail", "Rail name is required");
+        }
+        boolean known = health.hasRecordedRail(rail)
+                || (railRegistry != null && railRegistry.names().contains(rail));
+        if (!known) {
+            throw ApiException.notFound("rail_not_found", "Unknown payment rail: " + rail);
+        }
         return health.getHealth(rail);
     }
 

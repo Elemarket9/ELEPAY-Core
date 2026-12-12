@@ -71,7 +71,7 @@ class AsyncCheckoutController {
         IngestionReceipt receipt = ingestion.enqueue(new IngestionCommand(
                 merchantId,
                 AsyncCheckoutHandler.EVENT_TYPE,
-                "checkout-async:" + merchantId,
+                asyncScope(merchantId, branch),
                 idempotencyKey,
                 payloadJson));
 
@@ -97,7 +97,6 @@ class AsyncCheckoutController {
         }
 
         List<IngestionCommand> commands = new ArrayList<>(body.items().size());
-        String scope = "checkout-async:" + merchantId;
         String subject = a.actor().subject();
         for (int idx = 0; idx < body.items().size(); idx++) {
             Checkouts.CreateCheckout item = body.items().get(idx);
@@ -111,7 +110,7 @@ class AsyncCheckoutController {
             commands.add(new IngestionCommand(
                     merchantId,
                     AsyncCheckoutHandler.EVENT_TYPE,
-                    scope,
+                    asyncScope(merchantId, branch),
                     idempotencyKey + ":" + idx,
                     payloadJson));
         }
@@ -128,9 +127,16 @@ class AsyncCheckoutController {
     public IngestionStatusResponse ingestionStatus(
             @PathVariable UUID merchantId,
             @PathVariable UUID ingestionId) {
-        access.require(merchantId, VIEW);
+        var a = access.require(merchantId, VIEW);
         IngestionStatus status = ingestion.findStatus(ingestionId, merchantId)
                 .orElseThrow(() -> ApiException.notFound("Ingestion not found"));
+        if (a.branchScoped()) {
+            String expectedScope = asyncScope(merchantId, a.branchId());
+            String actualScope = ingestion.findScope(ingestionId, merchantId).orElse(null);
+            if (!expectedScope.equals(actualScope)) {
+                throw ApiException.notFound("Ingestion not found");
+            }
+        }
         return new IngestionStatusResponse(
                 status.ingestionId(),
                 status.eventType(),
@@ -142,11 +148,21 @@ class AsyncCheckoutController {
                 status.completedAt());
     }
 
+    static String asyncScope(UUID merchantId, UUID branchId) {
+        return branchId == null
+                ? "checkout-async:" + merchantId
+                : "checkout-async:" + merchantId + ":branch:" + branchId;
+    }
+
     private static String requireIdempotencyKey(String key) {
         if (key == null || key.isBlank()) {
             throw ApiException.badRequest("missing_idempotency_key", "Idempotency-Key header is required");
         }
-        return key.trim();
+        String trimmed = key.trim();
+        if (trimmed.indexOf('\0') >= 0) {
+            throw ApiException.badRequest("invalid_idempotency_key", "Idempotency-Key must not contain NUL characters");
+        }
+        return trimmed;
     }
 
     private static void validateCheckoutShape(Checkouts.CreateCheckout request) {
@@ -157,8 +173,26 @@ class AsyncCheckoutController {
         if (hasAllocations && request.amount() != null) {
             throw ApiException.badRequest("ambiguous_amount", "Provide either amount or allocations");
         }
+        rejectNul(request.description(), "description");
+        rejectNul(request.orderReference(), "orderReference");
+        rejectNul(request.payerPhone(), "payerPhone");
+        if (request.allocations() != null) {
+            for (var alloc : request.allocations()) {
+                if (alloc != null) {
+                    rejectNul(alloc.description(), "allocations.description");
+                    rejectNul(alloc.category(), "allocations.category");
+                    rejectNul(alloc.releaseCondition(), "allocations.releaseCondition");
+                }
+            }
+        }
         if (request.payerPhone() != null && !request.payerPhone().isBlank()) {
             com.elepay.common.References.msisdn(request.payerPhone());
+        }
+    }
+
+    private static void rejectNul(String value, String field) {
+        if (value != null && value.indexOf('\0') >= 0) {
+            throw ApiException.badRequest("invalid_input", "Field " + field + " must not contain NUL characters");
         }
     }
 

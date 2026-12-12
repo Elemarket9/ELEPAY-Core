@@ -71,7 +71,7 @@ describe("POS & Terminal Helpers", () => {
       merchantId: "m-1",
       terminalId: "term-123",
       cashierId: "cash-456",
-      orderType: "RETAIL",
+      orderType: "STANDARD",
       lines: [
         { variantId: "v-1", label: "Water", unitPricePesewas: 500, qty: 1, seatNumber: 2 },
       ],

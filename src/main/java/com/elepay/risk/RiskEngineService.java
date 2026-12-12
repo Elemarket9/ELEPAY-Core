@@ -207,7 +207,13 @@ public class RiskEngineService {
                     req.currency(),
                     UUID.randomUUID().toString()
             );
-            challenge = stepUpAuthService.issueChallenge(actionPayload, StepUpAuthService.ChallengeType.SMS_OTP, null);
+            boolean simSwapCompromised = simResult != null
+                    && (simResult.status() == SimSwapService.SimSignalStatus.VERIFIED_RECENT_SWAP
+                    || simResult.status() == SimSwapService.SimSignalStatus.VERIFIED_AGING_SWAP);
+            StepUpAuthService.ChallengeType challengeType = simSwapCompromised
+                    ? StepUpAuthService.ChallengeType.BIOMETRIC
+                    : StepUpAuthService.ChallengeType.SMS_OTP;
+            challenge = stepUpAuthService.issueChallenge(actionPayload, challengeType, null);
         }
 
         return new ComprehensiveRiskAssessment(

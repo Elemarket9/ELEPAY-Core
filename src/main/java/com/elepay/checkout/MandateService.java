@@ -46,6 +46,7 @@ public class MandateService {
     private final TransactionTemplate tx;
     private final TransactionTemplate txRequiresNew;
     private final com.elepay.common.FinancialTxRetry txRetry;
+    private final Set<String> supportedCurrencies;
     private com.elepay.wallet.TransferLimits transferLimits;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -55,6 +56,13 @@ public class MandateService {
 
     public MandateService(JdbcClient db, Ledger ledger, MerchantAccess merchants, CustomerDirectory customers,
                           Idempotency idempotency, Outbox outbox, Audit audit, PlatformTransactionManager tm) {
+        this(db, ledger, merchants, customers, idempotency, outbox, audit, tm, Ledger.GHS);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MandateService(JdbcClient db, Ledger ledger, MerchantAccess merchants, CustomerDirectory customers,
+                          Idempotency idempotency, Outbox outbox, Audit audit, PlatformTransactionManager tm,
+                          @org.springframework.beans.factory.annotation.Value("${elepay.mandates.supported-currencies:GHS,USD,EUR,GBP}") String supportedCurrencies) {
         this.db = db;
         this.ledger = ledger;
         this.merchants = merchants;
@@ -66,6 +74,15 @@ public class MandateService {
         this.txRequiresNew = new TransactionTemplate(tm);
         this.txRequiresNew.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.txRetry = new com.elepay.common.FinancialTxRetry(tm);
+        Set<String> parsed = new LinkedHashSet<>();
+        if (supportedCurrencies != null) {
+            for (String token : supportedCurrencies.split(",")) {
+                String trimmed = token.trim().toUpperCase(Locale.ROOT);
+                if (!trimmed.isEmpty()) parsed.add(trimmed);
+            }
+        }
+        if (parsed.isEmpty()) parsed.add(Ledger.GHS);
+        this.supportedCurrencies = Set.copyOf(parsed);
     }
 
     public record CreateMandateRequest(
@@ -152,7 +169,12 @@ public class MandateService {
         if (!ALLOWED_FREQUENCIES.contains(freq)) {
             throw ApiException.badRequest("invalid_frequency", "Frequency must be one of: " + ALLOWED_FREQUENCIES);
         }
-        String cur = request.currency() != null ? request.currency().toUpperCase() : Ledger.GHS;
+        String cur = (request.currency() != null && !request.currency().isBlank())
+                ? request.currency().trim().toUpperCase(Locale.ROOT)
+                : Ledger.GHS;
+        if (!supportedCurrencies.contains(cur)) {
+            throw ApiException.badRequest("invalid_currency", "Unsupported mandate currency: " + cur);
+        }
         UUID id = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now();
 
@@ -300,7 +322,13 @@ public class MandateService {
                 .param("k", key)
                 .query(MandateService::mapCharge).optional();
         if (existingCharge.isPresent()) {
-            return existingCharge.get();
+            MandateCharge prev = existingCharge.get();
+            if ("failed".equals(prev.status())) {
+                throw ApiException.conflict(
+                        prev.failureReason() != null ? prev.failureReason() : "insufficient_funds",
+                        "Recurring charge previously failed (" + prev.failureReason() + ")");
+            }
+            return prev;
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -322,8 +350,8 @@ public class MandateService {
         }
 
         UUID chargeId = UUID.randomUUID();
-        String customerAccount = Ledger.code("customer", mandate.customerId(), "available", mandate.currency());
-        String merchantAccount = Ledger.code("merchant", merchantId, "pending", mandate.currency());
+        String customerAccount = ledger.open("customer", mandate.customerId(), "available", mandate.currency());
+        String merchantAccount = ledger.open("merchant", merchantId, "pending", mandate.currency());
 
         Ledger.Posted posted = null;
         try {
@@ -332,7 +360,9 @@ public class MandateService {
                     Leg.credit(merchantAccount, amount)
             )).describedAs(description != null ? description : "Recurring mandate charge " + mandateId));
         } catch (ApiException e) {
-            // Customer wallet balance insufficient
+            if (!"insufficient_funds".equals(e.code())) {
+                throw e;
+            }
             posted = null;
         }
 
@@ -399,7 +429,8 @@ public class MandateService {
     }
 
     /**
-     * Executes dunning retry progression: step 1 (24h) -> step 2 (72h) -> step 3 (168h) -> suspension.
+     * Executes dunning retry progression: re-attempts the ledger charge, recovering the mandate charge on success,
+     * or advancing step 1 (24h) -> step 2 (72h) -> step 3 (168h) -> suspension on continued failure.
      */
     @Transactional
     public void progressDunning(UUID scheduleId) {
@@ -439,6 +470,49 @@ public class MandateService {
                     Map.of("scheduleId", schedule.id(), "reason", "customer_not_active"));
             outbox.publish("mandate", mandate.id(), "mandate.suspended",
                     Map.of("mandateId", mandate.id().toString(), "reason", "customer_not_active"),
+                    Set.of(mandate.merchantId()));
+            return;
+        }
+
+        // Actually re-attempt the customer wallet debit before advancing dunning
+        Ledger.Posted retryPosted = null;
+        try {
+            if (transferLimits != null) {
+                transferLimits.check(mandate.customerId(), charge.amountPesewas());
+            }
+            String customerAccount = ledger.open("customer", mandate.customerId(), "available", mandate.currency());
+            String merchantAccount = ledger.open("merchant", mandate.merchantId(), "pending", mandate.currency());
+            retryPosted = ledger.post(Ledger.Posting.of("mandate-charge", charge.id().toString(), "mandate_charge", List.of(
+                    Leg.debit(customerAccount, charge.amountPesewas()),
+                    Leg.credit(merchantAccount, charge.amountPesewas())
+            )).describedAs("Dunning retry for mandate charge " + charge.id()));
+        } catch (ApiException ignored) {
+            retryPosted = null;
+        }
+
+        if (retryPosted != null) {
+            int attempts = schedule.scheduleStep() + 1;
+            db.sql("""
+                    UPDATE mandate_charge
+                    SET status = 'succeeded', failure_reason = NULL, attempt_count = :att, next_retry_at = NULL
+                    WHERE id = :id""")
+                    .param("att", attempts).param("id", charge.id()).update();
+            db.sql("""
+                    UPDATE dunning_schedule
+                    SET status = 'retried', schedule_step = :att, last_attempt_at = :now, next_attempt_at = NULL
+                    WHERE id = :id""")
+                    .param("att", attempts).param("now", now).param("id", schedule.id()).update();
+            OffsetDateTime nextBilling = computeNextBillingAt(mandate.frequency(), now);
+            db.sql("UPDATE mandate SET last_charged_at = :now, next_billing_at = :nextBilling, updated_at = :now WHERE id = :id")
+                    .param("now", now).param("nextBilling", nextBilling).param("id", mandate.id()).update();
+            String opRef = "MND-" + charge.id().toString().replace("-", "").substring(0, 12).toUpperCase(Locale.ROOT);
+            customers.recordOperation(opRef, mandate.customerId(), "payment", charge.amountPesewas(), "completed",
+                    "Recurring mandate charge " + mandate.id(), retryPosted.transactionId(), charge.id());
+            audit.record("system", "mandate.charge_succeeded", "charge:" + charge.id(),
+                    Map.of("mandate", mandate.id(), "amount", charge.amountPesewas(), "dunningStep", attempts));
+            outbox.publish("mandate", charge.id(), "mandate.charge_succeeded",
+                    Map.of("chargeId", charge.id().toString(), "mandateId", mandate.id().toString(),
+                            "amount", charge.amountPesewas()),
                     Set.of(mandate.merchantId()));
             return;
         }

@@ -1,11 +1,11 @@
 import { ApiError } from "../api";
 
-export type OrderType = "RETAIL" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
+export type OrderType = "STANDARD" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
 export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
 export type TenderMode = "CASH" | "MOMO" | "GHQR" | "NFC_CARD";
 
 export const ORDER_TYPES: { value: OrderType; label: string }[] = [
-  { value: "RETAIL", label: "Retail" },
+  { value: "STANDARD", label: "Counter" },
   { value: "DINE_IN", label: "Dine-In" },
   { value: "TAKEAWAY", label: "Takeaway" },
   { value: "DELIVERY", label: "Delivery" },
@@ -378,7 +378,7 @@ export function parseHeldCartPayload(json: string): HeldCartPayload | null {
       items: parsed.items,
       discount: typeof parsed.discount === "string" ? parsed.discount : "",
       taxPercent: typeof parsed.taxPercent === "string" ? parsed.taxPercent : "0",
-      orderType: parsed.orderType ?? "RETAIL",
+      orderType: (parsed.orderType as string | undefined) === "RETAIL" ? "STANDARD" : (parsed.orderType ?? "STANDARD"),
       tableId: parsed.tableId ?? null,
     };
   } catch {

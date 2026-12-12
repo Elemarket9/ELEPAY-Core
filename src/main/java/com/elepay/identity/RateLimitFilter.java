@@ -146,9 +146,12 @@ class RateLimitFilter extends OncePerRequestFilter {
         }
 
         // 3. Coarse, layered flood breakers.
-        boolean credentialed = request.getHeader("X-Elepay-Api-Key") != null || hasBearer(request);
+        // Use separate Redis key namespaces so unauthenticated traffic cannot clamp the authenticated bucket
+        // (1200/min -> 300/min), and require a plausible credential on a non-public route before selecting authPerIp.
+        boolean credentialed = isEligibleForAuthIpBucket(request, path);
         TokenBucketRateLimiter ipLimiter = credentialed ? authPerIp : unauthPerIp;
-        if (!acquire(ipLimiter, "ip:" + clientIp)) {
+        String ipKey = (credentialed ? "ip:auth:" : "ip:unauth:") + clientIp;
+        if (!acquire(ipLimiter, ipKey)) {
             tooManyRequests(response);
             return;
         }
@@ -170,9 +173,42 @@ class RateLimitFilter extends OncePerRequestFilter {
         return sharedRequired ? limiter.tryAcquireShared(key) : limiter.tryAcquire(key);
     }
 
-    private static boolean hasBearer(HttpServletRequest request) {
+    /**
+     * Public and authentication routes always use the stricter {@code unauthPerIp} bucket so an
+     * unauthenticated caller cannot inflate their per-IP quota by attaching a dummy header.
+     * On authenticated API routes, require a structurally plausible API key or 3-segment JWT.
+     */
+    private static boolean isEligibleForAuthIpBucket(HttpServletRequest request, String path) {
+        if (path != null && (path.startsWith("/v1/public/") || path.startsWith("/v1/auth/")
+                || path.startsWith("/dev/") || path.startsWith("/sandbox/"))) {
+            return false;
+        }
+        String apiKey = request.getHeader("X-Elepay-Api-Key");
+        if (apiKey != null && isPlausibleApiKey(apiKey.trim())) {
+            return true;
+        }
+        return hasPlausibleBearerJwt(request);
+    }
+
+    private static boolean isPlausibleApiKey(String key) {
+        // Reuse ApiKeys' authoritative prefix list and require the generated "<type>_<env>_<prefix>_<secret>" structure.
+        if (!ApiKeys.hasValidKeyPrefix(key)) return false;
+        int firstUnderscore = key.indexOf('_');
+        int lastUnderscore = key.lastIndexOf('_');
+        return firstUnderscore > 0 && lastUnderscore > firstUnderscore + 1 && lastUnderscore < key.length() - 1;
+    }
+
+    private static boolean hasPlausibleBearerJwt(HttpServletRequest request) {
         String auth = request.getHeader("Authorization");
-        return auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7);
+        if (auth == null || !auth.regionMatches(true, 0, "Bearer ", 0, 7)) return false;
+        String token = auth.substring(7).trim();
+        if (token.isEmpty() || token.indexOf(' ') >= 0) return false;
+        // Compact JWS (RFC 7519): three non-empty dot-separated base64url segments.
+        int firstDot = token.indexOf('.');
+        if (firstDot <= 0) return false;
+        int secondDot = token.indexOf('.', firstDot + 1);
+        return secondDot > firstDot + 1 && secondDot < token.length() - 1
+                && token.indexOf('.', secondDot + 1) < 0;
     }
 
     /**

@@ -345,4 +345,32 @@ class RequestSigningFilterTest {
         assertThat(response.getStatus()).isEqualTo(200);
         assertThat(chain.getRequest()).isNotNull();
     }
+
+    @Test
+    @DisplayName("Duplicate Idempotency-Key headers on a signed v2 request are rejected with 400 duplicate_header")
+    void duplicateIdempotencyKeyHeaderIsRejected() throws Exception {
+        String timestamp = String.valueOf(Instant.now().getEpochSecond());
+        String path = "/v1/merchants/m1/checkouts";
+        String nonce = "dup-hdr-" + UUID.randomUUID();
+        String body = "{\"amount\":1200}";
+        String signature = RequestSigningFilter.computeSignatureV2(globalSecret, timestamp, "POST",
+                path, "", nonce, "idem-first", body);
+
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", path);
+        req.setContent(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        req.addHeader(RequestSigningFilter.HEADER_SIGNATURE, signature);
+        req.addHeader(RequestSigningFilter.HEADER_TIMESTAMP, timestamp);
+        req.addHeader(RequestSigningFilter.HEADER_NONCE, nonce);
+        req.addHeader("X-Elepay-Signature-Version", "2");
+        req.addHeader("Idempotency-Key", "idem-first");
+        req.addHeader("Idempotency-Key", "idem-second");
+
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(req, res, chain);
+
+        assertThat(res.getStatus()).isEqualTo(HttpServletResponse.SC_BAD_REQUEST);
+        assertThat(res.getContentAsString()).contains("duplicate_header");
+        assertThat(chain.getRequest()).isNull();
+    }
 }

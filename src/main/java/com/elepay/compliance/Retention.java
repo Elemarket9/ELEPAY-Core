@@ -113,10 +113,15 @@ public class Retention {
         return hold;
     }
 
+    @Transactional
     public LegalHold releaseLegalHold(UUID holdId) {
-        LegalHold existing = db != null ? loadHold(holdId) : legalHolds.get(holdId);
+        LegalHold existing = db != null ? loadHoldForUpdate(holdId) : legalHolds.get(holdId);
         if (existing == null) {
             throw ApiException.notFound("Legal hold not found: " + holdId);
+        }
+        if (!existing.active()) {
+            throw ApiException.conflict("legal_hold_already_released",
+                    "Legal hold " + holdId + " has already been released");
         }
 
         Instant now = Instant.now();
@@ -134,9 +139,13 @@ public class Retention {
         if (db == null) legalHolds.put(holdId, released);
 
         if (db != null) {
-            db.sql("UPDATE legal_hold SET active = false, released_at = ? WHERE id = ?")
+            int updated = db.sql("UPDATE legal_hold SET active = false, released_at = ? WHERE id = ? AND active = true")
                     .params(java.sql.Timestamp.from(now), holdId)
                     .update();
+            if (updated == 0) {
+                throw ApiException.conflict("legal_hold_already_released",
+                        "Legal hold " + holdId + " has already been released");
+            }
         }
 
         return released;
@@ -278,6 +287,13 @@ public class Retention {
         return db.sql("""
                 SELECT id, customer_id, reference_id, reason, placed_by, active, created_at, released_at
                 FROM legal_hold WHERE id = :id""")
+                .param("id", holdId).query((rs, i) -> toHold(rs)).optional().orElse(null);
+    }
+
+    private LegalHold loadHoldForUpdate(UUID holdId) {
+        return db.sql("""
+                SELECT id, customer_id, reference_id, reason, placed_by, active, created_at, released_at
+                FROM legal_hold WHERE id = :id FOR UPDATE""")
                 .param("id", holdId).query((rs, i) -> toHold(rs)).optional().orElse(null);
     }
 

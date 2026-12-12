@@ -44,6 +44,14 @@ class IngestionBatchWriterTest {
                     assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_REQUEST);
                     assertThat(apiEx.code()).isEqualTo("invalid_payload_json");
                 });
+
+        assertThatThrownBy(() -> IngestionBatchWriter.canonicalPayloadHash("{\"description\":\"bad\\u0000nul\"}"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException apiEx = (ApiException) ex;
+                    assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(apiEx.code()).isEqualTo("invalid_payload_json");
+                });
     }
 
     @Test

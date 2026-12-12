@@ -164,7 +164,11 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
             if (item.clientReference() == null || item.clientReference().isBlank() || !refs.add(item.clientReference())) {
                 throw ApiException.badRequest("invalid_reference", "Each item needs a unique reference");
             }
-            total = Math.addExact(total, item.amount());
+            try {
+                total = Math.addExact(total, item.amount());
+            } catch (ArithmeticException e) {
+                throw ApiException.badRequest("amount_overflow", "Batch total amount exceeds maximum supported value");
+            }
         }
         requireActiveMerchant(ownerType, owner);
         if (killSwitchService != null) {

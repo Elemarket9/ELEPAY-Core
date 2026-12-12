@@ -57,6 +57,9 @@ public class SmartPaymentRouter {
      * Resolves the best available rail for a transaction.
      */
     public SelectedRoute selectRoute(String channel, String network, long amount, String currency) {
+        if (amount <= 0) {
+            throw ApiException.badRequest("invalid_amount", "Amount must be positive");
+        }
         String cleanChannel = channel != null ? channel.toLowerCase(Locale.ROOT) : "momo";
         String cleanNetwork = network != null ? network.toLowerCase(Locale.ROOT) : "mtn";
 
@@ -64,7 +67,7 @@ public class SmartPaymentRouter {
         if (configs.isEmpty()) {
             // Default fallback
             String railName = defaultRailFor(cleanChannel, cleanNetwork);
-            if (!rails.names().contains(railName) || !healthDetector.isRailAvailable(railName))
+            if (!rails.names().contains(railName) || !healthDetector.isRailHealthyForRouting(railName))
                 throw ApiException.unprocessable("rail_unavailable", "No operational payment connection for this route");
             return new SelectedRoute(railName, cleanChannel, cleanNetwork, 0L, 0.0,
                     healthDetector.getHealth(railName).circuitState(), null, "configured_routing");
@@ -78,7 +81,7 @@ public class SmartPaymentRouter {
         for (RouteConfig cfg : configs) {
             String primary = cfg.primaryRail();
             var health = healthDetector.getHealth(primary);
-            boolean available = rails.names().contains(primary) && healthDetector.isRailAvailable(primary);
+            boolean available = rails.names().contains(primary) && healthDetector.isRailHealthyForRouting(primary);
 
             if (!available) {
                 log.warn("Primary rail {} for {}/{} is unavailable (circuit OPEN)", primary, cleanChannel, cleanNetwork);
@@ -87,7 +90,7 @@ public class SmartPaymentRouter {
 
             // Success rate (0.0 to 1.0)
             double successRate = health.totalRequests() == 0 ? 1.0 : (1.0 - health.errorRate());
-            long estimatedFee = Math.addExact(Math.multiplyExact(amount, cfg.costBps()) / 10000L, cfg.costFixed());
+            computeEstimatedFee(amount, cfg.costBps(), cfg.costFixed());
 
             // Scoring: prioritize high success rate, then lower cost, then configured priority
             double score = (successRate * 100.0) - (cfg.costBps() / 100.0) + (cfg.priority() * 10.0);
@@ -101,12 +104,12 @@ public class SmartPaymentRouter {
         if (best == null) {
             // All primary routes are down, check if secondary is healthy
             RouteConfig first = (configs != null && !configs.isEmpty()) ? configs.get(0) : null;
-            if (first != null && first.secondaryRail() != null && rails.names().contains(first.secondaryRail()) && healthDetector.isRailAvailable(first.secondaryRail())) {
+            if (first != null && first.secondaryRail() != null && rails.names().contains(first.secondaryRail()) && healthDetector.isRailHealthyForRouting(first.secondaryRail())) {
                 log.info("Failing over routing to healthy secondary rail {}", first.secondaryRail());
                 var h = healthDetector.getHealth(first.secondaryRail());
                 return new SelectedRoute(
                         first.secondaryRail(), cleanChannel, cleanNetwork,
-                        Math.addExact(Math.multiplyExact(amount, first.costBps()) / 10000L, first.costFixed()),
+                        computeEstimatedFee(amount, first.costBps(), first.costFixed()),
                         1.0 - h.errorRate(), h.circuitState(), null, "primary_circuit_open_fallback"
                 );
             }
@@ -114,11 +117,23 @@ public class SmartPaymentRouter {
         }
 
         var h = healthDetector.getHealth(best.primaryRail());
-        long fee = Math.addExact(Math.multiplyExact(amount, best.costBps()) / 10000L, best.costFixed());
+        long fee = computeEstimatedFee(amount, best.costBps(), best.costFixed());
         return new SelectedRoute(
                 best.primaryRail(), cleanChannel, cleanNetwork, fee,
                 1.0 - h.errorRate(), h.circuitState(), best.secondaryRail(), selectionReason
         );
+    }
+
+    private static long computeEstimatedFee(long amount, int costBps, long costFixed) {
+        java.math.BigInteger fee = java.math.BigInteger.valueOf(amount)
+                .multiply(java.math.BigInteger.valueOf(costBps))
+                .divide(java.math.BigInteger.valueOf(10_000L))
+                .add(java.math.BigInteger.valueOf(costFixed));
+        try {
+            return fee.longValueExact();
+        } catch (ArithmeticException overflow) {
+            throw ApiException.badRequest("amount_too_large", "Amount exceeds maximum supported fee calculation");
+        }
     }
 
     public List<RouteConfig> loadConfigs(String channel, String network) {

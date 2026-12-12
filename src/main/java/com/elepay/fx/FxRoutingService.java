@@ -28,6 +28,9 @@ public class FxRoutingService {
      * Scores and ranks all active partner routes for a given corridor and transaction volume.
      */
     public List<PartnerRoute> rankRoutes(String corridorCode, long sourceAmount) {
+        if (sourceAmount <= 0) {
+            throw ApiException.badRequest("invalid_amount", "Source amount must be strictly positive");
+        }
         List<PartnerRoute> routes = db.sql("""
                 SELECT id, corridor, partner, cost_bps, fixed_cost, avg_delivery_minutes,
                        liquidity_score, success_rate_bps, active, priority
@@ -45,7 +48,7 @@ public class FxRoutingService {
         }
 
         List<PartnerRoute> scored = new ArrayList<>();
-        long amt = Math.max(1, sourceAmount);
+        long amt = sourceAmount;
 
         for (PartnerRoute r : routes) {
             // 1. Cost score (higher is cheaper/better, 0 to 10,000)

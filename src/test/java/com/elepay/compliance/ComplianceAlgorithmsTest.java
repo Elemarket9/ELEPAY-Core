@@ -360,6 +360,11 @@ class ComplianceAlgorithmsTest {
         service.releaseLegalHold(hold.holdId());
         assertThat(service.hasActiveLegalHold(customerId)).isFalse();
 
+        // CRD-7: Releasing an already-released hold must fail with 409 conflict
+        assertThatThrownBy(() -> service.releaseLegalHold(hold.holdId()))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("already been released");
+
         Instant closedOneYearAgo = Instant.now().minus(Duration.ofDays(365));
         assertThatThrownBy(() -> service.redactCustomerPii(customerId, closedOneYearAgo, officerId))
                 .isInstanceOf(ApiException.class)

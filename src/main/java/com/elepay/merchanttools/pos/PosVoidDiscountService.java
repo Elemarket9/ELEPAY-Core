@@ -157,6 +157,24 @@ public class PosVoidDiscountService {
         return false;
     }
 
+    private void invalidateOrRejectSplits(UUID orderId) {
+        long paidSplits = db.sql("""
+                SELECT count(*) FROM pos_order_split
+                WHERE order_id = :id AND paid_pesewas > 0
+                """).param("id", orderId).query(Long.class).single();
+        long openCheckouts = db.sql("""
+                SELECT count(*) FROM pos_checkout_link
+                WHERE order_id = :id AND status = 'open'
+                """).param("id", orderId).query(Long.class).single();
+        if (paidSplits > 0 || openCheckouts > 0) {
+            throw ApiException.conflict("split_already_in_progress",
+                    "Cannot modify order while split bill payments or digital checkouts are in progress");
+        }
+        db.sql("DELETE FROM pos_order_split WHERE order_id = :id")
+                .param("id", orderId)
+                .update();
+    }
+
     @Transactional
     public PosOrderService.PosOrder voidOrderItem(
             UUID orderId,
@@ -172,6 +190,7 @@ public class PosVoidDiscountService {
             throw ApiException.conflict("order_not_modifiable",
                     "Order is " + order.status() + " and items cannot be voided");
         }
+        invalidateOrRejectSplits(orderId);
         PosCashierService.Cashier manager = cashierService.verifyManagerPin(
                 order.merchantId(), managerBadgeNumber, managerPin);
 
@@ -265,6 +284,10 @@ public class PosVoidDiscountService {
 
         if (wasFired) {
             kdsService.cancelOrderItem(order.merchantId(), itemId, "void-item:" + itemId, trimmedReason);
+        }
+
+        if (order.paidPesewas() > 0 && order.paidPesewas() >= newTotal) {
+            return orderService.settleOrderAsPaid(orderId);
         }
 
         return orderService.getOrder(orderId).orElseThrow();
@@ -458,6 +481,7 @@ public class PosVoidDiscountService {
             throw ApiException.conflict("order_not_modifiable",
                     "Order is " + order.status() + " and cannot accept discounts");
         }
+        invalidateOrRejectSplits(orderId);
 
         MerchantPosSettings settings = getSettings(order.merchantId());
         PosCashierService.Cashier manager = null;
@@ -475,6 +499,7 @@ public class PosVoidDiscountService {
                 Math.addExact(order.discountPesewas(), existingItemDiscounts),
                 discountPesewas);
 
+        long finalNewTotal;
         if (orderItemId != null) {
             PosOrderService.PosOrderItem item = db.sql("""
                     SELECT id, order_id, variant_id, item_name, quantity, unit_price_pesewas,
@@ -514,6 +539,7 @@ public class PosVoidDiscountService {
                 throw ApiException.conflict("discount_below_paid_amount",
                         "Discount cannot reduce total below already paid amount");
             }
+            finalNewTotal = newOrderTotal;
 
             db.sql("""
                     UPDATE pos_order_item
@@ -550,6 +576,7 @@ public class PosVoidDiscountService {
                 throw ApiException.conflict("discount_below_paid_amount",
                         "Discount cannot reduce total below already paid amount");
             }
+            finalNewTotal = newOrderTotal;
 
             db.sql("""
                     UPDATE pos_order
@@ -564,6 +591,9 @@ public class PosVoidDiscountService {
 
         insertDiscountLog(order.merchantId(), order.branchId(), orderId, orderItemId,
                 discountPesewas, trimmedReason, actor, manager);
+        if (order.paidPesewas() >= finalNewTotal) {
+            return orderService.settleOrderAsPaid(orderId);
+        }
         return orderService.getOrder(orderId).orElseThrow();
     }
 

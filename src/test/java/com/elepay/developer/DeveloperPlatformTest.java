@@ -98,4 +98,80 @@ class DeveloperPlatformTest {
         assertTrue(DeveloperService.ALLOWED_SCOPES.contains("payouts"));
         assertFalse(DeveloperService.ALLOWED_SCOPES.contains("admin_superuser"));
     }
+
+    @Test
+    void rotateApiKeyRejectsDeviceKeysBeforeRevoking() {
+        var access = org.mockito.Mockito.mock(com.elepay.merchant.MerchantAccess.class);
+        var apiKeys = org.mockito.Mockito.mock(com.elepay.identity.ApiKeys.class);
+        var audit = org.mockito.Mockito.mock(com.elepay.common.Audit.class);
+        UUID merchantId = UUID.randomUUID();
+        UUID keyId = UUID.randomUUID();
+
+        org.mockito.Mockito.when(apiKeys.rotationSource(merchantId, keyId))
+                .thenReturn(java.util.Optional.of(new com.elepay.identity.ApiKeys.RotationSource(
+                        "live", List.of("collect", "view"), "Kitchen Screen", "kitchen", List.of())));
+
+        DeveloperService service = new DeveloperService(null, access, audit, json, apiKeys, null);
+        com.elepay.common.ApiException ex = assertThrows(com.elepay.common.ApiException.class,
+                () -> service.rotateApiKey(merchantId, keyId, "New label", "owner-1"));
+        assertEquals("device_key_not_rotatable", ex.code());
+        org.mockito.Mockito.verify(apiKeys, org.mockito.Mockito.never()).revoke(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void replayDeliveryRejectsInactiveWebhookAndUsesCurrentEndpointUrl() {
+        var db = org.mockito.Mockito.mock(org.springframework.jdbc.core.simple.JdbcClient.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        var access = org.mockito.Mockito.mock(com.elepay.merchant.MerchantAccess.class);
+        var audit = org.mockito.Mockito.mock(com.elepay.common.Audit.class);
+        var webhooks = org.mockito.Mockito.mock(Webhooks.class);
+        UUID merchantId = UUID.randomUUID();
+        UUID logId = UUID.randomUUID();
+        UUID endpointId = UUID.randomUUID();
+
+        var oldLog = new DeveloperService.WebhookDeliveryLogView(
+                logId, UUID.randomUUID(), endpointId, null, merchantId, "ping",
+                "https://old.example.com/hook", "{}", "{\"event\":\"ping\"}",
+                200, null, "ok", 10, "DELIVERED", 1, false, java.time.OffsetDateTime.now());
+
+        DeveloperService service = new DeveloperService(db, access, audit, json, null, webhooks) {
+            @Override
+            public WebhookDeliveryLogView getDeliveryLog(UUID m, UUID l) {
+                return oldLog;
+            }
+        };
+
+        // 1. Deactivated webhook must be rejected with 409 webhook_inactive
+        org.mockito.Mockito.when(webhooks.endpoint(merchantId, endpointId))
+                .thenReturn(java.util.Optional.of(new Webhooks.EndpointView(
+                        endpointId, "https://new.example.com/hook", "whsec_test", "live",
+                        "desc", List.of("*"), false, 0, null, java.time.OffsetDateTime.now())));
+
+        com.elepay.common.ApiException ex = assertThrows(com.elepay.common.ApiException.class,
+                () -> service.replayDelivery(merchantId, logId, "owner-1"));
+        assertEquals("webhook_inactive", ex.code());
+        org.mockito.Mockito.verify(webhooks, org.mockito.Mockito.never())
+                .sendSigned(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                        org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+
+        // 2. Active webhook with updated URL must deliver to the current endpoint URL, not old.requestUrl()
+        org.mockito.Mockito.when(webhooks.endpoint(merchantId, endpointId))
+                .thenReturn(java.util.Optional.of(new Webhooks.EndpointView(
+                        endpointId, "https://new.example.com/hook", "whsec_test", "live",
+                        "desc", List.of("*"), true, 0, null, java.time.OffsetDateTime.now())));
+        org.mockito.Mockito.when(webhooks.destinationProblem("https://new.example.com/hook")).thenReturn(null);
+        org.mockito.Mockito.when(webhooks.sendSigned(
+                org.mockito.ArgumentMatchers.eq("https://new.example.com/hook"),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.eq("{\"event\":\"ping\"}"))).thenReturn(200);
+
+        var replayed = service.replayDelivery(merchantId, logId, "owner-1");
+        assertTrue(replayed.success());
+        assertEquals(200, replayed.statusCode());
+        org.mockito.Mockito.verify(webhooks).sendSigned(
+                org.mockito.ArgumentMatchers.eq("https://new.example.com/hook"),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.eq("{\"event\":\"ping\"}"));
+    }
 }

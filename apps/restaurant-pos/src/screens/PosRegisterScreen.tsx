@@ -119,6 +119,7 @@ export function PosRegisterScreen({
   const [tableId, setTableId] = useState<string>("");
   const [activeSeat, setActiveSeat] = useState<number | null>(null);
   const [discount, setDiscount] = useState("");
+  const [discountReason, setDiscountReason] = useState("");
   const [taxPercent, setTaxPercent] = useState("0");
 
   const [order, setOrder] = useState<PosOrder | null>(null);
@@ -427,6 +428,7 @@ export function PosRegisterScreen({
     setFiredItemIds(new Set());
     setLastFiredRound(0);
     setDiscount("");
+    setDiscountReason("");
     setOrder(null);
     setOrderKey(newKey());
     setAddOnKey(newKey());
@@ -512,22 +514,23 @@ export function PosRegisterScreen({
     }
     setLoadingExisting(true);
     try {
-      if (!selectedTerminal || !cashier || !shift || shift.cashierId !== cashier.id) {
-        throw new Error("Authenticate a cashier and open a shift first.");
-      }
       const current = await client.call<PosOrder & { terminalId?: string | null; cashierId?: string | null }>(
         `/v1/pos/orders/${t.currentOrderId}`,
       );
       if (current.status !== "PENDING" && current.status !== "PARTIAL") {
         throw new Error("Order is not an open pending or partial order.");
       }
-      const existing =
-        current.terminalId === selectedTerminal.id && current.cashierId === cashier.id
-          ? current
-          : await client.call<PosOrder>(
-              `/v1/restaurant/waiter/${merchant.id}/orders/${t.currentOrderId}/cashier`,
-              { body: { terminalId: selectedTerminal.id, cashierId: cashier.id } },
-            );
+      const needsWaiterClaim = current.status === "PENDING" && current.paidPesewas === 0 && !current.terminalId;
+      let existing: PosOrder = current;
+      if (needsWaiterClaim) {
+        if (!selectedTerminal || !cashier || !shift || shift.cashierId !== cashier.id) {
+          throw new Error("Authenticate a cashier and open a shift first.");
+        }
+        existing = await client.call<PosOrder>(
+          `/v1/restaurant/waiter/${merchant.id}/orders/${t.currentOrderId}/cashier`,
+          { body: { terminalId: selectedTerminal.id, cashierId: cashier.id } },
+        );
+      }
       if (existing.status !== "PENDING" && existing.status !== "PARTIAL") {
         throw new Error("Order is not an open pending or partial order.");
       }
@@ -610,6 +613,9 @@ export function PosRegisterScreen({
       }
     }
     if (discountP === null) throw new Error("Enter discount like 5.00");
+    if (effectiveDiscount > 0 && !discountReason.trim()) {
+      throw new Error("Enter a discount reason or clear the discount before checkout.");
+    }
     const payload = buildPosOrderPayload({
       merchantId: merchant.id,
       branchId: selectedTerminal?.branchId ?? null,
@@ -619,6 +625,7 @@ export function PosRegisterScreen({
       lines: cart,
       discountPesewas: effectiveDiscount,
       taxPesewas: tax,
+      discountReason: effectiveDiscount > 0 ? discountReason.trim() : null,
     });
     const created = await client.call<PosOrder>("/v1/pos/orders", {
       idempotencyKey: orderKey,
@@ -826,6 +833,10 @@ export function PosRegisterScreen({
       setOfflineCashError(`Cash tendered must be at least ${formatMoney(total)}.`);
       return;
     }
+    if (effectiveDiscount > 0 && !discountReason.trim()) {
+      setOfflineCashError("Enter a discount reason or clear the discount before checkout.");
+      return;
+    }
     cashSaveInFlight.current = true;
     setSavingOfflineCash(true);
     try {
@@ -845,6 +856,7 @@ export function PosRegisterScreen({
           discountPesewas: effectiveDiscount,
           taxPesewas: tax,
           cashReceivedPesewas: received,
+          discountReason: effectiveDiscount > 0 ? discountReason.trim() : null,
         });
         saved.totalPesewas = result.queued.payload.totalPesewas;
         saved.changePesewas = result.changePesewas;
@@ -1142,6 +1154,32 @@ export function PosRegisterScreen({
               <Text style={styles.mutedText}>Subtotal</Text>
               <Text style={styles.totalVal}>{formatMoney(subtotal)}</Text>
             </View>
+            {(effectiveDiscount > 0 || discount.trim().length > 0) && (
+              <View style={{ gap: 6, marginTop: 4 }}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.mutedText}>Discount</Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Text style={styles.totalVal}>−{formatMoney(effectiveDiscount)}</Text>
+                    <Pressable
+                      style={styles.smallBtn}
+                      onPress={() => {
+                        setDiscount("");
+                        setDiscountReason("");
+                      }}
+                    >
+                      <Text style={styles.smallBtnText}>Clear</Text>
+                    </Pressable>
+                  </View>
+                </View>
+                <TextInput
+                  style={[styles.searchInput, { marginBottom: 0 }]}
+                  value={discountReason}
+                  onChangeText={setDiscountReason}
+                  placeholder="Discount reason (required)"
+                  placeholderTextColor={colors.subtle}
+                />
+              </View>
+            )}
             {tax > 0 && (
               <View style={styles.rowBetween}>
                 <Text style={styles.mutedText}>Tax ({taxPercent}%)</Text>
@@ -1156,40 +1194,48 @@ export function PosRegisterScreen({
         </View>
       </View>
 
-      {hasOrderItems && (
+      {(hasOrderItems || !!order) && (
         <View style={{ gap: 8 }}>
-          <View style={styles.actionRow}>
-            {canFireToKitchen && online && (
-              <Pressable
-                style={[styles.secondaryBtn, { flex: 1 }]}
-                onPress={() =>
-                  void ensureOrder()
-                    .then(sendToKitchen)
-                    .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-                }
-              >
-                <Text style={styles.secondaryBtnText}>
-                  {order ? "Fire Add-ons to Kitchen" : "Send to Kitchen"}
+          {order && !canAddItems ? (
+            <Pressable style={styles.chargeBtn} onPress={resetRegister}>
+              <Text style={styles.chargeBtnText}>New Order / Clear</Text>
+            </Pressable>
+          ) : (
+            <>
+              <View style={styles.actionRow}>
+                {canFireToKitchen && online && (
+                  <Pressable
+                    style={[styles.secondaryBtn, { flex: 1 }]}
+                    onPress={() =>
+                      void ensureOrder()
+                        .then(sendToKitchen)
+                        .catch((e) => setError(e instanceof Error ? e.message : String(e)))
+                    }
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      {order ? "Fire Add-ons to Kitchen" : "Send to Kitchen"}
+                    </Text>
+                  </Pressable>
+                )}
+                {!order ? (
+                  online && (
+                    <Pressable style={[styles.secondaryBtn, { flex: 1 }]} onPress={() => void holdCart()}>
+                      <Text style={styles.secondaryBtnText}>Hold Cart</Text>
+                    </Pressable>
+                  )
+                ) : (
+                  <Pressable style={[styles.voidBtn, { flex: 1 }]} onPress={openVoidModal}>
+                    <Text style={styles.voidBtnText}>Void / New Order</Text>
+                  </Pressable>
+                )}
+              </View>
+              <Pressable style={styles.chargeBtn} onPress={handleChargePress}>
+                <Text style={styles.chargeBtnText}>
+                  {online ? `Charge ${formatMoney(total)}` : `Charge Cash Offline · ${formatMoney(total)}`}
                 </Text>
               </Pressable>
-            )}
-            {!order ? (
-              online && (
-                <Pressable style={[styles.secondaryBtn, { flex: 1 }]} onPress={() => void holdCart()}>
-                  <Text style={styles.secondaryBtnText}>Hold Cart</Text>
-                </Pressable>
-              )
-            ) : (
-              <Pressable style={[styles.voidBtn, { flex: 1 }]} onPress={openVoidModal}>
-                <Text style={styles.voidBtnText}>Void / New Order</Text>
-              </Pressable>
-            )}
-          </View>
-          <Pressable style={styles.chargeBtn} onPress={handleChargePress}>
-            <Text style={styles.chargeBtnText}>
-              {online ? `Charge ${formatMoney(total)}` : `Charge Cash Offline · ${formatMoney(total)}`}
-            </Text>
-          </Pressable>
+            </>
+          )}
         </View>
       )}
     </View>

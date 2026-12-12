@@ -275,7 +275,13 @@ export function buildPosOrderPayload(args: {
   lines: PosCartLine[];
   discountPesewas: number;
   taxPesewas: number;
+  discountReason?: string | null;
+  managerBadgeNumber?: string | null;
+  managerPin?: string | null;
 }) {
+  const trimmedDiscountReason = args.discountReason?.trim();
+  const trimmedManagerBadge = args.managerBadgeNumber?.trim();
+  const trimmedManagerPin = args.managerPin?.trim();
   return {
     merchantId: args.merchantId,
     branchId: args.branchId,
@@ -295,6 +301,9 @@ export function buildPosOrderPayload(args: {
     discountPesewas: args.discountPesewas,
     taxPesewas: args.taxPesewas,
     tipPesewas: 0,
+    ...(args.discountPesewas > 0 && trimmedDiscountReason ? { discountReason: trimmedDiscountReason } : {}),
+    ...(args.discountPesewas > 0 && trimmedManagerBadge ? { managerBadgeNumber: trimmedManagerBadge } : {}),
+    ...(args.discountPesewas > 0 && trimmedManagerPin ? { managerPin: trimmedManagerPin } : {}),
   };
 }
 

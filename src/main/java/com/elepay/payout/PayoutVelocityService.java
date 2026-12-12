@@ -77,9 +77,25 @@ public class PayoutVelocityService {
                 .orElse(new SafetyConfig(false, null, 50_000_000_000L, 200_000_000_000L, 10_000_000_000L, true));
     }
 
+    public static void validateCeilings(long hourlyCeilingPesewas, long dailyCeilingPesewas, long maxSinglePayoutPesewas) {
+        if (hourlyCeilingPesewas <= 0 || dailyCeilingPesewas <= 0 || maxSinglePayoutPesewas <= 0) {
+            throw ApiException.badRequest("invalid_velocity_ceilings",
+                    "Hourly, daily, and max single payout ceilings must all be strictly positive");
+        }
+        if (maxSinglePayoutPesewas > hourlyCeilingPesewas) {
+            throw ApiException.badRequest("invalid_velocity_ceilings",
+                    "Max single payout ceiling cannot exceed hourly ceiling");
+        }
+        if (hourlyCeilingPesewas > dailyCeilingPesewas) {
+            throw ApiException.badRequest("invalid_velocity_ceilings",
+                    "Hourly ceiling cannot exceed daily ceiling");
+        }
+    }
+
     @Transactional
     public void updateCeilings(long hourlyCeilingPesewas, long dailyCeilingPesewas, long maxSinglePayoutPesewas,
                                boolean autoFreezeOnBreach, String actor) {
+        validateCeilings(hourlyCeilingPesewas, dailyCeilingPesewas, maxSinglePayoutPesewas);
         db.sql("""
                 UPDATE payout_safety_control
                 SET hourly_ceiling_pesewas = :h,

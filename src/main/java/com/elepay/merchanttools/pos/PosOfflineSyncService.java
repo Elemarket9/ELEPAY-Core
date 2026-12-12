@@ -257,8 +257,17 @@ public class PosOfflineSyncService {
             );
         }
 
-        // 4. Apply payments (offline sync is strictly CASH-only; external tenders cannot fabricate OFFLINE: refs)
-        if (payload.payments() != null) {
+        // 4. Apply payments (offline sync is strictly CASH-only; external tenders cannot fabricate OFFLINE: refs).
+        // 0-total (100% discounted/comped) orders with an empty payments list settle directly as PAID.
+        boolean hasPayments = payload.payments() != null && !payload.payments().isEmpty();
+        if (!hasPayments) {
+            if (order.totalPesewas() == 0L) {
+                order = orderService.settleOrderAsPaid(order.id());
+            } else {
+                throw ApiException.badRequest("payment_required",
+                        "Offline orders with a positive total must include at least one payment");
+            }
+        } else {
             for (OfflinePayment payment : payload.payments()) {
                 if (payment == null || payment.tenderType() == null) {
                     throw ApiException.badRequest("invalid_payment", "Offline payment tenderType is required");

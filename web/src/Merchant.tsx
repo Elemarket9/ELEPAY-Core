@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { api, newKey } from "./api";
+import { safeRedirectUrl } from "./Checkout";
 import { formatMoney, parseMoney } from "./money";
 import { BusinessAccounting, CustomersAndLoyalty, FloorPlanView, InventoryAndStock, InvoicesAndQuotes, PayrollAndEmployees, PosRegister } from "./MerchantTools";
 import {
@@ -254,7 +255,7 @@ export function MerchantDashboard() {
             </div>
 
             {tab === "Overview" && <Overview id={merchant.id} custodial={custodial} onNavigate={setTab} />}
-            {tab === "POS Register" && <PosRegister merchant={merchant} />}
+            {tab === "POS Register" && <PosRegister key={merchant.id} merchant={merchant} />}
             {tab === "Orders & Receipts" && <OrdersAndReceipts merchantId={merchant.id} />}
             {tab === "End of Day" && <EndOfDayReconciliation merchantId={merchant.id} />}
             {tab === "Traction" && <TractionReportView merchantId={merchant.id} />}
@@ -1878,7 +1879,12 @@ function Collect({ merchant }: { merchant: MerchantView }) {
     setBusy(true);
     try {
       const r = await api<{ payUrl: string }>(`/v1/merchants/${merchant.id}/checkouts`, { idempotencyKey: newKey(), body: { amount: pesewas } });
-      setLink(r.payUrl);
+      const safe = safeRedirectUrl(r.payUrl);
+      if (!safe) {
+        setMsg("Received an invalid payment link from server.");
+      } else {
+        setLink(safe);
+      }
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     } finally {

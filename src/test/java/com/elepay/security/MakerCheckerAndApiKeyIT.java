@@ -25,6 +25,12 @@ class MakerCheckerAndApiKeyIT extends PostgresTestBase {
     @Autowired
     private JdbcClient db;
 
+    @Autowired
+    private com.elepay.identity.KillSwitchService killSwitchService;
+
+    @Autowired
+    private org.springframework.context.ApplicationContext realContext;
+
     @Test
     void feeScheduleChangeUpdatesMerchantOnApproval() {
         UUID merchantId = UUID.randomUUID();
@@ -116,5 +122,48 @@ class MakerCheckerAndApiKeyIT extends PostgresTestBase {
                 merchantId, "bad-secret-2", List.of("payouts"), "secret", List.of(), "test-user"))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("Secret keys cannot hold withdraw or payouts scopes");
+    }
+
+    @Test
+    void unloadedModuleEnableIsBlockedAtProposeAndRollsBackIfQueuedDirectly() {
+        var emptyCtx = org.mockito.Mockito.mock(org.springframework.context.ApplicationContext.class);
+        org.mockito.Mockito.when(emptyCtx.containsBean(org.mockito.ArgumentMatchers.anyString())).thenReturn(false);
+        killSwitchService.setApplicationContext(emptyCtx);
+        try {
+            assertThatThrownBy(() -> makerChecker.propose(
+                    "MODULE_ENABLE",
+                    "module",
+                    "lending",
+                    null,
+                    Map.of("module", "lending"),
+                    "Attempt to enable unloaded module",
+                    "ops-maker-unloaded"))
+                    .isInstanceOf(ApiException.class)
+                    .satisfies(ex -> assertThat(((ApiException) ex).code()).isEqualTo("module_not_loaded"));
+
+            // Even if a proposal row already exists in PENDING, approval must fail and roll back to PENDING.
+            UUID preQueuedId = UUID.randomUUID();
+            db.sql("""
+                    INSERT INTO maker_checker_proposal (
+                        id, action_type, resource_type, resource_id, merchant_id,
+                        payload, reason, status, proposed_by, proposed_at, expires_at
+                    ) VALUES (
+                        :id, 'MODULE_ENABLE', 'module', 'lending', NULL,
+                        CAST('{"module":"lending"}' AS jsonb), 'Pre-queued unloaded module', 'PENDING',
+                        'ops-maker-prequeued', now(), now() + interval '24 hours'
+                    )""")
+                    .param("id", preQueuedId)
+                    .update();
+
+            assertThatThrownBy(() -> makerChecker.approve(preQueuedId, "ops-checker-prequeued", "try"))
+                    .isInstanceOf(ApiException.class)
+                    .satisfies(ex -> assertThat(((ApiException) ex).code()).isEqualTo("module_not_loaded"));
+
+            var reloaded = makerChecker.getProposal(preQueuedId);
+            assertThat(reloaded.status()).isEqualTo("PENDING");
+            assertThat(reloaded.reviewedBy()).isNull();
+        } finally {
+            killSwitchService.setApplicationContext(realContext);
+        }
     }
 }

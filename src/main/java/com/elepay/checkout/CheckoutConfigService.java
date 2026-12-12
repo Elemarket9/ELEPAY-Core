@@ -28,6 +28,12 @@ public class CheckoutConfigService {
 
     private final JdbcClient db;
     private final Audit audit;
+    private final int defaultWalletBps;
+    private final long defaultWalletFixed;
+    private final int defaultMomoBps;
+    private final long defaultMomoFixed;
+    private final int defaultCardBps;
+    private final long defaultCardFixed;
 
     public CheckoutConfigService(
             JdbcClient db,
@@ -41,6 +47,12 @@ public class CheckoutConfigService {
     ) {
         this.db = db;
         this.audit = audit;
+        this.defaultWalletBps = defaultWalletBps;
+        this.defaultWalletFixed = defaultWalletFixed;
+        this.defaultMomoBps = defaultMomoBps;
+        this.defaultMomoFixed = defaultMomoFixed;
+        this.defaultCardBps = defaultCardBps;
+        this.defaultCardFixed = defaultCardFixed;
     }
 
     public record ConfigEntry(
@@ -96,16 +108,16 @@ public class CheckoutConfigService {
 
         switch (method.toLowerCase(Locale.ROOT)) {
             case "wallet" -> {
-                bps = getIntConfig(KEY_FEE_WALLET_BPS, 0);
-                fixed = getLongConfig(KEY_FEE_WALLET_FIXED, 0L);
+                bps = getIntConfig(KEY_FEE_WALLET_BPS, defaultWalletBps);
+                fixed = getLongConfig(KEY_FEE_WALLET_FIXED, defaultWalletFixed);
             }
             case "momo" -> {
-                bps = getIntConfig(KEY_FEE_MOMO_BPS, 0);
-                fixed = getLongConfig(KEY_FEE_MOMO_FIXED, 0L);
+                bps = getIntConfig(KEY_FEE_MOMO_BPS, defaultMomoBps);
+                fixed = getLongConfig(KEY_FEE_MOMO_FIXED, defaultMomoFixed);
             }
             case "card" -> {
-                bps = getIntConfig(KEY_FEE_CARD_BPS, 0);
-                fixed = getLongConfig(KEY_FEE_CARD_FIXED, 0L);
+                bps = getIntConfig(KEY_FEE_CARD_BPS, defaultCardBps);
+                fixed = getLongConfig(KEY_FEE_CARD_FIXED, defaultCardFixed);
             }
             case "ghqr" -> {
                 bps = getIntConfig("checkout.fee.customer.ghqr_bps", 0);

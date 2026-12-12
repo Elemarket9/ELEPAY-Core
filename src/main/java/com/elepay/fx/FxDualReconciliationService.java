@@ -43,7 +43,8 @@ public class FxDualReconciliationService {
         this.json = json;
     }
 
-    public record DualStatementLine(String reference, String sourceCurrency, long sourceAmount,
+    public record DualStatementLine(@jakarta.validation.constraints.NotBlank String reference,
+                                    String sourceCurrency, long sourceAmount,
                                     String destinationCurrency, long destinationAmount,
                                     long feeAmount, String feeCurrency, String status) {}
 
@@ -100,6 +101,9 @@ public class FxDualReconciliationService {
         String statementFeeCurrency = null;
 
         for (DualStatementLine line : lines) {
+            if (line == null || line.reference() == null || line.reference().isBlank()) {
+                throw ApiException.badRequest("invalid_statement_line", "Statement line reference is required");
+            }
             if (line.sourceAmount() < 0 || line.destinationAmount() < 0 || line.feeAmount() < 0) {
                 throw com.elepay.common.ApiException.badRequest("invalid_statement_line",
                         "Statement amounts and fees must be non-negative");

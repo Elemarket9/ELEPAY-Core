@@ -226,23 +226,26 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
 
         // Verify single-use confirmation token if supplied (Algorithm 038)
         if (confirmationId != null) {
-            record ConfRow(UUID id, UUID sender, UUID recipient, String status, OffsetDateTime expiresAt,
+            record ConfRow(UUID id, UUID sender, String rail, UUID recipient, String status, OffsetDateTime expiresAt,
                            Long amount, String currency) {}
             ConfRow conf = db.sql("""
-                    SELECT id, sender_customer_id, recipient_customer_id, status, expires_at, amount, currency
+                    SELECT id, sender_customer_id, rail, recipient_customer_id, status, expires_at, amount, currency
                     FROM recipient_confirmation WHERE id = :id FOR UPDATE""")
                     .param("id", confirmationId)
                     .query((rs, i) -> new ConfRow(
                             rs.getObject(1, UUID.class),
                             rs.getObject(2, UUID.class),
-                            rs.getObject(3, UUID.class),
-                            rs.getString(4),
-                            rs.getObject(5, OffsetDateTime.class),
-                            rs.getObject(6, Long.class),
-                            rs.getString(7)
+                            rs.getString(3),
+                            rs.getObject(4, UUID.class),
+                            rs.getString(5),
+                            rs.getObject(6, OffsetDateTime.class),
+                            rs.getObject(7, Long.class),
+                            rs.getString(8)
                     )).optional().orElseThrow(() -> ApiException.notFound("Recipient confirmation not found"));
 
-            if (!conf.sender().equals(sender) || !conf.recipient().equals(recipient)) {
+            if (!"wallet".equals(conf.rail())
+                    || !java.util.Objects.equals(conf.sender(), sender)
+                    || !java.util.Objects.equals(conf.recipient(), recipient)) {
                 throw ApiException.conflict("confirmation_mismatch", "Confirmation does not match sender and recipient");
             }
             if (!"active".equals(conf.status())) {

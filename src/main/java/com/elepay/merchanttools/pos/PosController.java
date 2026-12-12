@@ -523,6 +523,10 @@ public class PosController {
             throw ApiException.badRequest("tender_required", "Tender type is required");
         }
         tenderPolicy.require(req.tenderType());
+        if (req.tenderType() == TenderType.CASH && order.terminalId() != null
+                && cashierService.getActiveShift(order.terminalId()).isEmpty()) {
+            throw ApiException.conflict("shift_required", "Open a cashier shift on this terminal before taking cash");
+        }
         String actor = com.elepay.identity.Actor.current().subject();
         return idempotency.execute("pos-tender:" + order.merchantId() + ":" + orderId, key, req,
                 PosOrderService.TenderResult.class,

@@ -1185,6 +1185,8 @@ public class ReconciliationService {
         }
     }
 
+    public record SuspenseRejectRequest(String reason) {}
+
     @PostMapping("/suspense/propose")
     @Transactional
     public SuspenseItem proposeClearing(@Valid @RequestBody SuspenseProposalRequest request) {
@@ -1192,14 +1194,33 @@ public class ReconciliationService {
         actor.requireFinance();
         validateSuspenseTargetAccount(request.targetAccount());
 
-        var itemOpt = db.sql("SELECT id, status FROM suspense_item WHERE id = :id FOR UPDATE")
-                .param("id", request.id()).query((rs, i) -> Map.of("id", rs.getObject(1, UUID.class), "status", rs.getString(2)))
+        var itemOpt = db.sql("SELECT id, status, currency FROM suspense_item WHERE id = :id FOR UPDATE")
+                .param("id", request.id())
+                .query((rs, i) -> Map.of(
+                        "id", rs.getObject(1, UUID.class),
+                        "status", rs.getString(2),
+                        "currency", rs.getString(3) != null ? rs.getString(3) : Ledger.GHS))
                 .optional();
         if (itemOpt.isEmpty()) {
             throw ApiException.notFound("Suspense item not found");
         }
         if (!"OPEN".equalsIgnoreCase((String) itemOpt.get().get("status"))) {
             throw ApiException.conflict("suspense_not_open", "Suspense item is already proposed or cleared");
+        }
+
+        String targetAccount = request.targetAccount().trim();
+        String itemCurrency = normalizeCurrency((String) itemOpt.get().get("currency"));
+        Optional<String> accountCurrency = db.sql("SELECT UPPER(currency) FROM ledger_account WHERE code = :code")
+                .param("code", targetAccount)
+                .query(String.class)
+                .optional();
+        if (accountCurrency.isEmpty()) {
+            throw ApiException.badRequest("unknown_account", "Target ledger account does not exist: " + targetAccount);
+        }
+        if (!itemCurrency.equalsIgnoreCase(accountCurrency.get())) {
+            throw ApiException.badRequest("currency_mismatch",
+                    "Target ledger account currency (" + accountCurrency.get()
+                            + ") does not match suspense item currency (" + itemCurrency + ")");
         }
 
         UUID actorUuid = resolveActorUuid(actor.subject());
@@ -1209,12 +1230,49 @@ public class ReconciliationService {
                     proposed_target_account = :target
                 WHERE id = :id""")
                 .param("by", actorUuid).param("action", request.action())
-                .param("target", request.targetAccount().trim()).param("id", request.id()).update();
+                .param("target", targetAccount).param("id", request.id()).update();
 
         audit.record(actor.subject(), "suspense.proposed", "suspense:" + request.id(),
-                Map.of("action", request.action(), "targetAccount", request.targetAccount().trim()));
+                Map.of("action", request.action(), "targetAccount", targetAccount));
 
         return getSuspenseItem(request.id());
+    }
+
+    @PostMapping("/suspense/{id}/reject")
+    @Transactional
+    public SuspenseItem rejectClearing(
+            @PathVariable UUID id,
+            @RequestBody(required = false) SuspenseRejectRequest request) {
+        Actor actor = Actor.current();
+        actor.requireFinance();
+
+        var itemOpt = db.sql("SELECT id, status, proposed_target_account FROM suspense_item WHERE id = :id FOR UPDATE")
+                .param("id", id)
+                .query((rs, i) -> Map.of(
+                        "id", rs.getObject(1, UUID.class),
+                        "status", rs.getString(2),
+                        "target", rs.getString(3) != null ? rs.getString(3) : ""))
+                .optional();
+        if (itemOpt.isEmpty()) {
+            throw ApiException.notFound("Suspense item not found");
+        }
+        if (!"PROPOSED".equalsIgnoreCase((String) itemOpt.get().get("status"))) {
+            throw ApiException.conflict("suspense_not_proposed", "Suspense item is not proposed for clearing");
+        }
+
+        db.sql("""
+                UPDATE suspense_item
+                SET status = 'OPEN', proposed_by = NULL, proposed_action = NULL, proposed_target_account = NULL
+                WHERE id = :id""")
+                .param("id", id).update();
+
+        String reason = (request != null && request.reason() != null && !request.reason().isBlank())
+                ? request.reason().strip()
+                : "Proposal rejected";
+        audit.record(actor.subject(), "suspense.rejected", "suspense:" + id,
+                Map.of("previousTargetAccount", String.valueOf(itemOpt.get().get("target")), "reason", reason));
+
+        return getSuspenseItem(id);
     }
 
     @PostMapping("/suspense/{id}/approve")

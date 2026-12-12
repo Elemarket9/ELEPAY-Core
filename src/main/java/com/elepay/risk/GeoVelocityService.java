@@ -20,11 +20,24 @@ public class GeoVelocityService {
     private static final double EARTH_RADIUS_KM = 6371.0;
     private static final double MAX_COMMERCIAL_SPEED_KMH = 850.0;
     private static final double MAX_DOMESTIC_GROUND_SPEED_KMH = 150.0;
+    public static final double DEFAULT_MAX_ACCURACY_RADIUS_METERS = 50_000.0;
 
     private final JdbcClient db;
+    private final double maxAccuracyRadiusMeters;
 
     public GeoVelocityService(JdbcClient db) {
+        this(db, DEFAULT_MAX_ACCURACY_RADIUS_METERS);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public GeoVelocityService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.geo.max-accuracy-radius-meters:50000.0}")
+            double maxAccuracyRadiusMeters) {
         this.db = db;
+        this.maxAccuracyRadiusMeters = Double.isFinite(maxAccuracyRadiusMeters) && maxAccuracyRadiusMeters > 0.0
+                ? maxAccuracyRadiusMeters
+                : DEFAULT_MAX_ACCURACY_RADIUS_METERS;
     }
 
     public record GeoLocation(
@@ -161,9 +174,9 @@ public class GeoVelocityService {
                 currentLocation.latitude(), currentLocation.longitude()
         );
 
-        // Adjust for accuracy radius (subtract conservative radius in km)
-        double acc1 = prev.accuracyRadiusMeters() != null ? prev.accuracyRadiusMeters() / 1000.0 : 0.0;
-        double acc2 = currentLocation.accuracyRadiusMeters() != null ? currentLocation.accuracyRadiusMeters() / 1000.0 : 0.0;
+        // Adjust for accuracy radius (subtract conservative radius in km, capped to prevent bypass)
+        double acc1 = clampAccuracyMeters(prev.accuracyRadiusMeters(), maxAccuracyRadiusMeters) / 1000.0;
+        double acc2 = clampAccuracyMeters(currentLocation.accuracyRadiusMeters(), maxAccuracyRadiusMeters) / 1000.0;
         double effectiveDistanceKm = Math.max(0.0, distanceKm - (acc1 + acc2));
 
         long deltaMillis = Duration.between(prev.recordedAt(), now).toMillis();
@@ -295,5 +308,18 @@ public class GeoVelocityService {
                 .param("ip", ipAddress)
                 .param("now", now)
                 .update();
+    }
+
+    static double clampAccuracyMeters(Double accuracyRadiusMeters) {
+        return clampAccuracyMeters(accuracyRadiusMeters, DEFAULT_MAX_ACCURACY_RADIUS_METERS);
+    }
+
+    static double clampAccuracyMeters(Double accuracyRadiusMeters, double maxMeters) {
+        if (accuracyRadiusMeters == null || !Double.isFinite(accuracyRadiusMeters)) {
+            return 0.0;
+        }
+        double effectiveMax = Double.isFinite(maxMeters) && maxMeters > 0.0
+                ? maxMeters : DEFAULT_MAX_ACCURACY_RADIUS_METERS;
+        return Math.max(0.0, Math.min(accuracyRadiusMeters, effectiveMax));
     }
 }

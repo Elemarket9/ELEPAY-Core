@@ -132,6 +132,7 @@ public class MakerCheckerService {
         String normalizedType = actionType.toUpperCase(Locale.ROOT);
         Map<String, Object> rawPayload = payload != null ? payload : Map.of();
         validateProposalPayload(normalizedType, resourceId, merchantId, rawPayload);
+        validateKillSwitchProposal(normalizedType, rawPayload);
         Map<String, Object> enrichedPayload = new LinkedHashMap<>(rawPayload);
         enrichWithProposerIdentity(normalizedType, proposerSubject, enrichedPayload);
         UUID id = UUID.randomUUID();
@@ -207,6 +208,10 @@ public class MakerCheckerService {
             if (handler.supports(approved.actionType())) handler.execute(approved);
         }
 
+        // Execute kill-switch mutation inside the transaction so validation or custody failures roll back
+        // the APPROVED status cleanly. KillSwitchService itself defers Redis unfreeze/enable writes until afterCommit.
+        applyKillSwitchMutation(approved, approverSubject);
+
         if (audit != null) {
             audit.record(approverSubject, "maker_checker.approved",
                     "proposal:" + proposalId,
@@ -215,9 +220,33 @@ public class MakerCheckerService {
                             "checker", approverSubject));
         }
 
-        runAfterCommit(() -> applyKillSwitchMutation(approved, approverSubject));
-
         return getProposal(proposalId);
+    }
+
+    private void validateKillSwitchProposal(String actionType, Map<String, Object> payload) {
+        if (killSwitchService == null || payload == null) return;
+        if ("MODULE_ENABLE".equals(actionType)) {
+            requireModuleCanBeEnabled(String.valueOf(payload.get("module")));
+        } else if ("KILL_SWITCH_CHANGE".equals(actionType)) {
+            Object target = payload.get("target");
+            Object frozenObj = payload.get("frozen");
+            boolean frozen = frozenObj instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(frozenObj));
+            if ("module".equalsIgnoreCase(String.valueOf(target)) && !frozen) {
+                requireModuleCanBeEnabled(String.valueOf(payload.get("module")));
+            }
+        }
+    }
+
+    private void requireModuleCanBeEnabled(String moduleKey) {
+        if (killSwitchService == null) return;
+        if (killSwitchService.isLockedOffByCustody(moduleKey)) {
+            throw ApiException.conflict(com.elepay.common.PaymentCustody.ERROR_CODE,
+                    "Module '" + moduleKey + "' moves or holds customer funds and cannot be enabled in a non-custodial deployment");
+        }
+        if (!killSwitchService.isModuleLoadedForKillSwitch(moduleKey)) {
+            throw ApiException.conflict("module_not_loaded",
+                    "Module '" + moduleKey + "' is not loaded in this deployment's application context and cannot be enabled at runtime");
+        }
     }
 
     private void applyKillSwitchMutation(Proposal approved, String approverSubject) {
@@ -231,28 +260,20 @@ public class MakerCheckerService {
             } else if ("merchant".equalsIgnoreCase(String.valueOf(target)) && approved.merchantId() != null) {
                 killSwitchService.setMerchantFrozen(approved.merchantId(), frozen, approved.reason(), approverSubject);
             } else if ("module".equalsIgnoreCase(String.valueOf(target))) {
-                killSwitchService.setModuleEnabled(String.valueOf(approved.payload().get("module")), !frozen,
+                String moduleKey = String.valueOf(approved.payload().get("module"));
+                if (!frozen) {
+                    requireModuleCanBeEnabled(moduleKey);
+                }
+                killSwitchService.setModuleEnabled(moduleKey, !frozen,
                         approved.reason(), approverSubject);
             }
         } else if ("MERCHANT_UNFREEZE".equals(approved.actionType()) && approved.merchantId() != null) {
             killSwitchService.setMerchantFrozen(approved.merchantId(), false, approved.reason(), approverSubject);
         } else if ("MODULE_ENABLE".equals(approved.actionType())) {
-            killSwitchService.setModuleEnabled(String.valueOf(approved.payload().get("module")), true,
+            String moduleKey = String.valueOf(approved.payload().get("module"));
+            requireModuleCanBeEnabled(moduleKey);
+            killSwitchService.setModuleEnabled(moduleKey, true,
                     approved.reason(), approverSubject);
-        }
-    }
-
-    private static void runAfterCommit(Runnable action) {
-        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            action.run();
-                        }
-                    });
-        } else {
-            action.run();
         }
     }
 

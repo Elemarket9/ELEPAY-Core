@@ -37,7 +37,7 @@ public class Stage1KillSwitchFilter extends OncePerRequestFilter {
             response.getWriter().write("{\"code\":\"invalid_path\",\"detail\":\"The request path is not allowed\",\"message\":\"The request path is not allowed\",\"status\":400}");
             return;
         }
-        String disabledModule = killSwitchService.resolveDisabledModuleForPath(path);
+        String disabledModule = killSwitchService.resolveDisabledModuleForPath(request.getMethod(), path);
         if (disabledModule != null
                 && !("DELETE".equalsIgnoreCase(request.getMethod()) && path.startsWith("/v1/rails/card/tokens/"))) {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);

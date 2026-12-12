@@ -207,6 +207,7 @@ export function PosTerminalBar({
     setBusy(true);
     try {
       const cashier = await api<PosCashier>("/v1/pos/cashiers/auth", {
+        preserveAuthOn401: true,
         body: {
           merchantId,
           badgeNumber: cashierBadge.trim(),

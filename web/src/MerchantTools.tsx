@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, newKey } from "./api";
 import { formatMoney, parseMoney } from "./money";
 import {
@@ -222,7 +222,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [cart, setCart] = useState<PosCartLine[]>([]);
-  const [orderType, setOrderType] = useState<OrderType>("RETAIL");
+  const [orderType, setOrderType] = useState<OrderType>("STANDARD");
   const [tableId, setTableId] = useState<string>("");
   const [discount, setDiscount] = useState("");
   const [discountReason, setDiscountReason] = useState("");
@@ -340,7 +340,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   }
 
   async function sendToKitchen(targetOrder: PosOrder) {
-    if (orderType === "RETAIL") return;
+    if (orderType === "STANDARD") return;
     setError(null);
     try {
       const selectedTable = tables.find((t) => t.id === tableId);
@@ -912,7 +912,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
                   Order <strong className="mono">{order.orderNumber}</strong> ({order.status})
                 </span>
                 <div className="flex-row" style={{ gap: "0.4rem" }}>
-                  {orderType !== "RETAIL" && !kdsTicket && (
+                  {orderType !== "STANDARD" && !kdsTicket && (
                     <button
                       type="button"
                       className="secondary small"
@@ -1033,7 +1033,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
               <button type="button" className="secondary small" style={{ margin: 0 }} disabled={busy} onClick={() => void holdCurrentCart()}>
                 Hold Cart
               </button>
-              {orderType !== "RETAIL" && (
+              {orderType !== "STANDARD" && (
                 <button
                   type="button"
                   className="secondary small"
@@ -1249,9 +1249,12 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
   const [payment, setPayment] = useState<{ invoice: Invoice; amount: string; method: "CASH" | "BANK" | "MOMO" } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const paymentKeyRef = useRef<{ sig: string; key: string } | null>(null);
 
   async function create(e: React.FormEvent) {
-    e.preventDefault(); setError(null);
+    e.preventDefault();
+    if (busy) return;
+    setError(null);
     const items = [];
     for (const l of lines) {
       const price = money(l.price), qty = Number(l.quantity), tax = Number(l.tax);
@@ -1268,17 +1271,33 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
   }
 
   async function convert(q: Quote) {
+    if (busy) return;
     setError(null);
+    setBusy(true);
     try { await api(`/v1/invoicing/quotes/${q.id}/convert`, { body: {} }); await Promise.all([reloadInvoices(), reloadQuotes()]); }
     catch (err) { setError(message(err)); }
+    finally { setBusy(false); }
   }
 
   async function recordPayment(e: React.FormEvent) {
-    e.preventDefault(); if (!payment) return; setError(null);
+    e.preventDefault(); if (!payment || busy) return; setError(null);
     const amount = money(payment.amount);
     if (!amount) { setError("Enter the amount received"); return; }
-    try { await api(`/v1/invoicing/invoices/${payment.invoice.id}/payments`, { body: { amountPesewas: amount, method: payment.method } }); setPayment(null); await reloadInvoices(); }
-    catch (err) { setError(message(err)); }
+    const sig = `${payment.invoice.id}:${amount}:${payment.method}`;
+    if (paymentKeyRef.current?.sig !== sig) {
+      paymentKeyRef.current = { sig, key: newKey() };
+    }
+    setBusy(true);
+    try {
+      await api(`/v1/invoicing/invoices/${payment.invoice.id}/payments`, {
+        body: { amountPesewas: amount, method: payment.method },
+        idempotencyKey: paymentKeyRef.current.key,
+      });
+      paymentKeyRef.current = null;
+      setPayment(null);
+      await reloadInvoices();
+    } catch (err) { setError(message(err)); }
+    finally { setBusy(false); }
   }
 
   const statusTag = (s: string) => s === "PAID" ? "active" : s === "PARTIALLY_PAID" || s === "ISSUED" || s === "DRAFT" ? "pending" : s === "CONVERTED" ? "info" : "failed";
@@ -1323,7 +1342,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
               <td className="mono">{inv.invoiceNumber}</td><td>{inv.customerName}</td><td className="small">{inv.dueDate}</td>
               <td>{formatMoney(inv.totalPesewas)}</td><td>{formatMoney(inv.paidAmountPesewas)}</td>
               <td><span className={`tag ${statusTag(inv.status)}`}>{inv.status.replace("_", " ").toLowerCase()}</span></td>
-              <td>{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" onClick={() => setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" })}>Record payment</button>}</td>
+              <td>{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" disabled={busy} onClick={() => { paymentKeyRef.current = null; setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" }); }}>Record payment</button>}</td>
             </tr>))}</tbody>
         </table>
       )}
@@ -1334,8 +1353,8 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
           <label>Amount (GH₵)<input inputMode="decimal" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
           <label>Received by<select value={payment.method} onChange={(e) => setPayment({ ...payment, method: e.target.value as "CASH" | "BANK" | "MOMO" })}>
             <option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="MOMO">Mobile money</option></select></label>
-          <button type="submit">Save payment</button>
-          <button type="button" className="secondary" onClick={() => setPayment(null)}>Cancel</button>
+          <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save payment"}</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => { paymentKeyRef.current = null; setPayment(null); }}>Cancel</button>
         </form>
       )}
       <h3>Quotes</h3>
@@ -1346,7 +1365,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
             <tr key={q.id}>
               <td className="mono">{q.quoteNumber}</td><td>{q.customerName}</td><td className="small">{q.expiryDate}</td>
               <td>{formatMoney(q.totalPesewas)}</td><td><span className={`tag ${statusTag(q.status)}`}>{q.status.toLowerCase()}</span></td>
-              <td>{!q.convertedInvoiceId && q.status !== "CONVERTED" && <button className="secondary small" onClick={() => void convert(q)}>Turn into invoice</button>}</td>
+              <td>{!q.convertedInvoiceId && q.status !== "CONVERTED" && <button className="secondary small" disabled={busy} onClick={() => void convert(q)}>Turn into invoice</button>}</td>
             </tr>))}</tbody>
         </table>
       )}
@@ -1367,31 +1386,43 @@ export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const actionKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const shown = customers.filter((c) => `${c.fullName} ${c.phone} ${c.customerCode}`.toLowerCase().includes(search.toLowerCase()));
 
   async function add(e: React.FormEvent) {
-    e.preventDefault(); setError(null);
+    e.preventDefault(); if (busy) return; setError(null);
+    setBusy(true);
     try { await api("/v1/customers", { body: { merchantId, fullName: form.name, phone: form.phone, email: form.email || null, address: null } });
       setForm({ name: "", phone: "", email: "" }); setAdding(false); await reload(); }
     catch (err) { setError(message(err)); }
+    finally { setBusy(false); }
   }
 
   async function act(e: React.FormEvent) {
-    e.preventDefault(); if (!action) return; setError(null); setNotice(null);
+    e.preventDefault(); if (!action || busy) return; setError(null); setNotice(null);
+    const sig = `${action.customer.id}:${action.kind}:${action.value.trim()}`;
+    if (actionKeyRef.current?.sig !== sig) {
+      actionKeyRef.current = { sig, key: newKey() };
+    }
+    const idempotencyKey = actionKeyRef.current.key;
+    setBusy(true);
     try {
       if (action.kind === "purchase") {
         const amount = money(action.value);
         if (!amount) { setError("Enter the purchase amount"); return; }
-        const r = await api<{ pointsDelta: number; newPointsBalance: number }>(`/v1/customers/${action.customer.id}/purchases`, { body: { amountPesewas: amount }, idempotencyKey: newKey() });
+        const r = await api<{ pointsDelta: number; newPointsBalance: number }>(`/v1/customers/${action.customer.id}/purchases`, { body: { amountPesewas: amount }, idempotencyKey });
         setNotice(`${action.customer.fullName} earned ${r.pointsDelta} points (now ${r.newPointsBalance}).`);
       } else {
         const points = Number(action.value);
         if (!Number.isInteger(points) || points <= 0) { setError("Enter whole points to redeem"); return; }
-        const r = await api<{ newPointsBalance: number; monetaryEquivalentPesewas: number }>(`/v1/customers/${action.customer.id}/redeem`, { body: { points }, idempotencyKey: newKey() });
+        const r = await api<{ newPointsBalance: number; monetaryEquivalentPesewas: number }>(`/v1/customers/${action.customer.id}/redeem`, { body: { points }, idempotencyKey });
         setNotice(`Redeemed ${points} points (worth ${formatMoney(r.monetaryEquivalentPesewas)} off). ${r.newPointsBalance} points left.`);
       }
+      actionKeyRef.current = null;
       setAction(null); await reload();
     } catch (err) { setError(message(err)); }
+    finally { setBusy(false); }
   }
 
   return (
@@ -1411,7 +1442,7 @@ export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
             <label>Phone<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required placeholder="024 000 0000" /></label>
             <label>Email<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
           </div>
-          <button type="submit">Save customer</button>
+          <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save customer"}</button>
         </form>
       )}
       <input placeholder="Search by name or phone" value={search} onChange={(e) => setSearch(e.target.value)} style={{ margin: ".8rem 0" }} />
@@ -1424,8 +1455,8 @@ export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
               <td>{formatMoney(c.totalSpendPesewas)}</td><td>{c.transactionCount}</td>
               <td><span className="tag info">{c.loyaltyTier.toLowerCase()}</span></td><td>{c.pointsBalance}</td>
               <td style={{ whiteSpace: "nowrap" }}>
-                <button className="secondary small" onClick={() => setAction({ customer: c, kind: "purchase", value: "" })}>Record purchase</button>
-                <button className="secondary small" disabled={c.pointsBalance <= 0} onClick={() => setAction({ customer: c, kind: "redeem", value: "" })}>Redeem</button>
+                <button className="secondary small" disabled={busy} onClick={() => { actionKeyRef.current = null; setAction({ customer: c, kind: "purchase", value: "" }); }}>Record purchase</button>
+                <button className="secondary small" disabled={busy || c.pointsBalance <= 0} onClick={() => { actionKeyRef.current = null; setAction({ customer: c, kind: "redeem", value: "" }); }}>Redeem</button>
               </td>
             </tr>))}</tbody>
         </table>
@@ -1434,8 +1465,8 @@ export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
         <form className="panel" onSubmit={act} style={{ marginTop: "1rem" }}>
           <h4>{action.kind === "purchase" ? `Purchase by ${action.customer.fullName}` : `Redeem points for ${action.customer.fullName} (${action.customer.pointsBalance} available)`}</h4>
           <label>{action.kind === "purchase" ? "Amount spent (GH₵)" : "Points"}<input inputMode="decimal" value={action.value} onChange={(e) => setAction({ ...action, value: e.target.value })} required /></label>
-          <button type="submit">Save</button>
-          <button type="button" className="secondary" onClick={() => setAction(null)}>Cancel</button>
+          <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => { actionKeyRef.current = null; setAction(null); }}>Cancel</button>
         </form>
       )}
     </div>
@@ -1453,6 +1484,14 @@ interface Payslip { id: string; employeeId: string; employeeName: string; grossP
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
+export function formatPayrollPayoutError(submittedBatchRef: string | null, errMessage: string): string {
+  if (submittedBatchRef) {
+    return `Payout batch ${submittedBatchRef} was submitted to ELEPAY Payouts, but linking it to this payroll run failed: ${errMessage}. Check the Payouts tab before retrying.`;
+  }
+  return `Staff were not paid: ${errMessage}`;
+}
+
+/** Pays staff through a real ELEPAY payout batch, then links the batch to this payroll. */
 export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
   const [employees, reloadEmployees, empError] = useLoad<Employee[]>(`/v1/payroll/employees/merchant/${merchantId}`, []);
   const [runs, reloadRuns, runError] = useLoad<PayrollRun[]>(`/v1/payroll/runs/merchant/${merchantId}`, []);
@@ -1505,8 +1544,9 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
 
   /** Pays staff through a real ELEPAY payout batch, then links the batch to this payroll. */
   async function payStaff() {
-    if (!open) return;
+    if (!open || busy) return;
     setError(null); setNotice(null); setBusy(true);
+    let submittedBatchRef: string | null = null;
     try {
       const items = slips.map((s) => {
         const emp = byId.get(s.employeeId);
@@ -1518,10 +1558,11 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
       });
       const batch = await api<{ reference: string }>(`/v1/merchants/${merchantId}/payout-batches`, {
         body: { items, description: `Payroll ${MONTHS[open.periodMonth - 1]} ${open.periodYear}` }, idempotencyKey: `payroll-run-${open.id}` });
+      submittedBatchRef = batch.reference;
       await api(`/v1/payroll/runs/${open.id}/payout`, { body: { payoutBatchReference: batch.reference } });
       setNotice(`Payroll sent to ELEPAY Payouts as batch ${batch.reference}. Track each payment in the Payouts tab.`);
       await reloadRuns(); await openRun({ ...open, status: "PAYMENT_SUBMITTED" });
-    } catch (err) { setError(`Staff were not paid: ${message(err)}`); } finally { setBusy(false); }
+    } catch (err) { setError(formatPayrollPayoutError(submittedBatchRef, message(err))); } finally { setBusy(false); }
   }
 
   const label = (s: string) => ({ DRAFT: "draft", SUBMITTED: "awaiting approval", APPROVED: "approved, not paid", PAYMENT_SUBMITTED: "sent to payouts" } as Record<string, string>)[s] ?? s.toLowerCase();

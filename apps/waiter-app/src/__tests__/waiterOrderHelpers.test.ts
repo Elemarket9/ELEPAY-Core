@@ -7,6 +7,7 @@ import {
   canAddToTable,
   canSelectTable,
   formatTableButtonLabel,
+  isTerminalWaiterSubmitError,
   normalizeStoredDraft,
   normalizeWaiterCourse,
 } from "../waiterOrderHelpers";
@@ -200,5 +201,23 @@ describe("waiterOrderHelpers", () => {
     expect(recovered.items[0].course).toBe("MAIN");
     expect(TERMINAL_WAITER_SUBMIT_ERROR_CODES.has("order_not_modifiable")).toBe(true);
     expect(TERMINAL_WAITER_SUBMIT_ERROR_CODES.has("invalid_course")).toBe(true);
+  });
+
+  it("treats not_found, forbidden, kds_ticket_failed, and non-retryable 4xx errors as terminal (MOB-1)", () => {
+    expect(TERMINAL_WAITER_SUBMIT_ERROR_CODES.has("not_found")).toBe(true);
+    expect(TERMINAL_WAITER_SUBMIT_ERROR_CODES.has("forbidden")).toBe(true);
+    expect(TERMINAL_WAITER_SUBMIT_ERROR_CODES.has("kds_ticket_failed")).toBe(true);
+    expect(TERMINAL_WAITER_SUBMIT_ERROR_CODES.has("idempotency_conflict")).toBe(true);
+
+    expect(isTerminalWaiterSubmitError(404, "not_found")).toBe(true);
+    expect(isTerminalWaiterSubmitError(403, "forbidden")).toBe(true);
+    expect(isTerminalWaiterSubmitError(409, "kds_ticket_failed")).toBe(true);
+    expect(isTerminalWaiterSubmitError(422, "custom_validation_error")).toBe(true);
+
+    // Auth expiry, timeout, rate limit, and 5xx remain retryable
+    expect(isTerminalWaiterSubmitError(401, "unauthorized")).toBe(false);
+    expect(isTerminalWaiterSubmitError(408, "timeout")).toBe(false);
+    expect(isTerminalWaiterSubmitError(429, "rate_limited")).toBe(false);
+    expect(isTerminalWaiterSubmitError(503, "unavailable")).toBe(false);
   });
 });

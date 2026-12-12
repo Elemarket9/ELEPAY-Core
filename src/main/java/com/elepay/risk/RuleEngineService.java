@@ -24,15 +24,30 @@ public class RuleEngineService {
 
     private final JdbcClient db;
     private final ObjectMapper objectMapper;
+    private final int geoVpnScore;
+    private final int simAgingScore;
+    private final int simUnavailableScore;
 
     public RuleEngineService(JdbcClient db) {
-        this(db, new ObjectMapper());
+        this(db, new ObjectMapper(), 25, 20, 15);
+    }
+
+    public RuleEngineService(JdbcClient db, ObjectMapper objectMapper) {
+        this(db, objectMapper, 25, 20, 15);
     }
 
     @Autowired
-    public RuleEngineService(JdbcClient db, @Autowired(required = false) ObjectMapper objectMapper) {
+    public RuleEngineService(
+            JdbcClient db,
+            @Autowired(required = false) ObjectMapper objectMapper,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.rules.geo-vpn-score:25}") int geoVpnScore,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.rules.sim-aging-score:20}") int simAgingScore,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.rules.sim-unavailable-score:15}") int simUnavailableScore) {
         this.db = db;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.geoVpnScore = Math.max(0, geoVpnScore);
+        this.simAgingScore = Math.max(0, simAgingScore);
+        this.simUnavailableScore = Math.max(0, simUnavailableScore);
     }
 
     public record RiskContext(
@@ -117,19 +132,30 @@ public class RuleEngineService {
             worstDecision = elevate(worstDecision, RiskDecision.REJECT);
         }
 
-        // Rule 3: Geo-velocity Impossible Travel
+        // Rule 3: Geo-velocity Impossible Travel / VPN Shift Anomaly
         boolean impossibleTravel = context.geoResult() != null && context.geoResult().impossibleTravel();
+        boolean geoElevated = context.geoResult() != null
+                && context.geoResult().decision() != null
+                && context.geoResult().decision() != RiskDecision.ALLOW;
+        boolean geoTriggered = impossibleTravel || geoElevated;
         treeTrace.add(new DecisionTreeNode(
                 "Check_GeoVelocity",
-                "geoResult.impossibleTravel == true",
-                impossibleTravel,
-                impossibleTravel ? "Add score +35, REJECT" : "Pass"
+                "geoResult.impossibleTravel == true or geoResult.decision != ALLOW",
+                geoTriggered,
+                impossibleTravel ? "Add score +35, REJECT"
+                        : (geoElevated ? "Add score +25, apply geo decision (" + context.geoResult().decision() + ")" : "Pass")
         ));
         if (impossibleTravel) {
             hits.add(new RuleHit("RULE_GEO_003", "Impossible Travel Speed Anomaly", ENGINE_VERSION, 35, RiskDecision.REJECT,
                     context.geoResult().explanation()));
             totalScore += 35;
             worstDecision = elevate(worstDecision, RiskDecision.REJECT);
+        } else if (geoElevated) {
+            RiskDecision geoDec = context.geoResult().decision();
+            hits.add(new RuleHit("RULE_GEO_003", "Geo-Velocity Anomaly (VPN/Proxy Shift)", ENGINE_VERSION, geoVpnScore, geoDec,
+                    context.geoResult().explanation()));
+            totalScore += geoVpnScore;
+            worstDecision = elevate(worstDecision, geoDec);
         }
 
         // Rule 4: Device Compromise (Emulator or Rooted)
@@ -148,20 +174,36 @@ public class RuleEngineService {
             worstDecision = elevate(worstDecision, RiskDecision.STEP_UP);
         }
 
-        // Rule 5: Recent Telco SIM Swap (< 48h)
+        // Rule 5: Telco SIM Swap (< 48h, aging swap, or signal unavailable)
         boolean recentSimSwap = context.simResult() != null &&
                 context.simResult().status() == SimSwapService.SimSignalStatus.VERIFIED_RECENT_SWAP;
+        boolean simElevated = context.simResult() != null
+                && context.simResult().decision() != null
+                && context.simResult().decision() != RiskDecision.ALLOW;
+        boolean simTriggered = recentSimSwap || simElevated;
         treeTrace.add(new DecisionTreeNode(
                 "Check_Sim_Swap",
-                "simResult.status == VERIFIED_RECENT_SWAP",
-                recentSimSwap,
-                recentSimSwap ? "Add score +35, apply SIM decision" : "Pass"
+                "simResult.status == VERIFIED_RECENT_SWAP or simResult.decision != ALLOW",
+                simTriggered,
+                recentSimSwap ? "Add score +35, apply SIM decision"
+                        : (simElevated ? "Apply SIM decision (" + context.simResult().decision() + ")" : "Pass")
         ));
         if (recentSimSwap) {
             RiskDecision simDec = context.simResult().decision();
             hits.add(new RuleHit("RULE_SIM_005", "Recent IMSI SIM Swap Alert", ENGINE_VERSION, 35, simDec,
                     context.simResult().explanation()));
             totalScore += 35;
+            worstDecision = elevate(worstDecision, simDec);
+        } else if (simElevated) {
+            RiskDecision simDec = context.simResult().decision();
+            int simScore = context.simResult().status() == SimSwapService.SimSignalStatus.VERIFIED_AGING_SWAP
+                    ? simAgingScore : simUnavailableScore;
+            String simRuleName = context.simResult().status() == SimSwapService.SimSignalStatus.SIGNAL_UNAVAILABLE
+                    ? "Telco SIM Signal Unavailable"
+                    : "Aging IMSI SIM Swap Alert";
+            hits.add(new RuleHit("RULE_SIM_005", simRuleName, ENGINE_VERSION, simScore, simDec,
+                    context.simResult().explanation()));
+            totalScore += simScore;
             worstDecision = elevate(worstDecision, simDec);
         }
 

@@ -77,4 +77,24 @@ class SecurityKeyServiceUnitTest {
                 .anySatisfy(p -> assertThat(p).contains("not on the relying-party domain"))
                 .anySatisfy(p -> assertThat(p).contains("must not contain a path"));
     }
+
+    @Test
+    void selfResetEmailMatchCoversSubjectAndJwtEmailClaims() {
+        assertThat(SecurityKeyService.isSameOperatorEmail("admin@elepay.gh", "ADMIN@elepay.gh")).isTrue();
+        assertThat(SecurityKeyService.isSameOperatorEmail("admin@elepay.gh", "other@elepay.gh")).isFalse();
+
+        try {
+            var oidcJwt = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("tok")
+                    .header("alg", "RS256")
+                    .subject("oidc-sub-uuid-1234")
+                    .claim("email", "Admin@Elepay.GH")
+                    .build();
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                    new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(oidcJwt, List.of()));
+            assertThat(SecurityKeyService.isSameOperatorEmail("admin@elepay.gh", "oidc-sub-uuid-1234")).isTrue();
+            assertThat(SecurityKeyService.isSameOperatorEmail("someone-else@elepay.gh", "oidc-sub-uuid-1234")).isFalse();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
 }

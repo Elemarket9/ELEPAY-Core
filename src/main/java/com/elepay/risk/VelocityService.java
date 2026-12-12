@@ -17,9 +17,19 @@ import java.util.UUID;
 public class VelocityService {
 
     private final JdbcClient db;
+    private final String defaultCurrency;
 
     public VelocityService(JdbcClient db) {
+        this(db, "GHS");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public VelocityService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.velocity.default-currency:GHS}") String defaultCurrency) {
         this.db = db;
+        this.defaultCurrency = (defaultCurrency == null || defaultCurrency.isBlank())
+                ? "GHS" : defaultCurrency.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     public record VelocityLimit(
@@ -79,7 +89,7 @@ public class VelocityService {
 
     @Transactional(readOnly = true)
     public VelocityStats getStats(String entityType, String entityId, OffsetDateTime now) {
-        return getStats(entityType, entityId, "GHS", now);
+        return getStats(entityType, entityId, defaultCurrency, now);
     }
 
     @Transactional(readOnly = true)
@@ -87,7 +97,7 @@ public class VelocityService {
         OffsetDateTime t1h = now.minusHours(1);
         OffsetDateTime t24h = now.minusHours(24);
         OffsetDateTime t7d = now.minusDays(7);
-        String cur = (currency == null || currency.isBlank()) ? "GHS" : currency;
+        String cur = normalizeCurrency(currency);
 
         String sql = """
             SELECT
@@ -125,7 +135,11 @@ public class VelocityService {
 
     @Transactional
     public VelocityCheckResult checkAndRecord(VelocityEvent event, VelocityLimit limits) {
-        String cur = (event.currency() == null || event.currency().isBlank()) ? "GHS" : event.currency();
+        if (event.amountMinorUnits() <= 0) {
+            throw com.elepay.common.ApiException.badRequest(
+                    "invalid_amount", "Transaction amountMinorUnits must be positive");
+        }
+        String cur = normalizeCurrency(event.currency());
         String lockKey = event.entityType() + ":" + event.entityId() + ":" + cur;
         db.sql("SELECT pg_advisory_xact_lock(hashtext(:lockKey))")
                 .param("lockKey", lockKey)
@@ -159,8 +173,10 @@ public class VelocityService {
             return new VelocityCheckResult(false, "Exceeded 7-day cumulative amount limit (" + limits.maxAmountMinorUnits7d() + ")", stats, limits);
         }
 
-        // Record event
-        recordEvent(event, now);
+        // Record event using the normalized currency so reads and writes always hit the same bucket
+        VelocityEvent normalizedEvent = new VelocityEvent(
+                event.entityType(), event.entityId(), event.amountMinorUnits(), cur, event.eventType());
+        recordEvent(normalizedEvent, now);
 
         VelocityStats updatedStats = new VelocityStats(
                 stats.count1h() + 1,
@@ -176,6 +192,7 @@ public class VelocityService {
 
     @Transactional
     public void recordEvent(VelocityEvent event, OffsetDateTime timestamp) {
+        String cur = normalizeCurrency(event.currency());
         db.sql("""
             INSERT INTO risk_velocity_events (id, entity_type, entity_id, amount_minor_units, currency, event_type, created_at)
             VALUES (:id, :entityType, :entityId, :amount, :currency, :eventType, :createdAt)
@@ -184,9 +201,13 @@ public class VelocityService {
                 .param("entityType", event.entityType())
                 .param("entityId", event.entityId())
                 .param("amount", event.amountMinorUnits())
-                .param("currency", event.currency())
+                .param("currency", cur)
                 .param("eventType", event.eventType())
                 .param("createdAt", timestamp)
                 .update();
+    }
+
+    private String normalizeCurrency(String currency) {
+        return (currency == null || currency.isBlank()) ? defaultCurrency : currency.trim().toUpperCase(java.util.Locale.ROOT);
     }
 }

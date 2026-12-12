@@ -31,7 +31,7 @@ public class PosOrderQueryService {
     private static final int DEFAULT_LIMIT = 50;
     private static final int MAX_LIMIT = 200;
     private static final Set<String> VALID_STATUSES = Set.of("PENDING", "PARTIAL", "PAID", "VOIDED", "OPEN", "ALL");
-    private static final Set<String> VALID_TYPES = Set.of("DINE_IN", "TAKEAWAY", "DELIVERY", "STANDARD", "ALL");
+    private static final Set<String> VALID_TYPES = Set.of("DINE_IN", "TAKEAWAY", "DELIVERY", "STANDARD", "RETAIL", "ALL");
 
     private final JdbcClient db;
 
@@ -133,7 +133,9 @@ public class PosOrderQueryService {
         } else if (normalizedStatus != null) {
             sql.append(" AND o.status = :status");
         }
-        if (normalizedType != null) {
+        if ("STANDARD".equals(normalizedType)) {
+            sql.append(" AND o.order_type IN ('STANDARD', 'RETAIL')");
+        } else if (normalizedType != null) {
             sql.append(" AND o.order_type = :orderType");
         }
         if (since != null) {
@@ -153,7 +155,7 @@ public class PosOrderQueryService {
         if (normalizedStatus != null && !"OPEN".equals(normalizedStatus)) {
             query = query.param("status", normalizedStatus);
         }
-        if (normalizedType != null) {
+        if (normalizedType != null && !"STANDARD".equals(normalizedType)) {
             query = query.param("orderType", normalizedType);
         }
         if (since != null) {

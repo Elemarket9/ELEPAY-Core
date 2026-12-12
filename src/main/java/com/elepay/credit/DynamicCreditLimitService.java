@@ -16,9 +16,19 @@ import org.springframework.transaction.annotation.Transactional;
 public class DynamicCreditLimitService {
 
     private final JdbcClient db;
+    private final long expansionCooldownHours;
 
     public DynamicCreditLimitService(JdbcClient db) {
+        this(db, 24L);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DynamicCreditLimitService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.credit.dynamic-limit.expansion-cooldown-hours:24}")
+            long expansionCooldownHours) {
         this.db = db;
+        this.expansionCooldownHours = Math.max(1L, expansionCooldownHours);
     }
 
     public record CreditLimitProfile(
@@ -110,6 +120,13 @@ public class DynamicCreditLimitService {
         double healthScore = 75.0;
         long policyMaxCeiling = Math.min(hardCeilingPesewas, Math.multiplyExact(profile.baselineLimitPesewas(), 5L));
 
+        boolean recentlyExpanded = locked.lastAdjustedAt() != null
+                && locked.lastAdjustedAt().isAfter(java.time.OffsetDateTime.now().minusHours(expansionCooldownHours))
+                && profile.reason() != null
+                && (profile.reason().startsWith("Expanded limit")
+                    || profile.reason().contains("expansion cooldown active"));
+        boolean preserveLastAdjustedAt = false;
+
         if (hasDelinquencies) {
             // Immediate curtailment down to current utilization or 50% cut
             newLimit = Math.max(profile.utilizationPesewas(), Math.round(currentLimit * 0.50));
@@ -122,13 +139,11 @@ public class DynamicCreditLimitService {
             reason = "Contracted limit by 20% due to elevated refund rate (" + (refundRateBps / 100.0) + "%)";
         } else if (salesTrendRatio >= 1.25) {
             // Cooldown guard: prevent unbounded 1.2^N compounding within 24h of a prior expansion
-            boolean recentlyExpanded = locked.lastAdjustedAt() != null
-                    && locked.lastAdjustedAt().isAfter(java.time.OffsetDateTime.now().minusHours(24))
-                    && profile.reason() != null && profile.reason().startsWith("Expanded limit");
             if (recentlyExpanded) {
                 newLimit = currentLimit;
                 healthScore = 90.0;
                 reason = "Maintained existing limit; expansion cooldown active";
+                preserveLastAdjustedAt = true;
             } else {
                 long expanded = Math.round(currentLimit * 1.20);
                 newLimit = Math.max(profile.utilizationPesewas(), Math.min(policyMaxCeiling, expanded));
@@ -140,20 +155,35 @@ public class DynamicCreditLimitService {
             newLimit = Math.max(profile.utilizationPesewas(), Math.round(currentLimit * 0.85));
             healthScore = 55.0;
             reason = "Decreased limit by 15% reflecting 30%+ sales decline";
+        } else if (recentlyExpanded) {
+            reason = "Maintained existing limit; expansion cooldown active";
+            healthScore = 80.0;
+            preserveLastAdjustedAt = true;
         } else {
             reason = "Maintained existing limit; healthy operations";
             healthScore = 80.0;
         }
 
-        db.sql("""
-            UPDATE dynamic_credit_limit
-            SET current_limit_pesewas = ?,
-                health_score = ?,
-                reason = ?,
-                last_adjusted_at = now()
-            WHERE entity_id = ? AND entity_type = ?
-        """).params(newLimit, BigDecimal.valueOf(healthScore).setScale(2, RoundingMode.HALF_UP), reason, entityId, entityType)
-        .update();
+        if (preserveLastAdjustedAt) {
+            db.sql("""
+                UPDATE dynamic_credit_limit
+                SET current_limit_pesewas = ?,
+                    health_score = ?,
+                    reason = ?
+                WHERE entity_id = ? AND entity_type = ?
+            """).params(newLimit, BigDecimal.valueOf(healthScore).setScale(2, RoundingMode.HALF_UP), reason, entityId, entityType)
+            .update();
+        } else {
+            db.sql("""
+                UPDATE dynamic_credit_limit
+                SET current_limit_pesewas = ?,
+                    health_score = ?,
+                    reason = ?,
+                    last_adjusted_at = now()
+                WHERE entity_id = ? AND entity_type = ?
+            """).params(newLimit, BigDecimal.valueOf(healthScore).setScale(2, RoundingMode.HALF_UP), reason, entityId, entityType)
+            .update();
+        }
 
         return new CreditLimitProfile(profile.id(), entityId, entityType, profile.baselineLimitPesewas(),
                 newLimit, profile.utilizationPesewas(), healthScore, reason);

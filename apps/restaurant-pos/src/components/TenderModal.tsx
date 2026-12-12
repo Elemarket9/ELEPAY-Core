@@ -422,6 +422,12 @@ export function TenderModal({
             (st.status.toLowerCase() === "open" && isTerminalStatusFailed(st.railStatus))
           ) {
             stopPolling();
+            attemptKeyRef.current = null;
+            usedFallbackRef.current = false;
+            setPendingRef(null);
+            setPollStatus(null);
+            setQrPayload(null);
+            setCardPayUrl(null);
             const failedLabel = (st.railStatus || st.status).toLowerCase();
             setError(st.message || `Payment ${failedLabel}.`);
             return;
@@ -828,12 +834,15 @@ export function TenderModal({
 
   async function cancelPending() {
     stopPolling();
+    attemptKeyRef.current = null;
     usedFallbackRef.current = false;
     if (activeOrder) {
       const cancelPath = effectiveSplitKey
         ? `/v1/pos/orders/${activeOrder.id}/digital-checkout/cancel?splitKey=${encodeURIComponent(effectiveSplitKey)}`
         : `/v1/pos/orders/${activeOrder.id}/digital-checkout/cancel`;
-      await client.call(cancelPath, { method: "POST" }).catch(() => {});
+      await client.call(cancelPath, { method: "POST" }).catch((e) => {
+        setError(e instanceof Error ? e.message : String(e));
+      });
     }
     setPendingRef(null);
     setPollStatus(null);

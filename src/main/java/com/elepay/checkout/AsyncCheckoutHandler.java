@@ -93,8 +93,11 @@ class AsyncCheckoutHandler implements IngestionHandler {
                     .toList();
         }
 
+        String idempotencyScope = branchId == null
+                ? "checkout-create:" + merchantId
+                : "checkout-create:" + merchantId + ":branch:" + branchId;
         Checkouts.CheckoutCreated created = tx.execute(s ->
-                idempotency.execute("checkout-create:" + merchantId, record.idempotencyKey(), request,
+                idempotency.execute(idempotencyScope, record.idempotencyKey(), request,
                         Checkouts.CheckoutCreated.class, () -> {
                             var c = checkouts.create(
                                     merchantId,

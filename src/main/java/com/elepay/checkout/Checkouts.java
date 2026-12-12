@@ -106,7 +106,11 @@ class Checkouts {
     public CheckoutCreated create(@PathVariable UUID merchantId, @RequestHeader("Idempotency-Key") String key,
                                   @Valid @RequestBody CreateCheckout request) {
         var a = access.require(merchantId, COLLECT);
-        return idempotency.execute("checkout-create:" + merchantId, key, request, CheckoutCreated.class, () -> {
+        UUID branch = branchFor(a, request.branchId());
+        String idempotencyScope = branch == null
+                ? "checkout-create:" + merchantId
+                : "checkout-create:" + merchantId + ":branch:" + branch;
+        return idempotency.execute(idempotencyScope, key, request, CheckoutCreated.class, () -> {
             List<CheckoutService.AllocationRequest> allocations;
             if (request.allocations() == null || request.allocations().isEmpty()) {
                 if (request.amount() == null) throw ApiException.badRequest("amount_required", "Provide an amount or allocations");
@@ -117,7 +121,6 @@ class Checkouts {
                         x.merchantId(), x.kind(), x.amount(), x.description(), x.category(),
                         x.reserveBps(), x.releaseCondition())).toList();
             }
-            UUID branch = branchFor(a, request.branchId());
             var c = checkouts.create(merchantId, branch, null, allocations, request.description(),
                     request.expiresInMinutes() == null ? 60 : request.expiresInMinutes(), a.actor().subject(),
                     request.orderReference());
@@ -233,6 +236,12 @@ class Checkouts {
     public CheckoutSummary delivered(@PathVariable UUID merchantId, @PathVariable String reference,
                                      @Valid @RequestBody(required = false) DeliveryRequest request) {
         var a = access.require(merchantId, COLLECT);
+        if (a.branchScoped()) {
+            var existing = checkouts.load(reference, false);
+            if (!existing.collectorId().equals(merchantId) || !a.branchId().equals(existing.branchId())) {
+                throw ApiException.notFound("Checkout not found");
+            }
+        }
         var c = checkouts.confirmDelivery(merchantId, reference, request == null ? null : request.lines(),
                 a.actor().subject());
         checkouts.settleDue(false, null, c.id());
@@ -264,7 +273,7 @@ class Checkouts {
                 rules, request.changeReason(), a.actor().subject());
     }
 
-    /** Releases retained merchant reserves (ops only, idempotent, dual-controlled when enforced). */
+    /** Releases retained merchant reserves (finance ops only, idempotent, dual-controlled when enforced). */
     @PostMapping("/checkouts/{reference}/allocations/{line}/release-reserve")
     public CheckoutService.ReserveRelease releaseReserve(@PathVariable UUID merchantId,
                                                          @PathVariable String reference,
@@ -272,7 +281,7 @@ class Checkouts {
                                                          @RequestHeader(value = "Idempotency-Key", required = false) String key,
                                                          @Valid @RequestBody ReserveReleaseRequest request) {
         var actor = com.elepay.identity.Actor.current();
-        actor.requireOps();
+        actor.requireFinance();
         if (key == null || key.isBlank()) {
             throw ApiException.badRequest("missing_idempotency_key", "Idempotency-Key header is required");
         }

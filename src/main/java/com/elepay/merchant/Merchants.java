@@ -770,7 +770,10 @@ class Merchants {
     @GetMapping("/merchants/{id}/events")
     public List<Event> events(@PathVariable UUID id, @RequestParam(defaultValue = "0") long after,
                               @RequestParam(defaultValue = "100") int limit) {
-        access.require(id, VIEW);
+        var a = access.require(id, VIEW);
+        if (a.branchScoped()) {
+            throw ApiException.forbidden("Merchant-wide event recovery is not available to branch-scoped staff");
+        }
         return outbox.eventsFor(id, after, limit).stream().map(e -> new Event(e.id(), e.sequence(), e.type(),
                 e.aggregateId(), e.createdAt(), json.readTree(e.payload()))).toList();
     }

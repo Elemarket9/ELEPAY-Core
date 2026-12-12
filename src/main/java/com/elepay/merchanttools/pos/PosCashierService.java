@@ -263,7 +263,16 @@ public class PosCashierService {
 
     @Transactional
     public Shift openShift(UUID terminalId, UUID cashierId, UUID merchantId, long openingBalancePesewas, String notes) {
-        // Close any existing open shift on this terminal
+        if (openingBalancePesewas < 0) {
+            throw ApiException.badRequest("invalid_amount", "Opening balance cannot be negative");
+        }
+        // Serialize concurrent shift opens on the same terminal.
+        db.sql("SELECT id FROM pos_terminal WHERE id = :terminalId FOR UPDATE")
+                .param("terminalId", terminalId)
+                .query(UUID.class)
+                .optional()
+                .orElseThrow(() -> ApiException.notFound("Terminal not found"));
+
         Optional<Shift> active = getActiveShift(terminalId);
         if (active.isPresent()) {
             throw new IllegalStateException("An open shift already exists on terminal " + terminalId);
@@ -333,27 +342,42 @@ public class PosCashierService {
 
     @Transactional
     public Shift closeShift(UUID shiftId, long countedClosingCashPesewas, String notes) {
-        Shift shift = getShift(shiftId).orElseThrow();
+        if (countedClosingCashPesewas < 0) {
+            throw ApiException.badRequest("invalid_amount", "Closing balance cannot be negative");
+        }
+        Shift shift = db.sql("""
+            SELECT id, terminal_id, cashier_id, merchant_id, opening_balance_pesewas,
+                   closing_balance_pesewas, expected_cash_pesewas, cash_discrepancy_pesewas,
+                   status, shift_start, shift_end, notes
+            FROM pos_shift WHERE id = :id FOR UPDATE
+            """)
+            .param("id", shiftId)
+            .query(Shift.class)
+            .optional()
+            .orElseThrow(() -> ApiException.notFound("Shift not found"));
         if (!"OPEN".equals(shift.status())) {
             throw new IllegalStateException("Shift is not open: " + shift.status());
         }
 
         long discrepancy = countedClosingCashPesewas - shift.expectedCashPesewas();
 
-        db.sql("""
+        int updated = db.sql("""
             UPDATE pos_shift
             SET closing_balance_pesewas = :closing,
                 cash_discrepancy_pesewas = :discrepancy,
                 status = 'CLOSED',
                 shift_end = now(),
                 notes = COALESCE(CAST(:notes AS text), notes)
-            WHERE id = :id
+            WHERE id = :id AND status = 'OPEN'
             """)
             .param("closing", countedClosingCashPesewas)
             .param("discrepancy", discrepancy)
             .param("notes", notes)
             .param("id", shiftId)
             .update();
+        if (updated != 1) {
+            throw new IllegalStateException("Shift is already closed");
+        }
 
         return getShift(shiftId).orElseThrow();
     }

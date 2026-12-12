@@ -63,32 +63,31 @@ class AdversarialPayrollRegressionTest extends PostgresTestBase {
     }
 
     @Test
-    @DisplayName("CRIT-07.1: Submitted, partially completed, and empty payout batches are rejected with 422 payout_batch_incomplete")
+    @DisplayName("CRIT-07.1 / WEB-2: Submitted and completed payout batches are accepted; pending, empty, failed, and cancelled batches are rejected")
     void rejectsNonCompletedPayoutBatches() {
         UUID batchId = UUID.randomUUID();
         UUID merchantId = UUID.randomUUID();
         var employeeSlip = slip("Ama", "MOMO", "MTN:0245550005", 4725L);
 
-        // Submitted (in-flight / timed-out) batch with failed=0
+        // Submitted (in-flight) batch with matching destination & amount is now linkable (WEB-2)
         var submittedItem = payoutItem(batchId, merchantId, 4725L, "submitted", "momo", "mtn", "233245550005", "Ama");
         var submittedBatch = new Payouts.Batch(batchId, "PB-SUBMITTED01", 1, 4725L, Map.of("submitted", 1L), List.of(submittedItem));
+        assertThatCode(() -> PayrollController.validatePayoutBatch(submittedBatch, List.of(employeeSlip)))
+                .doesNotThrowAnyException();
 
-        assertThatThrownBy(() -> PayrollController.validatePayoutBatch(submittedBatch, List.of(employeeSlip)))
-                .isInstanceOf(ApiException.class)
-                .satisfies(ex -> {
-                    ApiException api = (ApiException) ex;
-                    assertThat(api.status()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
-                    assertThat(api.code()).isEqualTo("payout_batch_incomplete");
-                });
-
-        // Partially succeeded batch (1 succeeded, 1 submitted)
+        // Partially succeeded + submitted batch (1 succeeded, 1 submitted) is linkable (WEB-2)
         var slip2 = slip("Kwame", "MOMO", "MTN:0245550006", 5000L);
         var okItem = payoutItem(batchId, merchantId, 4725L, "succeeded", "momo", "mtn", "233245550005", "Ama");
-        var pendingItem = payoutItem(batchId, merchantId, 5000L, "submitted", "momo", "mtn", "233245550006", "Kwame");
+        var inFlightItem = payoutItem(batchId, merchantId, 5000L, "submitted", "momo", "mtn", "233245550006", "Kwame");
         var partialBatch = new Payouts.Batch(batchId, "PB-PARTIAL001", 2, 9725L,
-                Map.of("succeeded", 1L, "submitted", 1L), List.of(okItem, pendingItem));
+                Map.of("succeeded", 1L, "submitted", 1L), List.of(okItem, inFlightItem));
+        assertThatCode(() -> PayrollController.validatePayoutBatch(partialBatch, List.of(employeeSlip, slip2)))
+                .doesNotThrowAnyException();
 
-        assertThatThrownBy(() -> PayrollController.validatePayoutBatch(partialBatch, List.of(employeeSlip, slip2)))
+        // Pending (unsubmitted) batch must still be rejected with 422 payout_batch_incomplete
+        var pendingItem = payoutItem(batchId, merchantId, 4725L, "pending", "momo", "mtn", "233245550005", "Ama");
+        var pendingBatch = new Payouts.Batch(batchId, "PB-PENDING001", 1, 4725L, Map.of("pending", 1L), List.of(pendingItem));
+        assertThatThrownBy(() -> PayrollController.validatePayoutBatch(pendingBatch, List.of(employeeSlip)))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> {
                     ApiException api = (ApiException) ex;
@@ -110,6 +109,17 @@ class AdversarialPayrollRegressionTest extends PostgresTestBase {
         var failedItem = payoutItem(batchId, merchantId, 4725L, "failed", "momo", "mtn", "233205550001", "Ama");
         var failedBatch = new Payouts.Batch(batchId, "PB-FAILED0001", 1, 4725L, Map.of("failed", 1L), List.of(failedItem));
         assertThatThrownBy(() -> PayrollController.validatePayoutBatch(failedBatch, List.of(employeeSlip)))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> {
+                    ApiException api = (ApiException) ex;
+                    assertThat(api.status()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
+                    assertThat(api.code()).isEqualTo("payout_batch_failed");
+                });
+
+        // Cancelled batch must also return 422 payout_batch_failed
+        var cancelledItem = payoutItem(batchId, merchantId, 4725L, "cancelled", "momo", "mtn", "233245550005", "Ama");
+        var cancelledBatch = new Payouts.Batch(batchId, "PB-CANCEL0001", 1, 4725L, Map.of("cancelled", 1L), List.of(cancelledItem));
+        assertThatThrownBy(() -> PayrollController.validatePayoutBatch(cancelledBatch, List.of(employeeSlip)))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> {
                     ApiException api = (ApiException) ex;

@@ -105,6 +105,15 @@ public class RestaurantKdsTest extends PostgresTestBase {
         assertThat(seated.status()).isEqualTo("OCCUPIED");
         assertThat(seated.currentOrderId()).isEqualTo(posOrder.id());
 
+        // Cannot manually override status or vacate while order is unpaid
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> tableService.updateTableStatus(table1.id(), TableStatus.AVAILABLE))
+                .isInstanceOf(com.elepay.common.ApiException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> tableService.vacateTable(table1.id(), true))
+                .isInstanceOf(com.elepay.common.ApiException.class);
+
+        // Pay order before vacating table
+        posOrderService.addTenderPayment(posOrder.id(), com.elepay.merchanttools.pos.TenderType.CASH, 2000L, "CASH-T12");
+
         // Vacate table and mark as DIRTY for busboy
         var vacated = tableService.vacateTable(table1.id(), true);
         assertThat(vacated.status()).isEqualTo("DIRTY");

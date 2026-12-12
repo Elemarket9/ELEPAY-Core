@@ -10,13 +10,15 @@ export function newKey(): string {
   return crypto.randomUUID();
 }
 
-const DEFAULT_TIMEOUT_MS = 20_000;
+export const DEFAULT_TIMEOUT_MS = 20_000;
 
 export interface CallOptions {
   method?: string;
   body?: unknown;
   idempotencyKey?: string;
   anonymous?: boolean;
+  /** Keep the current user's session tokens on HTTP 401 (e.g. secondary PIN checks like cashier auth). */
+  preserveAuthOn401?: boolean;
   timeoutMs?: number;
 }
 
@@ -57,7 +59,7 @@ export async function api<T>(path: string, options: CallOptions = {}): Promise<T
     }
   }
   if (!response.ok) {
-    if (response.status === 401 && !options.anonymous) {
+    if (response.status === 401 && !options.anonymous && !options.preserveAuthOn401) {
       try {
         sessionStorage.removeItem("elepay.nativeToken");
         sessionStorage.removeItem("elepay.authUser");

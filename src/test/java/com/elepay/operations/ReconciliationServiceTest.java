@@ -370,4 +370,50 @@ class ReconciliationServiceTest extends PostgresTestBase {
         assertThat(capped.status()).isEqualTo(200);
         assertThat(capped.body().size()).isLessThanOrEqualTo(500);
     }
+
+    @Test
+    @DisplayName("Regression (AUTH-10): proposeClearing rejects non-existent ledger accounts and /reject returns PROPOSED items to OPEN")
+    void testSuspenseUnknownAccountRejectedAndProposalCanBeRejected() {
+        UUID suspenseId = UUID.randomUUID();
+        db.sql("""
+                INSERT INTO suspense_item (id, source, amount_pesewas, currency, reason, status, created_at)
+                VALUES (:id, 'reconciliation:mtn', 5000, 'GHS', 'Unknown account regression', 'OPEN', now())""")
+                .param("id", suspenseId).update();
+
+        // Unknown system account must be rejected at proposal time (400 unknown_account), keeping item OPEN
+        var unknownRes = api.call("POST", "/v1/ops/suspense/propose", makerToken, null, Map.of(
+                "id", suspenseId.toString(),
+                "action", "WRITE_OFF",
+                "targetAccount", "system:does_not_exist_" + UUID.randomUUID().toString().substring(0, 8) + ":GHS"
+        ));
+        assertThat(unknownRes.status()).isEqualTo(400);
+        assertThat(unknownRes.body().get("code").asString()).isEqualTo("unknown_account");
+
+        // Propose with valid existing account succeeds -> PROPOSED
+        String validAccount = ledger.openSystem("system:clearing:mtn:GHS", "clearing", "GHS", true);
+        var proposeRes = api.call("POST", "/v1/ops/suspense/propose", makerToken, null, Map.of(
+                "id", suspenseId.toString(),
+                "action", "CLEAR_TO_CLEARING",
+                "targetAccount", validAccount
+        ));
+        assertThat(proposeRes.status()).isEqualTo(200);
+        assertThat(proposeRes.body().get("status").asString()).isEqualTo("PROPOSED");
+
+        // Rejecting the proposal resets it to OPEN so it can be re-proposed cleanly
+        var rejectRes = api.call("POST", "/v1/ops/suspense/" + suspenseId + "/reject", checkerToken, null, Map.of(
+                "reason", "Wrong clearing target"
+        ));
+        assertThat(rejectRes.status()).isEqualTo(200);
+        assertThat(rejectRes.body().get("status").asString()).isEqualTo("OPEN");
+        assertThat(rejectRes.body().get("proposedTargetAccount").isNull()).isTrue();
+
+        // Re-propose succeeds
+        var rePropose = api.call("POST", "/v1/ops/suspense/propose", makerToken, null, Map.of(
+                "id", suspenseId.toString(),
+                "action", "CLEAR_TO_CLEARING",
+                "targetAccount", validAccount
+        ));
+        assertThat(rePropose.status()).isEqualTo(200);
+        assertThat(rePropose.body().get("status").asString()).isEqualTo("PROPOSED");
+    }
 }

@@ -129,10 +129,9 @@ const isLive = (s: KdsStatus) => s !== "SERVED" && s !== "CANCELLED";
 export function kdsStationStatus(view: KdsTicketView, stationId: string | null): KdsStatus {
   if (view.ticket.status === "CANCELLED") return "CANCELLED";
   if (!stationId) return view.ticket.status;
-  const mine = view.items.filter(
-    (i) => (i.stationId === stationId || i.stationId === null) && i.itemStatus !== "CANCELLED",
-  );
-  if (mine.length === 0) return view.ticket.status;
+  const stationItems = view.items.filter((i) => i.stationId === stationId || i.stationId === null);
+  const mine = stationItems.filter((i) => i.itemStatus !== "CANCELLED");
+  if (mine.length === 0) return stationItems.length > 0 ? "CANCELLED" : view.ticket.status;
   return KDS_FLOW[Math.min(...mine.map((i) => KDS_FLOW.indexOf(i.itemStatus)))];
 }
 
@@ -306,7 +305,12 @@ export function kdsVisible(state: KdsState, stationId: string | null): KdsTicket
     .filter((v) => {
       const s = kdsStationStatus(v, stationId);
       if (!isLive(s)) return false;
-      if (stationId && !v.items.some((i) => i.stationId === stationId || i.stationId === null)) return false;
+      if (
+        stationId &&
+        !v.items.some((i) => (i.stationId === stationId || i.stationId === null) && i.itemStatus !== "CANCELLED")
+      ) {
+        return false;
+      }
       if (stationId && s === "READY") {
         return kdsHasAutoReadyAtStation(v, stationId);
       }

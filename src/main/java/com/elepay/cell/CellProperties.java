@@ -14,6 +14,7 @@ public class CellProperties {
     private String defaultCellId = "cell-0";
     private int virtualNodesPerCell = 150;
     private int cacheMaxSize = 100_000;
+    private int maxWeight = 1000;
 
     public boolean isEnabled() {
         return enabled;
@@ -45,5 +46,13 @@ public class CellProperties {
 
     public void setCacheMaxSize(int cacheMaxSize) {
         this.cacheMaxSize = cacheMaxSize;
+    }
+
+    public int getMaxWeight() {
+        return maxWeight;
+    }
+
+    public void setMaxWeight(int maxWeight) {
+        this.maxWeight = maxWeight;
     }
 }

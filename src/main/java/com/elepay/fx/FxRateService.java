@@ -112,7 +112,7 @@ public class FxRateService {
             median = sortedMids.get((size / 2) - 1).add(sortedMids.get(size / 2)).divide(BigDecimal.valueOf(2), MC);
         }
 
-        // Identify outliers
+        // Identify outliers (for 2 sources, require consensus within OUTLIER_THRESHOLD)
         List<RateSource> validSources = new ArrayList<>();
         int outlierCount = 0;
         for (RateSource r : raw) {
@@ -122,6 +122,9 @@ public class FxRateService {
                 // Outlier detected
                 db.sql("UPDATE fx_rate_source SET status = 'outlier' WHERE id = :id").param("id", r.id()).update();
                 outlierCount++;
+            } else if (size == 2 && relativeDiff.compareTo(OUTLIER_THRESHOLD) > 0) {
+                throw ApiException.conflict("fx_rate_no_consensus",
+                        "Two market observations diverge beyond allowed tolerance");
             } else {
                 validSources.add(r);
             }
@@ -132,27 +135,35 @@ public class FxRateService {
             throw ApiException.conflict("fx_rate_no_consensus", "No market observations passed rate quality checks");
         }
 
-        // Weighted mid rate synthesis
+        // Weighted mid, bid, and ask rate synthesis (consistent weights across all legs)
         BigDecimal totalWeight = BigDecimal.ZERO;
         BigDecimal weightedSum = BigDecimal.ZERO;
-        BigDecimal totalBid = BigDecimal.ZERO;
-        BigDecimal totalAsk = BigDecimal.ZERO;
+        BigDecimal weightedBidSum = BigDecimal.ZERO;
+        BigDecimal weightedAskSum = BigDecimal.ZERO;
 
         for (RateSource r : validSources) {
             totalWeight = totalWeight.add(r.weight());
             weightedSum = weightedSum.add(r.midRate().multiply(r.weight(), MC));
-            totalBid = totalBid.add(r.bidRate());
-            totalAsk = totalAsk.add(r.askRate());
+            weightedBidSum = weightedBidSum.add(r.bidRate().multiply(r.weight(), MC));
+            weightedAskSum = weightedAskSum.add(r.askRate().multiply(r.weight(), MC));
         }
 
         BigDecimal blendedMid = weightedSum.divide(totalWeight, MC);
-        BigDecimal avgBid = totalBid.divide(BigDecimal.valueOf(validSources.size()), MC);
-        BigDecimal avgAsk = totalAsk.divide(BigDecimal.valueOf(validSources.size()), MC);
+        BigDecimal avgBid = weightedBidSum.divide(totalWeight, MC);
+        BigDecimal avgAsk = weightedAskSum.divide(totalWeight, MC);
 
         int spreadBps = 0;
-        if (avgBid.compareTo(BigDecimal.ZERO) > 0) {
-            BigDecimal spread = avgAsk.subtract(avgBid).divide(blendedMid, MC).multiply(BigDecimal.valueOf(10_000));
-            spreadBps = spread.setScale(0, RoundingMode.HALF_UP).intValue();
+        if (avgBid.compareTo(BigDecimal.ZERO) > 0 && blendedMid.compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal spread = avgAsk.subtract(avgBid).divide(blendedMid, MC)
+                    .multiply(BigDecimal.valueOf(10_000))
+                    .setScale(0, RoundingMode.HALF_UP);
+            if (spread.compareTo(BigDecimal.ZERO) < 0) {
+                spreadBps = 0;
+            } else if (spread.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
+                throw ApiException.conflict("fx_spread_overflow", "Computed FX spread exceeds supported range");
+            } else {
+                spreadBps = spread.intValueExact();
+            }
         }
 
         UUID blendedId = UUID.randomUUID();

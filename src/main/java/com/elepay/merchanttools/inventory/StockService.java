@@ -95,6 +95,7 @@ public class StockService {
                    reorder_point, reorder_quantity, updated_at
             FROM inventory_stock
             WHERE warehouse_id = :warehouseId AND variant_id = :variantId
+            FOR UPDATE
             """)
             .param("warehouseId", warehouseId)
             .param("variantId", variantId)

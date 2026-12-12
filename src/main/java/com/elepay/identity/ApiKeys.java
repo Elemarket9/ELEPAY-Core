@@ -333,6 +333,17 @@ public class ApiKeys {
         }
     }
 
+    /** Returns true when {@code keyType} is a developer-portal rotatable key type (excludes paired device keys). */
+    public static boolean isRotatableKeyType(String keyType) {
+        if (keyType == null || keyType.isBlank()) return true;
+        try {
+            normalizeKeyType(keyType);
+            return true;
+        } catch (com.elepay.common.ApiException ignored) {
+            return false;
+        }
+    }
+
     private static String normalizeKeyType(String keyType) {
         if (keyType == null || keyType.isBlank()) return "secret";
         String lower = keyType.trim().toLowerCase(Locale.ROOT);
@@ -406,7 +417,8 @@ public class ApiKeys {
         return db.sql("""
                 SELECT COALESCE(environment, 'live'), scopes, label, COALESCE(key_type, 'secret'), COALESCE(allowed_ips, '{}')
                 FROM api_credential
-                WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL""")
+                WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL
+                FOR UPDATE""")
                 .param("id", id).param("m", merchantId)
                 .query((rs, i) -> new RotationSource(rs.getString(1), List.of((String[]) rs.getArray(2).getArray()),
                         rs.getString(3), rs.getString(4),
@@ -433,15 +445,30 @@ public class ApiKeys {
 
     @Transactional
     public boolean revoke(UUID merchantId, UUID id) {
-        var rowOpt = db.sql("SELECT secret_hash FROM api_credential WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL")
+        var rowOpt = db.sql("SELECT secret_hash FROM api_credential WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL FOR UPDATE")
                 .param("id", id).param("m", merchantId).query(String.class).optional();
         int updated = db.sql("UPDATE api_credential SET revoked_at = now() WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL")
                 .param("id", id).param("m", merchantId).update();
         if (updated == 1) {
-            cacheRevocation(id, rowOpt.orElse(null));
+            deferOrCacheRevocation(id, rowOpt.orElse(null));
             return true;
         }
         return false;
+    }
+
+    private void deferOrCacheRevocation(UUID id, String secretHash) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()
+                && org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            cacheRevocation(id, secretHash);
+                        }
+                    });
+        } else {
+            cacheRevocation(id, secretHash);
+        }
     }
 
     @Transactional
@@ -451,12 +478,12 @@ public class ApiKeys {
 
     @Transactional
     public boolean emergencyRevokeById(UUID id, String actor, String reason) {
-        var rowOpt = db.sql("SELECT secret_hash FROM api_credential WHERE id = :id AND revoked_at IS NULL")
+        var rowOpt = db.sql("SELECT secret_hash FROM api_credential WHERE id = :id AND revoked_at IS NULL FOR UPDATE")
                 .param("id", id).query(String.class).optional();
         int updated = db.sql("UPDATE api_credential SET revoked_at = now() WHERE id = :id AND revoked_at IS NULL")
                 .param("id", id).update();
         if (updated == 1) {
-            cacheRevocation(id, rowOpt.orElse(null));
+            deferOrCacheRevocation(id, rowOpt.orElse(null));
             if (audit != null) {
                 Map<String, Object> details = new java.util.LinkedHashMap<>();
                 details.put("keyId", id.toString());
@@ -496,7 +523,7 @@ public class ApiKeys {
         return false;
     }
 
-    private static boolean hasValidKeyPrefix(String secret) {
+    static boolean hasValidKeyPrefix(String secret) {
         return secret.startsWith("ek_") || secret.startsWith("pk_") || secret.startsWith("sk_") || secret.startsWith("payout_")
                 || secret.startsWith("kd_") || secret.startsWith("pos_");
     }

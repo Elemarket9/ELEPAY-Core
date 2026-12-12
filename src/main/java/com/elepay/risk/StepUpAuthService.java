@@ -75,8 +75,20 @@ public class StepUpAuthService {
             ChallengeType challengeType,
             String boundAction,
             String boundPayloadHash,
-            OffsetDateTime expiresAt
-    ) {}
+            OffsetDateTime expiresAt,
+            String nonce
+    ) {
+        public StepUpChallenge(
+                String challengeToken,
+                String actorId,
+                ChallengeType challengeType,
+                String boundAction,
+                String boundPayloadHash,
+                OffsetDateTime expiresAt
+        ) {
+            this(challengeToken, actorId, challengeType, boundAction, boundPayloadHash, expiresAt, null);
+        }
+    }
 
     public record VerificationResult(
             boolean verified,
@@ -130,7 +142,8 @@ public class StepUpAuthService {
                 challengeType,
                 payload.actionType(),
                 payloadHash,
-                expiresAt
+                expiresAt,
+                payload.nonce()
         );
     }
 
@@ -142,6 +155,16 @@ public class StepUpAuthService {
     @Transactional
     public VerificationResult verifyChallenge(String challengeToken, String secretCode, ActionPayload submittedPayload,
                                               String callerSubject) {
+        if (challengeToken == null || challengeToken.isBlank()) {
+            return new VerificationResult(false, "Challenge token is required");
+        }
+        if (secretCode == null || secretCode.isBlank()) {
+            return new VerificationResult(false, "Secret code is required");
+        }
+        if (submittedPayload == null) {
+            return new VerificationResult(false, "Submitted action payload is required");
+        }
+
         OffsetDateTime now = OffsetDateTime.now();
 
         var recordOpt = db.sql("""

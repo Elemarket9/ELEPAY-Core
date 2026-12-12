@@ -26,19 +26,22 @@ public class PosSplitBillController {
     private final PosOrderService orderService;
     private final PosSplitBillService splitBillService;
     private final PosTenderPolicy tenderPolicy;
+    private final PosCashierService cashierService;
 
     public PosSplitBillController(
             MerchantToolAccess access,
             Idempotency idempotency,
             PosOrderService orderService,
             PosSplitBillService splitBillService,
-            PosTenderPolicy tenderPolicy
+            PosTenderPolicy tenderPolicy,
+            PosCashierService cashierService
     ) {
         this.tenderPolicy = tenderPolicy;
         this.access = access;
         this.idempotency = idempotency;
         this.orderService = orderService;
         this.splitBillService = splitBillService;
+        this.cashierService = cashierService;
     }
 
     public record ItemSplitRequest(List<PosSplitBillService.ItemSplitGroupRequest> groups) {}
@@ -86,6 +89,10 @@ public class PosSplitBillController {
             throw ApiException.badRequest("tender_required", "Tender type is required");
         }
         tenderPolicy.require(req.tenderType());
+        if (req.tenderType() == TenderType.CASH && order.terminalId() != null
+                && cashierService.getActiveShift(order.terminalId()).isEmpty()) {
+            throw ApiException.conflict("shift_required", "Open a cashier shift on this terminal before taking cash");
+        }
         String actor = Actor.current().subject();
         return idempotency.execute(
                 "pos-split-pay:" + order.merchantId() + ":" + orderId + ":" + splitKey,

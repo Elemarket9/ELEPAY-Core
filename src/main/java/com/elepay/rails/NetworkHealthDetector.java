@@ -168,10 +168,31 @@ public class NetworkHealthDetector {
     }
 
     /**
-     * Retrieves current health statistics for the given rail.
+     * Read-only availability check for route previews; never mutates circuit/probe state or creates entries.
+     */
+    public boolean isRailHealthyForRouting(String rail) {
+        if (rail == null || rail.isBlank()) return false;
+        RailState rs = railStates.get(rail);
+        if (rs == null || rs.state == CircuitState.CLOSED) return true;
+        if (rs.state == CircuitState.OPEN) {
+            return Instant.now().isAfter(rs.lastStateChange.plus(OPEN_COOLDOWN));
+        }
+        return !rs.probing.get();
+    }
+
+    /** Returns true if metrics/state have been recorded for this rail. */
+    public boolean hasRecordedRail(String rail) {
+        return rail != null && railStates.containsKey(rail);
+    }
+
+    /**
+     * Retrieves current health statistics for the given rail without mutating internal state.
      */
     public RailHealth getHealth(String rail) {
-        RailState rs = getOrCreate(rail);
+        RailState rs = railStates.get(rail);
+        if (rs == null) {
+            return new RailHealth(rail, CircuitState.CLOSED, 0, 0, 0, 0, 0.0, 0.0, 0.0, Instant.now());
+        }
         List<RequestMetric> samples = new ArrayList<>(rs.metrics);
         int total = samples.size();
         int successful = (int) samples.stream().filter(RequestMetric::success).count();

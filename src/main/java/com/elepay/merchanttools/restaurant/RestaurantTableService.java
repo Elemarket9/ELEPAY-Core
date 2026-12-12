@@ -181,6 +181,15 @@ public class RestaurantTableService {
 
     @Transactional
     public RestaurantTable updateTableStatus(UUID tableId, TableStatus status) {
+        RestaurantTable table = db.sql("SELECT " + TABLE_COLUMNS + " FROM restaurant_table WHERE id = :id FOR UPDATE")
+            .param("id", tableId)
+            .query(RestaurantTable.class)
+            .optional()
+            .orElseThrow(() -> ApiException.notFound("Table not found"));
+        if (table.currentOrderId() != null && status != TableStatus.OCCUPIED && status != TableStatus.BILL_PRINTED) {
+            throw ApiException.conflict("table_in_use",
+                    "Cannot change status to " + status.name() + " while table has an active order");
+        }
         db.sql("""
             UPDATE restaurant_table
             SET status = :status
@@ -215,13 +224,13 @@ public class RestaurantTableService {
             UPDATE restaurant_table t
             SET status = :status, current_order_id = NULL
             WHERE id = :id AND NOT EXISTS (
-                SELECT 1 FROM restaurant_waiter_order w JOIN pos_order o ON o.id = w.order_id
-                WHERE w.order_id = t.current_order_id AND o.status NOT IN ('PAID', 'VOIDED'))
+                SELECT 1 FROM pos_order o
+                WHERE o.id = t.current_order_id AND o.status NOT IN ('PAID', 'VOIDED'))
             """)
             .param("status", newStatus)
             .param("id", tableId)
             .update();
-        if (changed != 1) throw ApiException.conflict("table_in_use", "Cannot vacate an unpaid waiter order");
+        if (changed != 1) throw ApiException.conflict("table_in_use", "Cannot vacate a table with an unpaid order");
 
         return getTable(tableId).orElseThrow();
     }

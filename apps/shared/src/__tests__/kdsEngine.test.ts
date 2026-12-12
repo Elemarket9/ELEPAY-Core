@@ -219,4 +219,17 @@ describe("apps/shared kdsEngine (Restovax Phase 1, 2, 8)", () => {
       from: "READY",
     });
   });
+
+  it("hides tickets on a station when all items for that station are CANCELLED (MOB-6)", () => {
+    const partialCancel = makeView("t-ghost", "NEW", 10, [
+      { id: "i-grill", itemName: "Grilled Tilapia", stationId: "station-grill", itemStatus: "CANCELLED" },
+      { id: "i-bar", itemName: "Sobolo", stationId: "station-bar", itemStatus: "NEW" },
+    ]);
+    const state = kdsApplySync(emptyKdsState(), makeSync(10, [partialCancel]), T0).state;
+
+    expect(kdsStationStatus(state.tickets["t-ghost"], "station-grill")).toBe("CANCELLED");
+    expect(kdsVisible(state, "station-grill")).toHaveLength(0);
+    expect(kdsStationStatus(state.tickets["t-ghost"], "station-bar")).toBe("NEW");
+    expect(kdsVisible(state, "station-bar").map((v) => v.ticket.id)).toEqual(["t-ghost"]);
+  });
 });

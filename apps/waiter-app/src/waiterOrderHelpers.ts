@@ -59,7 +59,16 @@ export const TERMINAL_WAITER_SUBMIT_ERROR_CODES = new Set([
   "invalid_course",
   "table_in_use",
   "order_not_modifiable",
+  "not_found",
+  "forbidden",
+  "kds_ticket_failed",
+  "idempotency_conflict",
 ]);
+
+export function isTerminalWaiterSubmitError(status: number, code: string): boolean {
+  if (TERMINAL_WAITER_SUBMIT_ERROR_CODES.has(code)) return true;
+  return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+}
 
 export function normalizeWaiterCourse(raw?: string | null): WaiterCourse {
   if (!raw) return "MAIN";

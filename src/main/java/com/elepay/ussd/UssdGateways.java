@@ -56,15 +56,23 @@ class UssdGateways {
         } catch (IllegalArgumentException e) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "invalid_signature", "Invalid gateway signature");
         }
+        JsonNode node;
+        try {
+            node = json.readTree(body);
+        } catch (tools.jackson.core.JacksonException e) {
+            throw ApiException.badRequest("invalid_json", "USSD gateway request body must be valid JSON");
+        }
+        if (node == null || !node.isObject()) {
+            throw ApiException.badRequest("invalid_json", "USSD gateway request body must be a JSON object");
+        }
+        String sessionId = node.path("sessionId").asString("").trim();
+        if (sessionId.isEmpty()) {
+            throw ApiException.badRequest("session_id_required", "USSD sessionId is required");
+        }
         int stored = db.sql("INSERT INTO callback_replay_nonce (nonce) VALUES (:n) ON CONFLICT DO NOTHING")
                 .param("n", "ussd:" + nonce).update();
         if (stored == 0) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "replayed_callback", "This gateway request was already used");
-        }
-        JsonNode node = json.readTree(body);
-        String sessionId = node.path("sessionId").asString("").trim();
-        if (sessionId.isEmpty()) {
-            throw ApiException.badRequest("session_id_required", "USSD sessionId is required");
         }
         String msisdn = node.path("msisdn").asString("");
         String type = node.path("type").asString("continue");

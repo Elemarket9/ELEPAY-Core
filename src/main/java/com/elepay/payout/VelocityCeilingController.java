@@ -2,6 +2,8 @@ package com.elepay.payout;
 
 import com.elepay.identity.Actor;
 import com.elepay.security.DualControl;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import java.util.Map;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -18,13 +20,15 @@ class VelocityCeilingController {
         this.dualControl = dualControl;
     }
 
-    public record CeilingChange(long hourlyCeilingPesewas, long dailyCeilingPesewas, long maxSinglePayoutPesewas,
-                                boolean autoFreezeOnBreach) {}
+    public record CeilingChange(@Positive long hourlyCeilingPesewas, @Positive long dailyCeilingPesewas,
+                                @Positive long maxSinglePayoutPesewas, boolean autoFreezeOnBreach) {}
 
     @PutMapping("/v1/ops/payouts/velocity-ceilings")
-    public Map<String, String> update(@RequestBody CeilingChange request) {
+    public Map<String, String> update(@Valid @RequestBody CeilingChange request) {
         Actor actor = Actor.current();
         actor.requireFinance();
+        PayoutVelocityService.validateCeilings(request.hourlyCeilingPesewas(), request.dailyCeilingPesewas(),
+                request.maxSinglePayoutPesewas());
         dualControl.hold("VELOCITY_CEILING_CHANGE", "payout_safety", "global", null, Map.of(
                 "hourly", request.hourlyCeilingPesewas(),
                 "daily", request.dailyCeilingPesewas(),
