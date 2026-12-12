@@ -34,6 +34,9 @@ public class ProductionSafetyCheck {
             "test-only-signing-secret-at-least-32-bytes",
             "ZGV2LW9ubHktaW50ZWdyaXR5LW1hYy1rZXktZm9yLWF1ZGl0LWNoYWluLTY0LWJ5dGVzLWxvbmctZGF0YSE=");
 
+    /** Upper bound for {@code elepay.edge.max-body-bytes} in production: 10 MiB. API payloads are far smaller. */
+    static final long MAX_EDGE_BODY_BYTES = 10L * 1024 * 1024;
+
     /**
      * Addresses used to probe {@code server.tomcat.remoteip.internal-proxies}. Tomcat's built-in default
      * matches all the private ones; a correctly scoped regex matches only the listed edge proxies.
@@ -332,6 +335,16 @@ public class ProductionSafetyCheck {
         if (!env.getProperty("elepay.security.request-signing.enforce", Boolean.class, true)
                 || !env.getProperty("elepay.security.request-signing.require-v2", Boolean.class, true)) {
             p.add("Production merchant API signing and signature version 2 must be enforced");
+        }
+        // EdgeProtectionFilter is what caps request bodies before RequestSigningFilter buffers them, and it
+        // carries the URI cap, per-client limits and load shedding. ELEPAY_EDGE_ENABLED=false must not reach prod.
+        if (!env.getProperty("elepay.edge.enabled", Boolean.class, true)) {
+            p.add("elepay.edge.enabled must be true in production (request body and URI caps, per-client limits)");
+        }
+        Long edgeMaxBody = env.getProperty("elepay.edge.max-body-bytes", Long.class, 1_048_576L);
+        if (edgeMaxBody == null || edgeMaxBody <= 0 || edgeMaxBody > MAX_EDGE_BODY_BYTES) {
+            p.add("elepay.edge.max-body-bytes must be between 1 and " + MAX_EDGE_BODY_BYTES
+                    + " bytes in production (current value: " + edgeMaxBody + ")");
         }
         if (!env.getProperty("elepay.rate-limits.shared-required", Boolean.class, true)) {
             p.add("Production rate limiting must use shared storage");

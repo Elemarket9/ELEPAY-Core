@@ -86,6 +86,19 @@ public class Payouts implements PayoutMerchantResolver {
         this.velocityService = velocityService;
     }
 
+    /**
+     * Names of the money-movement controls this bean was built without. Empty in a correctly wired application;
+     * {@link com.elepay.security.CriticalControlsCheck} refuses to start production otherwise, because payouts
+     * skip a control whose bean is absent.
+     */
+    public java.util.List<String> missingCriticalControls() {
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        if (killSwitchService == null) missing.add("KillSwitchService");
+        if (riskEngine == null) missing.add("RiskEngineService");
+        if (sanctionsScreening == null) missing.add("SanctionsScreener");
+        return missing;
+    }
+
     public record Destination(String type, String network, String accountNumber, String accountName) {}
 
     public record Item(String clientReference, long amount, Destination destination, String platform,

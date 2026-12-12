@@ -128,4 +128,20 @@ class ProductionSafetyCheckTest {
         assertThat(ProductionSafetyCheck.problems(upperFalse)).isEmpty();
         new ProductionSafetyCheck(upperFalse);
     }
+
+    @Test
+    void disablingEdgeProtectionIsRefused() {
+        var env = safe().withProperty("elepay.edge.enabled", "false");
+        assertThat(ProductionSafetyCheck.problems(env)).anyMatch(p -> p.contains("elepay.edge.enabled"));
+    }
+
+    @Test
+    void anUnboundedOrHugeEdgeBodyCapIsRefused() {
+        assertThat(ProductionSafetyCheck.problems(safe().withProperty("elepay.edge.max-body-bytes", "0")))
+                .anyMatch(p -> p.contains("elepay.edge.max-body-bytes"));
+        assertThat(ProductionSafetyCheck.problems(safe().withProperty("elepay.edge.max-body-bytes", "1073741824")))
+                .anyMatch(p -> p.contains("elepay.edge.max-body-bytes"));
+        assertThat(ProductionSafetyCheck.problems(safe().withProperty("elepay.edge.max-body-bytes", "1048576")))
+                .noneMatch(p -> p.contains("elepay.edge.max-body-bytes"));
+    }
 }

@@ -64,6 +64,18 @@ public class Wallets {
         this.killSwitch = killSwitch;
     }
 
+    /**
+     * Names of the money-movement controls this bean was built without. Empty in a correctly wired application;
+     * {@link com.elepay.security.CriticalControlsCheck} refuses to start production otherwise, because the
+     * transfer path skips a control whose bean is absent.
+     */
+    public java.util.List<String> missingCriticalControls() {
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        if (killSwitch == null) missing.add("KillSwitchService");
+        if (riskEngine == null) missing.add("RiskEngineService");
+        return missing;
+    }
+
     public record Enrollment(@NotBlank @Size(max = 255) String subject,
                              @NotBlank @Size(max = 40) String phone,
                              @NotBlank @Size(max = 150) String displayName) {}
