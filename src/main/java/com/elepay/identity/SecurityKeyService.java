@@ -91,7 +91,23 @@ public class SecurityKeyService {
     private final DistributedSessionService sessions;
     private final RelyingParty relyingParty;
     private final boolean required;
+    private final int ceremonyTtlMinutes;
+    private final int maxKeysPerAccount;
+    private final int recoveryCodeCount;
 
+    public SecurityKeyService(
+            JdbcClient db,
+            Audit audit,
+            DistributedSessionService sessions,
+            String rpId,
+            String rpName,
+            String origins,
+            boolean required) {
+        this(db, audit, sessions, rpId, rpName, origins, required,
+                CEREMONY_TTL_MINUTES, MAX_KEYS_PER_ACCOUNT, RECOVERY_CODE_COUNT);
+    }
+
+    @Autowired
     public SecurityKeyService(
             JdbcClient db,
             @Autowired(required = false) Audit audit,
@@ -99,11 +115,17 @@ public class SecurityKeyService {
             @Value("${elepay.auth.security-key.rp-id:}") String rpId,
             @Value("${elepay.auth.security-key.rp-name:ELEPAY}") String rpName,
             @Value("${elepay.auth.security-key.origins:}") String origins,
-            @Value("${elepay.auth.security-key.required:false}") boolean required) {
+            @Value("${elepay.auth.security-key.required:false}") boolean required,
+            @Value("${elepay.auth.security-key.ceremony-ttl-minutes:5}") int ceremonyTtlMinutes,
+            @Value("${elepay.auth.security-key.max-keys-per-account:10}") int maxKeysPerAccount,
+            @Value("${elepay.auth.security-key.recovery-code-count:10}") int recoveryCodeCount) {
         this.db = db;
         this.audit = audit;
         this.sessions = sessions;
         this.required = required;
+        this.ceremonyTtlMinutes = Math.max(1, ceremonyTtlMinutes);
+        this.maxKeysPerAccount = Math.max(1, maxKeysPerAccount);
+        this.recoveryCodeCount = Math.max(1, recoveryCodeCount);
         this.relyingParty = buildRelyingParty(db, rpId, rpName, origins);
     }
 
@@ -178,9 +200,9 @@ public class SecurityKeyService {
         requireEnabled();
         Account account = requireEligibleAccount(session);
         requireStrongSessionIfKeysExist(session, account.id());
-        if (activeKeyCount(account.id()) >= MAX_KEYS_PER_ACCOUNT) {
+        if (activeKeyCount(account.id()) >= maxKeysPerAccount) {
             throw ApiException.badRequest("too_many_security_keys",
-                    "An account can have at most " + MAX_KEYS_PER_ACCOUNT + " security keys");
+                    "An account can have at most " + maxKeysPerAccount + " security keys");
         }
         ByteArray userHandle = ensureUserHandle(account.id());
         PublicKeyCredentialCreationOptions options = relyingParty.startRegistration(StartRegistrationOptions.builder()
@@ -189,7 +211,7 @@ public class SecurityKeyService {
                         .residentKey(ResidentKeyRequirement.DISCOURAGED)
                         .userVerification(UserVerificationRequirement.PREFERRED)
                         .build())
-                .timeout(CEREMONY_TTL_MINUTES * 60_000L)
+                .timeout(ceremonyTtlMinutes * 60_000L)
                 .build());
         UUID ceremonyId = UUID.randomUUID();
         try {
@@ -197,7 +219,7 @@ public class SecurityKeyService {
                     INSERT INTO auth_security_key_ceremony (id, account_id, kind, request_json, expires_at)
                     VALUES (:id, :a, 'register', :json, now() + make_interval(mins => :ttl))""")
                     .param("id", ceremonyId).param("a", account.id()).param("json", options.toJson())
-                    .param("ttl", CEREMONY_TTL_MINUTES).update();
+                    .param("ttl", ceremonyTtlMinutes).update();
             return new RegistrationStart(ceremonyId, options.toCredentialsCreateJson());
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException("Could not serialise WebAuthn registration options", e);
@@ -344,7 +366,7 @@ public class SecurityKeyService {
         AssertionRequest request = relyingParty.startAssertion(StartAssertionOptions.builder()
                 .username(accountId.toString())
                 .userVerification(UserVerificationRequirement.PREFERRED)
-                .timeout(CEREMONY_TTL_MINUTES * 60_000L)
+                .timeout(ceremonyTtlMinutes * 60_000L)
                 .build());
         UUID ceremonyId = UUID.randomUUID();
         try {
@@ -356,7 +378,7 @@ public class SecurityKeyService {
                     INSERT INTO auth_security_key_ceremony (id, account_id, kind, login_challenge_id, request_json, expires_at)
                     VALUES (:id, :a, 'login', :c, :json, now() + make_interval(mins => :ttl))""")
                     .param("id", ceremonyId).param("a", accountId).param("c", loginChallengeId)
-                    .param("json", request.toJson()).param("ttl", CEREMONY_TTL_MINUTES).update();
+                    .param("json", request.toJson()).param("ttl", ceremonyTtlMinutes).update();
             return new LoginOptions(ceremonyId, request.toCredentialsGetJson());
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new IllegalStateException("Could not serialise WebAuthn assertion request", e);
@@ -508,8 +530,8 @@ public class SecurityKeyService {
 
     List<String> issueRecoveryCodes(UUID accountId) {
         revokeRecoveryCodes(accountId);
-        List<String> codes = new ArrayList<>(RECOVERY_CODE_COUNT);
-        for (int i = 0; i < RECOVERY_CODE_COUNT; i++) {
+        List<String> codes = new ArrayList<>(recoveryCodeCount);
+        for (int i = 0; i < recoveryCodeCount; i++) {
             String code = newRecoveryCode();
             codes.add(code);
             db.sql("INSERT INTO auth_recovery_code (id, account_id, code_hash) VALUES (:id, :a, :h)")

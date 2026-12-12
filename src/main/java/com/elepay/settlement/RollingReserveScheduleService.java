@@ -48,10 +48,21 @@ public class RollingReserveScheduleService {
 
     private final JdbcClient jdbc;
     private final Ledger ledger;
+    private final int maxReleaseBatch;
 
     public RollingReserveScheduleService(JdbcClient jdbc, Ledger ledger) {
+        this(jdbc, ledger, MAX_RELEASE_BATCH);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public RollingReserveScheduleService(
+            JdbcClient jdbc,
+            Ledger ledger,
+            @org.springframework.beans.factory.annotation.Value("${elepay.settlement.reserve.max-release-batch:250}") int maxReleaseBatch
+    ) {
         this.jdbc = jdbc;
         this.ledger = ledger;
+        this.maxReleaseBatch = Math.max(1, maxReleaseBatch);
     }
 
     /**
@@ -142,14 +153,14 @@ public class RollingReserveScheduleService {
      */
     @Transactional
     public List<ReserveTranche> releaseMaturedTranches(OffsetDateTime asOf) {
-        return releaseMaturedTranches(asOf, MAX_RELEASE_BATCH);
+        return releaseMaturedTranches(asOf, maxReleaseBatch);
     }
 
     /** Releases at most batchSize matured tranches; retry-safe through row locks and journal keys. */
     @Transactional
     public List<ReserveTranche> releaseMaturedTranches(OffsetDateTime asOf, int batchSize) {
-        if (batchSize < 1 || batchSize > MAX_RELEASE_BATCH) {
-            throw ApiException.badRequest("invalid_batch_size", "Reserve release batch size must be between 1 and " + MAX_RELEASE_BATCH);
+        if (batchSize < 1 || batchSize > maxReleaseBatch) {
+            throw ApiException.badRequest("invalid_batch_size", "Reserve release batch size must be between 1 and " + maxReleaseBatch);
         }
         OffsetDateTime cutoff = (asOf != null) ? asOf : OffsetDateTime.now();
 

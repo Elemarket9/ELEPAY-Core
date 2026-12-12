@@ -61,9 +61,21 @@ public class MultiWindowVelocityEngine {
     ) {}
 
     private final JdbcClient db;
+    private final double rejectScoreThreshold;
+    private final double reviewScoreThreshold;
 
     public MultiWindowVelocityEngine(JdbcClient db) {
+        this(db, 100.0, 60.0);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MultiWindowVelocityEngine(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.velocity.reject-score:100.0}") double rejectScoreThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.velocity.review-score:60.0}") double reviewScoreThreshold) {
         this.db = db;
+        this.rejectScoreThreshold = rejectScoreThreshold;
+        this.reviewScoreThreshold = reviewScoreThreshold;
     }
 
     @Transactional
@@ -164,9 +176,9 @@ public class MultiWindowVelocityEngine {
         }
 
         RiskDecision decision;
-        if (maxScore >= 100.0) {
+        if (maxScore >= rejectScoreThreshold) {
             decision = RiskDecision.REJECT;
-        } else if (maxScore >= 60.0) {
+        } else if (maxScore >= reviewScoreThreshold) {
             decision = RiskDecision.REVIEW;
         } else {
             decision = RiskDecision.ALLOW;

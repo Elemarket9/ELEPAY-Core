@@ -26,6 +26,17 @@ public class PosCheckoutGateway {
     private final JdbcClient db;
     private final ApplicationEventPublisher events;
     private final String publicBaseUrl;
+    private int posExpiryMinutes = 30;
+    private int posGhqrExpiryMinutes = 15;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPosExpiry(
+            @Value("${elepay.checkout.pos-expiry-minutes:30}") int posExpiryMinutes,
+            @Value("${elepay.checkout.pos-ghqr-expiry-minutes:15}") int posGhqrExpiryMinutes
+    ) {
+        if (posExpiryMinutes > 0) this.posExpiryMinutes = posExpiryMinutes;
+        if (posGhqrExpiryMinutes > 0) this.posGhqrExpiryMinutes = posGhqrExpiryMinutes;
+    }
 
     PosCheckoutGateway(CheckoutService checkouts,
                        RailTransactions rails,
@@ -59,7 +70,7 @@ public class PosCheckoutGateway {
         String orderRef = (splitKey == null || splitKey.isBlank()) ? "pos:" + linkId : "pos:" + linkId + ":" + splitKey;
         return checkouts.create(merchant, branch, null,
                 List.of(new CheckoutService.AllocationRequest(merchant, "sale", amount, "POS payment")),
-                "POS payment", 30, actor, orderRef).reference();
+                "POS payment", posExpiryMinutes, actor, orderRef).reference();
     }
 
     public RailStartResult startAndSubmitRail(String reference, String method, String msisdn, String network, String email) {
@@ -83,7 +94,7 @@ public class PosCheckoutGateway {
     public GhQrResult recordGhQrIntent(UUID merchantId, String terminalId, long amountPesewas, String checkoutReference,
                                        String railPayload) {
         var intent = ghQrDynamicService.recordRailIntent(merchantId, terminalId != null ? terminalId : "POS",
-                amountPesewas, checkoutReference, railPayload, Duration.ofMinutes(15));
+                amountPesewas, checkoutReference, railPayload, Duration.ofMinutes(posGhqrExpiryMinutes));
         return new GhQrResult(intent.qrReference(), intent.payloadText());
     }
 

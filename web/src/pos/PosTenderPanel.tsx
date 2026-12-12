@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, newKey } from "../api";
 import { safeRedirectUrl } from "../Checkout";
+import { config } from "../config";
 import { formatMoney, normalizeGhanaPhone, parseMoney } from "../money";
 import { IconBanknote, IconCreditCard, IconExternalLink, IconLandmark, IconQrCode, IconSmartphone } from "../ui/Icons";
 import {
@@ -401,7 +402,7 @@ export function PosTenderPanel({
           }
         }
       })();
-    }, 3000);
+    }, config.posPollIntervalMs);
   }, [completeDigitalOrder, stopPolling]);
 
   const cashKeyRef = useRef<{ sig: string; key: string } | null>(null);
@@ -731,7 +732,7 @@ export function PosTenderPanel({
           emvTlvHex,
           maskedPan: nfcMaskedPan.trim() || null,
           amountPesewas: duePesewas,
-          currency: "GHS",
+          currency: config.defaultCurrency,
           ...(splitKey ? { splitKey } : {}),
         },
         idempotencyKey: newKey(),
@@ -893,7 +894,7 @@ export function PosTenderPanel({
           {mode === "CASH" && (
             <div>
               <label style={{ marginTop: 0 }}>
-                Cash received (GH₵)
+                Cash received ({config.defaultCurrencySymbol})
                 <input
                   className="mono"
                   inputMode="decimal"
@@ -942,7 +943,7 @@ export function PosTenderPanel({
               </p>
               <div className="grid-2">
                 <label style={{ marginTop: 0 }}>
-                  {EXTERNAL_TENDER_META[mode].label} Amount (GH₵)
+                  {EXTERNAL_TENDER_META[mode].label} Amount ({config.defaultCurrencySymbol})
                   <input
                     className="mono"
                     inputMode="decimal"

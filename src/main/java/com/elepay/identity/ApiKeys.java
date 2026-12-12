@@ -37,8 +37,9 @@ public class ApiKeys {
     private final RedisBreaker redisBreaker;
     private final SecretProtector secretProtector;
     private final Audit audit;
-    private final BoundedTtlCache<UUID> revokedKeyIds = new BoundedTtlCache<>(REVOKED_CACHE_MAX_ENTRIES, REVOKED_CACHE_TTL_MS);
-    private final BoundedTtlCache<String> revokedKeyHashes = new BoundedTtlCache<>(REVOKED_CACHE_MAX_ENTRIES, REVOKED_CACHE_TTL_MS);
+    private final Duration revokedCacheTtl;
+    private final BoundedTtlCache<UUID> revokedKeyIds;
+    private final BoundedTtlCache<String> revokedKeyHashes;
 
     @org.springframework.beans.factory.annotation.Value("${elepay.rails.sandbox.enabled:false}")
     private boolean testEnvironment;
@@ -55,16 +56,28 @@ public class ApiKeys {
         this(db, redis, secretProtector, null);
     }
 
+    public ApiKeys(JdbcClient db, StringRedisTemplate redis, SecretProtector secretProtector, Audit audit) {
+        this(db, redis, secretProtector, audit, REVOKED_CACHE_MAX_ENTRIES, REVOKED_CACHE_TTL_MS / 1000L, 5_000L);
+    }
+
     @Autowired
     public ApiKeys(JdbcClient db,
                    @Autowired(required = false) StringRedisTemplate redis,
                    @Autowired(required = false) SecretProtector secretProtector,
-                   @Autowired(required = false) Audit audit) {
+                   @Autowired(required = false) Audit audit,
+                   @org.springframework.beans.factory.annotation.Value("${elepay.api-keys.revoked-cache-max-entries:10000}") int revokedCacheMaxEntries,
+                   @org.springframework.beans.factory.annotation.Value("${elepay.api-keys.revoked-cache-ttl-seconds:86400}") long revokedCacheTtlSeconds,
+                   @org.springframework.beans.factory.annotation.Value("${elepay.api-keys.redis-breaker-cooldown-ms:5000}") long redisBreakerCooldownMs) {
         this.db = db;
         this.redis = redis;
         this.secretProtector = secretProtector;
         this.audit = audit;
-        this.redisBreaker = new RedisBreaker(5_000L);
+        int maxEntries = Math.max(100, revokedCacheMaxEntries);
+        long ttlSeconds = Math.max(60L, revokedCacheTtlSeconds);
+        this.revokedCacheTtl = Duration.ofSeconds(ttlSeconds);
+        this.revokedKeyIds = new BoundedTtlCache<>(maxEntries, ttlSeconds * 1000L);
+        this.revokedKeyHashes = new BoundedTtlCache<>(maxEntries, ttlSeconds * 1000L);
+        this.redisBreaker = new RedisBreaker(Math.max(100L, redisBreakerCooldownMs));
     }
 
     private static final class BoundedTtlCache<K> {
@@ -636,7 +649,7 @@ public class ApiKeys {
     private void writeRedisRevocation(String key, String value) {
         if (redis == null || !redisBreaker.allow()) return;
         try {
-            redis.opsForValue().set(key, value, Duration.ofHours(24));
+            redis.opsForValue().set(key, value, revokedCacheTtl);
         } catch (Exception e) {
             redisBreaker.failure();
         }

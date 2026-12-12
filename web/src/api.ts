@@ -1,4 +1,5 @@
 import { getToken } from "./auth";
+import { config, resolveApiUrl } from "./config";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -10,7 +11,7 @@ export function newKey(): string {
   return crypto.randomUUID();
 }
 
-export const DEFAULT_TIMEOUT_MS = 20_000;
+export const DEFAULT_TIMEOUT_MS = config.apiTimeoutMs;
 
 export interface CallOptions {
   method?: string;
@@ -35,7 +36,7 @@ export async function api<T>(path: string, options: CallOptions = {}): Promise<T
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await fetch(resolveApiUrl(path), {
       method: options.method ?? (options.body === undefined ? "GET" : "POST"),
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),

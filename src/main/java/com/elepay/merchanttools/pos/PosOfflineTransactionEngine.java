@@ -37,11 +37,27 @@ public class PosOfflineTransactionEngine {
     private final JdbcClient db;
     private final Ledger ledger;
     private final PaymentCustody custody;
+    private final long defaultOfflineFloorLimitPesewas;
+    private final String defaultCurrency;
 
     public PosOfflineTransactionEngine(JdbcClient db, Ledger ledger, PaymentCustody custody) {
+        this(db, ledger, custody, DEFAULT_OFFLINE_FLOOR_LIMIT_PESEWAS, "GHS");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PosOfflineTransactionEngine(
+            JdbcClient db,
+            Ledger ledger,
+            PaymentCustody custody,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.offline.default-floor-limit-pesewas:5000}") long defaultOfflineFloorLimitPesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.offline.default-currency:GHS}") String defaultCurrency) {
         this.db = db;
         this.ledger = ledger;
         this.custody = custody;
+        this.defaultOfflineFloorLimitPesewas = defaultOfflineFloorLimitPesewas > 0
+                ? defaultOfflineFloorLimitPesewas : DEFAULT_OFFLINE_FLOOR_LIMIT_PESEWAS;
+        this.defaultCurrency = (defaultCurrency == null || defaultCurrency.isBlank())
+                ? "GHS" : defaultCurrency.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     public record OfflineTransactionRequest(
@@ -101,7 +117,7 @@ public class PosOfflineTransactionEngine {
         verifyTerminalOwnership(req.merchantId(), req.terminalId());
 
         // 1. Verify offline floor limit
-        if (req.amountPesewas() > DEFAULT_OFFLINE_FLOOR_LIMIT_PESEWAS) {
+        if (req.amountPesewas() > defaultOfflineFloorLimitPesewas) {
             return new OfflineAuthorizationResult(
                     false, null, req.terminalId(), req.offlineStan(), null,
                     req.amountPesewas(), "DECLINED", "OFFLINE_FLOOR_LIMIT_EXCEEDED"
@@ -143,7 +159,7 @@ public class PosOfflineTransactionEngine {
                 .param("stan", req.offlineStan())
                 .param("auth", authCode)
                 .param("amt", req.amountPesewas())
-                .param("curr", req.currency() != null ? req.currency() : "GHS")
+                .param("curr", req.currency() != null ? req.currency() : defaultCurrency)
                 .param("mcc", req.mcc() != null ? req.mcc() : "5411")
                 .param("pan", req.maskedPan().trim())
                 .param("entry", req.entryMode() != null ? req.entryMode() : "051")

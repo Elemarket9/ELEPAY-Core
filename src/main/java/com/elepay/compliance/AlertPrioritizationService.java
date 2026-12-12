@@ -46,9 +46,33 @@ public class AlertPrioritizationService {
 
     private final JdbcClient db;
     private final Map<UUID, PrioritizedCase> caseQueue = new ConcurrentHashMap<>();
+    private final long criticalExposurePesewas;
+    private final long highExposurePesewas;
+    private final long mediumExposurePesewas;
+    private final double criticalScoreThreshold;
+    private final double highScoreThreshold;
+    private final double mediumScoreThreshold;
 
     public AlertPrioritizationService(JdbcClient db) {
+        this(db, 10_000_000L, 2_000_000L, 500_000L, 75.0, 55.0, 35.0);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AlertPrioritizationService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.critical-exposure-pesewas:10000000}") long criticalExposurePesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.high-exposure-pesewas:2000000}") long highExposurePesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.medium-exposure-pesewas:500000}") long mediumExposurePesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.critical-score:75.0}") double criticalScoreThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.high-score:55.0}") double highScoreThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.medium-score:35.0}") double mediumScoreThreshold) {
         this.db = db;
+        this.criticalExposurePesewas = criticalExposurePesewas;
+        this.highExposurePesewas = highExposurePesewas;
+        this.mediumExposurePesewas = mediumExposurePesewas;
+        this.criticalScoreThreshold = criticalScoreThreshold;
+        this.highScoreThreshold = highScoreThreshold;
+        this.mediumScoreThreshold = mediumScoreThreshold;
     }
 
     public PrioritizationBreakdown calculateScore(
@@ -65,13 +89,13 @@ public class AlertPrioritizationService {
             default -> 10.0;
         };
 
-        // 2. Exposure Points (max 30) - 100,000 GHS = 10,000,000 pesewas; 20,000 GHS = 2,000,000 pesewas
+        // 2. Exposure Points (max 30)
         double exposurePoints;
-        if (exposurePesewas >= 10_000_000L) {
+        if (exposurePesewas >= criticalExposurePesewas) {
             exposurePoints = 30.0;
-        } else if (exposurePesewas >= 2_000_000L) {
+        } else if (exposurePesewas >= highExposurePesewas) {
             exposurePoints = 20.0;
-        } else if (exposurePesewas >= 500_000L) {
+        } else if (exposurePesewas >= mediumExposurePesewas) {
             exposurePoints = 15.0;
         } else {
             exposurePoints = 10.0;
@@ -87,11 +111,11 @@ public class AlertPrioritizationService {
         double totalScore = severityPoints + exposurePoints + confidencePoints + agePoints;
 
         PriorityTier tier;
-        if (totalScore >= 75.0) {
+        if (totalScore >= criticalScoreThreshold) {
             tier = PriorityTier.CRITICAL;
-        } else if (totalScore >= 55.0) {
+        } else if (totalScore >= highScoreThreshold) {
             tier = PriorityTier.HIGH;
-        } else if (totalScore >= 35.0) {
+        } else if (totalScore >= mediumScoreThreshold) {
             tier = PriorityTier.MEDIUM;
         } else {
             tier = PriorityTier.LOW;

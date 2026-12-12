@@ -44,11 +44,19 @@ public class SessionDeviceBindingService {
     ) {}
 
     private final JdbcClient db;
+    private final Duration defaultTtl;
     private final Map<UUID, SessionRecord> memorySessions = new ConcurrentHashMap<>();
     private final SecureRandom secureRandom = new SecureRandom();
 
     public SessionDeviceBindingService(JdbcClient db) {
+        this(db, Duration.ofDays(30));
+    }
+
+    public SessionDeviceBindingService(JdbcClient db, Duration defaultTtl) {
         this.db = db;
+        this.defaultTtl = (defaultTtl != null && !defaultTtl.isNegative() && !defaultTtl.isZero())
+                ? defaultTtl
+                : Duration.ofDays(30);
     }
 
     public TokenPair createSession(UUID userId, String deviceId, String deviceFingerprint, Duration ttl) {
@@ -61,7 +69,7 @@ public class SessionDeviceBindingService {
         String refreshTokenHash = hashToken(refreshToken);
         String accessToken = generateSecureToken();
         Instant now = Instant.now();
-        Instant expiresAt = now.plus(ttl != null ? ttl : Duration.ofDays(30));
+        Instant expiresAt = now.plus(ttl != null ? ttl : defaultTtl);
 
         SessionRecord session = new SessionRecord(
                 sessionId,

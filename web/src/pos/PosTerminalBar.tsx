@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
+import { config } from "../config";
 import { formatMoney, parseMoney } from "../money";
 import { isFeatureNotEnabled, PosCashier, PosShift, PosTerminal } from "./posHelpers";
 
@@ -433,9 +434,9 @@ export function PosTerminalBar({
         <form onSubmit={shift ? closeShift : openShift} className="pos-drawer">
           <div className="grid-2">
             {shift ? (
-              <label>Closing Cash Count (GH₵)<input className="mono" inputMode="decimal" value={closingCash} onChange={(e) => setClosingCash(e.target.value)} required /></label>
+              <label>Closing Cash Count ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={closingCash} onChange={(e) => setClosingCash(e.target.value)} required /></label>
             ) : (
-              <label>Opening Float (GH₵)<input className="mono" inputMode="decimal" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} required /></label>
+              <label>Opening Float ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} required /></label>
             )}
             <label>Notes<input value={shiftNotes} onChange={(e) => setShiftNotes(e.target.value)} placeholder="Optional shift notes" /></label>
           </div>

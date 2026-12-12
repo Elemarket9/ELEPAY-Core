@@ -68,6 +68,17 @@ public class CardAcquiringRail implements PaymentRail {
     private final NetworkHealthDetector health;
     private final ObjectMapper json;
     private final HttpClient client;
+    private Duration requestTimeout = Duration.ofSeconds(15);
+    private Duration queryTimeout = Duration.ofSeconds(10);
+
+    @Autowired(required = false)
+    void setTimeouts(
+            @Value("${elepay.rails.card.request-timeout-seconds:15}") long requestTimeoutSeconds,
+            @Value("${elepay.rails.card.query-timeout-seconds:10}") long queryTimeoutSeconds
+    ) {
+        if (requestTimeoutSeconds > 0) this.requestTimeout = Duration.ofSeconds(requestTimeoutSeconds);
+        if (queryTimeoutSeconds > 0) this.queryTimeout = Duration.ofSeconds(queryTimeoutSeconds);
+    }
 
     @Autowired
     public CardAcquiringRail(
@@ -80,7 +91,8 @@ public class CardAcquiringRail implements PaymentRail {
             @Value("${elepay.rails.card.acquirer-url:}") String acquirerUrl,
             @Value("${elepay.rails.card.acquirer-id:}") String acquirerId,
             @Value("${elepay.rails.card.acquirer-secret:}") String acquirerSecret,
-            @Value("${elepay.rails.card.webhook-secret:}") String webhookSecret
+            @Value("${elepay.rails.card.webhook-secret:}") String webhookSecret,
+            @Value("${elepay.rails.card.connect-timeout-seconds:5}") long connectTimeoutSeconds
     ) {
         this(
                 ExecutionMode.parse(mode),
@@ -94,10 +106,26 @@ public class CardAcquiringRail implements PaymentRail {
                 health,
                 json,
                 HttpClient.newBuilder()
-                        .connectTimeout(Duration.ofSeconds(5))
+                        .connectTimeout(Duration.ofSeconds(Math.max(1L, connectTimeoutSeconds)))
                         .followRedirects(HttpClient.Redirect.NEVER)
                         .build()
         );
+    }
+
+    public CardAcquiringRail(
+            ObjectMapper json,
+            NetworkHealthDetector health,
+            CardTokenVault cardTokenVault,
+            NetworkTokenService networkTokenService,
+            CustodianBankBackstopService custodianBackstop,
+            String mode,
+            String acquirerUrl,
+            String acquirerId,
+            String acquirerSecret,
+            String webhookSecret
+    ) {
+        this(json, health, cardTokenVault, networkTokenService, custodianBackstop,
+                mode, acquirerUrl, acquirerId, acquirerSecret, webhookSecret, 5L);
     }
 
     public CardAcquiringRail(
@@ -218,7 +246,7 @@ public class CardAcquiringRail implements PaymentRail {
                     "returnUrl", charge.returnUrl() != null ? charge.returnUrl() : ""
             );
             HttpRequest req = HttpRequest.newBuilder(acquirerBaseUri.resolve("/v1/acquiring/charges"))
-                    .timeout(Duration.ofSeconds(15))
+                    .timeout(requestTimeout)
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .header("X-Acquirer-Id", acquirerId)
@@ -271,7 +299,7 @@ public class CardAcquiringRail implements PaymentRail {
                     "mode", mode.name()
             );
             HttpRequest req = HttpRequest.newBuilder(acquirerBaseUri.resolve("/v1/acquiring/refunds"))
-                    .timeout(Duration.ofSeconds(15))
+                    .timeout(requestTimeout)
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .header("X-Acquirer-Id", acquirerId)
@@ -299,7 +327,7 @@ public class CardAcquiringRail implements PaymentRail {
         try {
             String encodedRef = java.net.URLEncoder.encode(reference, StandardCharsets.UTF_8);
             HttpRequest req = HttpRequest.newBuilder(acquirerBaseUri.resolve("/v1/acquiring/transactions/" + encodedRef))
-                    .timeout(Duration.ofSeconds(10))
+                    .timeout(queryTimeout)
                     .header("Accept", "application/json")
                     .header("X-Acquirer-Id", acquirerId)
                     .header("Authorization", "Bearer " + acquirerSecret)

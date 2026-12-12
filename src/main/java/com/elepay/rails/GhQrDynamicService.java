@@ -51,6 +51,23 @@ public class GhQrDynamicService {
     ) {}
 
     private final JdbcClient db;
+    private String defaultCurrency = "GHS";
+    private String defaultMerchantCity = "Accra";
+    private String defaultMerchantName = "ELEPAY Merchant";
+    private Duration defaultTtl = Duration.ofMinutes(15);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setGhQrDefaults(
+            @org.springframework.beans.factory.annotation.Value("${elepay.ghqr.default-currency:GHS}") String defaultCurrency,
+            @org.springframework.beans.factory.annotation.Value("${elepay.ghqr.merchant-city:Accra}") String defaultMerchantCity,
+            @org.springframework.beans.factory.annotation.Value("${elepay.ghqr.default-merchant-name:ELEPAY Merchant}") String defaultMerchantName,
+            @org.springframework.beans.factory.annotation.Value("${elepay.ghqr.default-ttl-minutes:15}") long defaultTtlMinutes
+    ) {
+        if (defaultCurrency != null && !defaultCurrency.isBlank()) this.defaultCurrency = defaultCurrency.trim();
+        if (defaultMerchantCity != null && !defaultMerchantCity.isBlank()) this.defaultMerchantCity = defaultMerchantCity.trim();
+        if (defaultMerchantName != null && !defaultMerchantName.isBlank()) this.defaultMerchantName = defaultMerchantName.trim();
+        if (defaultTtlMinutes > 0) this.defaultTtl = Duration.ofMinutes(defaultTtlMinutes);
+    }
 
     public GhQrDynamicService(JdbcClient db) {
         this.db = db;
@@ -72,9 +89,9 @@ public class GhQrDynamicService {
 
         UUID id = UUID.randomUUID();
         String qrReference = "GHQR-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase();
-        String curr = (currency != null && !currency.isBlank()) ? currency : "GHS";
-        String city = (merchantCity != null && !merchantCity.isBlank()) ? merchantCity : "Accra";
-        String name = (merchantName != null && !merchantName.isBlank()) ? merchantName : "ELEPAY Merchant";
+        String curr = (currency != null && !currency.isBlank()) ? currency : defaultCurrency;
+        String city = (merchantCity != null && !merchantCity.isBlank()) ? merchantCity : defaultMerchantCity;
+        String name = (merchantName != null && !merchantName.isBlank()) ? merchantName : defaultMerchantName;
 
         BigDecimal majorUnits = BigDecimal.valueOf(amountPesewas).divide(BigDecimal.valueOf(100), 2, RoundingMode.UNNECESSARY);
 
@@ -89,7 +106,7 @@ public class GhQrDynamicService {
                 .build();
 
         String crcChecksum = payloadText.substring(payloadText.length() - 4);
-        Duration expiryDuration = (ttl != null && !ttl.isNegative() && !ttl.isZero()) ? ttl : Duration.ofMinutes(15);
+        Duration expiryDuration = (ttl != null && !ttl.isNegative() && !ttl.isZero()) ? ttl : defaultTtl;
         OffsetDateTime now = OffsetDateTime.now();
         OffsetDateTime expiresAt = now.plus(expiryDuration);
 

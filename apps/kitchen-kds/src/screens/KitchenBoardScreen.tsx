@@ -8,6 +8,7 @@ import {
   DeviceCredential,
   ElepayClient,
   emptyKdsState,
+  getMobileConfig,
   KDS_CANCEL_REASONS,
   KDS_LANES,
   kdsApplySync,
@@ -259,7 +260,7 @@ export function KitchenBoardScreen({ client, device, setup, onChangeStation, onU
 
   useEffect(() => {
     if (!notice) return;
-    const t = setTimeout(() => setNotice(null), 6000);
+    const t = setTimeout(() => setNotice(null), getMobileConfig().noticeDismissMs);
     return () => clearTimeout(t);
   }, [notice]);
 
@@ -619,11 +620,12 @@ export function KitchenBoardScreen({ client, device, setup, onChangeStation, onU
 }
 
 function formatGhanaClock(ts: number): string {
+  const { locale, timeZone } = getMobileConfig();
   try {
-    return new Date(ts).toLocaleTimeString("en-GH", {
+    return new Date(ts).toLocaleTimeString(locale, {
       hour: "2-digit",
       minute: "2-digit",
-      timeZone: "Africa/Accra",
+      timeZone,
     });
   } catch {
     const d = new Date(ts);

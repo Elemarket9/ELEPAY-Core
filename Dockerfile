@@ -37,5 +37,5 @@ ENV SPRING_PROFILES_ACTIVE=prod JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+
 # Liveness/readiness via the management health endpoint (management.server.port default 9090, bound to
 # loopback). Override the port with ELEPAY_MANAGEMENT_PORT at build/runtime if changed.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:9090/actuator/health || exit 1
+    CMD curl -fsS "http://127.0.0.1:${ELEPAY_MANAGEMENT_PORT:-9090}/actuator/health" || exit 1
 ENTRYPOINT ["java", "-jar", "/app/elepay.jar"]

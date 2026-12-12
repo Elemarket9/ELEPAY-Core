@@ -108,12 +108,12 @@ class AdversarialInventoryRestaurantRegressionTest extends PostgresTestBase {
         var supplier = poService.createSupplier(merchantId, "Accra Mills", "mills@example.com", "0240000001", "Tema");
 
         // Fractional PO 0.5 @ 501p => 250.5 -> HALF_UP => 251p (not truncated to 0)
-        var po = poService.createPurchaseOrder(merchantId, supplier.id(), wh.id(), "PO-FRAC-1",
+        var po = poService.createPurchaseOrder(merchantId, supplier.id(), wh.id(), "PO-FRAC-" + UUID.randomUUID().toString().substring(0, 6),
                 List.of(new PurchaseOrderService.PoItemInput(variant.id(), 501L, new BigDecimal("0.5"))));
         assertThat(po.totalCostPesewas()).isEqualTo(251L);
 
         // Overflowing PO cost throws IllegalArgumentException (HTTP 400)
-        assertThatThrownBy(() -> poService.createPurchaseOrder(merchantId, supplier.id(), wh.id(), "PO-OVERFLOW",
+        assertThatThrownBy(() -> poService.createPurchaseOrder(merchantId, supplier.id(), wh.id(), "PO-OVERFLOW-" + UUID.randomUUID().toString().substring(0, 6),
                 List.of(new PurchaseOrderService.PoItemInput(variant.id(), Long.MAX_VALUE, BigDecimal.TEN))))
                 .isInstanceOf(IllegalArgumentException.class);
 

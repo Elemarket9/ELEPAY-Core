@@ -12,7 +12,7 @@ import { KitchenBoardScreen } from "./src/screens/KitchenBoardScreen";
 const KEY_URL = "elepay_kds_base_url";
 const KEY_DEVICE = "elepay_kds_device";
 const KEY_SETUP = "elepay_kds_setup";
-const DEFAULT_URL = defaultServerUrl(Platform.OS, __DEV__, process.env.EXPO_PUBLIC_ELEPAY_API_URL);
+const DEFAULT_URL = defaultServerUrl(Platform.OS, __DEV__);
 
 export default function App() {
   const [booted, setBooted] = useState(false);

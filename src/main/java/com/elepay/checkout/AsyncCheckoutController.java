@@ -37,6 +37,12 @@ class AsyncCheckoutController {
     private final MerchantAccess access;
     private final IngestionQueue ingestion;
     private final ObjectMapper json;
+    private int maxBatchSize = MAX_BATCH_SIZE;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMaxBatchSize(@org.springframework.beans.factory.annotation.Value("${elepay.checkout.async-max-batch-size:100}") int maxBatchSize) {
+        if (maxBatchSize > 0) this.maxBatchSize = maxBatchSize;
+    }
 
     AsyncCheckoutController(MerchantAccess access, IngestionQueue ingestion, ObjectMapper json) {
         this.access = access;
@@ -90,10 +96,10 @@ class AsyncCheckoutController {
                     "Batch Idempotency-Key must be at most 190 characters");
         }
         if (body == null || body.items() == null || body.items().isEmpty()) {
-            throw ApiException.badRequest("empty_batch", "Batch must contain between 1 and " + MAX_BATCH_SIZE + " items");
+            throw ApiException.badRequest("empty_batch", "Batch must contain between 1 and " + maxBatchSize + " items");
         }
-        if (body.items().size() > MAX_BATCH_SIZE) {
-            throw ApiException.badRequest("batch_too_large", "Batch cannot exceed " + MAX_BATCH_SIZE + " items");
+        if (body.items().size() > maxBatchSize) {
+            throw ApiException.badRequest("batch_too_large", "Batch cannot exceed " + maxBatchSize + " items");
         }
 
         List<IngestionCommand> commands = new ArrayList<>(body.items().size());

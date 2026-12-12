@@ -13,9 +13,37 @@ public class AgentOnboardingService {
 
     private final JdbcClient db;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    private final long tier1MaxSinglePesewas;
+    private final long tier1DailyLimitPesewas;
+    private final long tier2MaxSinglePesewas;
+    private final long tier2DailyLimitPesewas;
+    private final long tier3MaxSinglePesewas;
+    private final long tier3DailyLimitPesewas;
+    private final String defaultCurrency;
 
     public AgentOnboardingService(JdbcClient db) {
+        this(db, 100_000L, 1_000_000L, 500_000L, 5_000_000L, 2_000_000L, 20_000_000L, "GHS");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AgentOnboardingService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier1.max-single-pesewas:100000}") long tier1MaxSinglePesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier1.daily-limit-pesewas:1000000}") long tier1DailyLimitPesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier2.max-single-pesewas:500000}") long tier2MaxSinglePesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier2.daily-limit-pesewas:5000000}") long tier2DailyLimitPesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier3.max-single-pesewas:2000000}") long tier3MaxSinglePesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier3.daily-limit-pesewas:20000000}") long tier3DailyLimitPesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.agents.default-currency:GHS}") String defaultCurrency) {
         this.db = db;
+        this.tier1MaxSinglePesewas = tier1MaxSinglePesewas > 0 ? tier1MaxSinglePesewas : 100_000L;
+        this.tier1DailyLimitPesewas = tier1DailyLimitPesewas > 0 ? tier1DailyLimitPesewas : 1_000_000L;
+        this.tier2MaxSinglePesewas = tier2MaxSinglePesewas > 0 ? tier2MaxSinglePesewas : 500_000L;
+        this.tier2DailyLimitPesewas = tier2DailyLimitPesewas > 0 ? tier2DailyLimitPesewas : 5_000_000L;
+        this.tier3MaxSinglePesewas = tier3MaxSinglePesewas > 0 ? tier3MaxSinglePesewas : 2_000_000L;
+        this.tier3DailyLimitPesewas = tier3DailyLimitPesewas > 0 ? tier3DailyLimitPesewas : 20_000_000L;
+        this.defaultCurrency = (defaultCurrency == null || defaultCurrency.isBlank())
+                ? "GHS" : defaultCurrency.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     public record AgentRegistration(
@@ -66,19 +94,19 @@ public class AgentOnboardingService {
 
         switch (tier) {
             case "TIER_3" -> {
-                maxCashIn = 2000000L;    // 20,000 GHS
-                maxCashOut = 2000000L;   // 20,000 GHS
-                dailyLimit = 20000000L;  // 200,000 GHS
+                maxCashIn = tier3MaxSinglePesewas;
+                maxCashOut = tier3MaxSinglePesewas;
+                dailyLimit = tier3DailyLimitPesewas;
             }
             case "TIER_2" -> {
-                maxCashIn = 500000L;     // 5,000 GHS
-                maxCashOut = 500000L;    // 5,000 GHS
-                dailyLimit = 5000000L;   // 50,000 GHS
+                maxCashIn = tier2MaxSinglePesewas;
+                maxCashOut = tier2MaxSinglePesewas;
+                dailyLimit = tier2DailyLimitPesewas;
             }
             default -> { // TIER_1
-                maxCashIn = 100000L;     // 1,000 GHS
-                maxCashOut = 100000L;    // 1,000 GHS
-                dailyLimit = 1000000L;   // 10,000 GHS
+                maxCashIn = tier1MaxSinglePesewas;
+                maxCashOut = tier1MaxSinglePesewas;
+                dailyLimit = tier1DailyLimitPesewas;
             }
         }
 
@@ -104,8 +132,8 @@ public class AgentOnboardingService {
             INSERT INTO agent_float_account
             (id, agent_id, available_float_pesewas, reserved_float_pesewas,
              accrued_commission_pesewas, total_lifetime_commission_pesewas, currency)
-            VALUES (?, ?, 0, 0, 0, 0, 'GHS')
-        """).params(floatId, agentId)
+            VALUES (?, ?, 0, 0, 0, 0, ?)
+        """).params(floatId, agentId, defaultCurrency)
         .update();
 
         return getAgentById(agentId).orElseThrow();

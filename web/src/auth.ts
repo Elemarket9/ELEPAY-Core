@@ -1,13 +1,14 @@
 import type { UserManager } from "oidc-client-ts";
+import { config, resolveApiUrl } from "./config";
 
 /**
  * Supports three authentication modes:
  * 1. Native ELEPAY Auth: Email/Phone + Password + dual Email & SMS 6-digit verification (/v1/auth/*).
  * 2. Production OIDC SSO: Authorization code flow with PKCE against the configured issuer.
- * 3. Development quick sign-in: /dev/token (dev/test/sandbox profiles only).
+ * 3. Development quick sign-in: /dev/token (dev/test/sandbox builds only — disabled in PROD).
  */
-const issuer = import.meta.env.VITE_OIDC_ISSUER as string | undefined;
-const clientId = import.meta.env.VITE_OIDC_CLIENT_ID as string | undefined;
+const issuer = config.oidcIssuer;
+const clientId = config.oidcClientId;
 
 let managerPromise: Promise<UserManager> | null = null;
 
@@ -17,10 +18,10 @@ function oidc(): Promise<UserManager> | null {
   managerPromise ??= import("oidc-client-ts").then(({ UserManager, WebStorageStateStore }) => new UserManager({
     authority: issuer,
     client_id: clientId,
-    redirect_uri: window.location.origin + "/app/callback",
+    redirect_uri: window.location.origin + config.oidcCallbackPath,
     post_logout_redirect_uri: window.location.origin,
     response_type: "code",
-    scope: "openid profile email phone",
+    scope: config.oidcScope,
     userStore: new WebStorageStateStore({ store: window.sessionStorage }),
   }));
   return managerPromise;
@@ -31,6 +32,7 @@ const NATIVE_KEY = "elepay.nativeToken";
 const USER_KEY = "elepay.authUser";
 
 export const oidcEnabled = Boolean(issuer && clientId);
+export const devAuthEnabled = config.devAuthEnabled;
 
 export interface AuthChallenge {
   challengeId: string;
@@ -87,7 +89,7 @@ export function securityKeySetupRequired(): boolean {
 }
 
 async function authPost<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(resolveApiUrl(path), {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(body),
@@ -197,7 +199,7 @@ export async function getToken(): Promise<string | null> {
     const user = await (await pending).getUser();
     return user && !user.expired ? user.access_token : null;
   }
-  return sessionStorage.getItem(DEV_KEY);
+  return devAuthEnabled ? sessionStorage.getItem(DEV_KEY) : null;
 }
 
 export async function signInOidc(): Promise<void> {
@@ -212,7 +214,10 @@ export async function signIn(devSubject?: string, roles: string[] = []): Promise
     await (await pending).signinRedirect({ state: window.location.pathname });
     return;
   }
-  const response = await fetch("/dev/token", {
+  if (!devAuthEnabled) {
+    throw new Error("Development sign-in is disabled in production builds");
+  }
+  const response = await fetch(resolveApiUrl("/dev/token"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ subject: devSubject, roles }),

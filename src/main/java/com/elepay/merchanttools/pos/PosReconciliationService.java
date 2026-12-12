@@ -34,10 +34,23 @@ public class PosReconciliationService {
 
     private final JdbcClient db;
     private final Audit audit;
+    private final int maxAgeDays;
+    private final long maxTolerancePesewas;
 
     public PosReconciliationService(JdbcClient db, Audit audit) {
+        this(db, audit, MAX_AGE_DAYS, MAX_TOLERANCE_PESEWAS);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PosReconciliationService(
+            JdbcClient db,
+            Audit audit,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.reconciliation.max-age-days:400}") int maxAgeDays,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.reconciliation.max-tolerance-pesewas:10000}") long maxTolerancePesewas) {
         this.db = db;
         this.audit = audit;
+        this.maxAgeDays = maxAgeDays > 0 ? maxAgeDays : MAX_AGE_DAYS;
+        this.maxTolerancePesewas = maxTolerancePesewas >= 0 ? maxTolerancePesewas : MAX_TOLERANCE_PESEWAS;
     }
 
     public record SubmitRequest(UUID merchantId, UUID branchId, LocalDate businessDate,
@@ -63,14 +76,14 @@ public class PosReconciliationService {
         if (day.isAfter(today)) {
             throw ApiException.badRequest("future_business_date", "A business day in the future cannot be reconciled");
         }
-        if (day.isBefore(today.minusDays(MAX_AGE_DAYS))) {
+        if (day.isBefore(today.minusDays(maxAgeDays))) {
             throw ApiException.badRequest("business_date_too_old",
-                    "Reconcile within " + MAX_AGE_DAYS + " days of the business day");
+                    "Reconcile within " + maxAgeDays + " days of the business day");
         }
         long tolerance = req.tolerancePesewas() != null ? req.tolerancePesewas() : 0L;
-        if (tolerance < 0 || tolerance > MAX_TOLERANCE_PESEWAS) {
+        if (tolerance < 0 || tolerance > maxTolerancePesewas) {
             throw ApiException.badRequest("invalid_tolerance",
-                    "Tolerance must be between 0 and " + MAX_TOLERANCE_PESEWAS + " pesewas");
+                    "Tolerance must be between 0 and " + maxTolerancePesewas + " pesewas");
         }
         String notes = req.notes() == null || req.notes().isBlank() ? null : req.notes().trim();
         if (notes != null && notes.length() > 1000) {

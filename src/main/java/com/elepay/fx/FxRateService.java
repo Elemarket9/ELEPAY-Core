@@ -7,6 +7,8 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,14 +23,31 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FxRateService {
     private static final MathContext MC = new MathContext(18, RoundingMode.HALF_UP);
-    private static final BigDecimal OUTLIER_THRESHOLD = new BigDecimal("0.0200"); // 2.0% deviation from median
+    private static final BigDecimal DEFAULT_OUTLIER_THRESHOLD = new BigDecimal("0.0200");
     private static final Duration DEFAULT_MAX_AGE = Duration.ofMinutes(15);
     private static final Duration DEFAULT_TTL = Duration.ofMinutes(30);
 
     private final JdbcClient db;
+    private final BigDecimal outlierThreshold;
+    private final Duration maxAge;
+    private final Duration ttl;
 
     public FxRateService(JdbcClient db) {
+        this(db, DEFAULT_OUTLIER_THRESHOLD, DEFAULT_MAX_AGE.toMinutes(), DEFAULT_TTL.toMinutes());
+    }
+
+    @Autowired
+    public FxRateService(
+            JdbcClient db,
+            @Value("${elepay.fx.rate.outlier-threshold:0.0200}") BigDecimal outlierThreshold,
+            @Value("${elepay.fx.rate.max-age-minutes:15}") long maxAgeMinutes,
+            @Value("${elepay.fx.rate.ttl-minutes:30}") long ttlMinutes
+    ) {
         this.db = db;
+        this.outlierThreshold = (outlierThreshold != null && outlierThreshold.compareTo(BigDecimal.ZERO) > 0)
+                ? outlierThreshold : DEFAULT_OUTLIER_THRESHOLD;
+        this.maxAge = maxAgeMinutes > 0 ? Duration.ofMinutes(maxAgeMinutes) : DEFAULT_MAX_AGE;
+        this.ttl = ttlMinutes > 0 ? Duration.ofMinutes(ttlMinutes) : DEFAULT_TTL;
     }
 
     public record RateSource(UUID id, String source, String sourceCurrency, String destinationCurrency,
@@ -74,8 +93,8 @@ public class FxRateService {
      */
     @Transactional
     public BlendedRate synthesizeRate(String sourceCurrency, String destinationCurrency, Duration maxAge) {
-        Duration requestedAge = (maxAge != null && !maxAge.isNegative() && !maxAge.isZero()) ? maxAge : DEFAULT_MAX_AGE;
-        Duration age = requestedAge.compareTo(DEFAULT_MAX_AGE) > 0 ? DEFAULT_MAX_AGE : requestedAge;
+        Duration requestedAge = (maxAge != null && !maxAge.isNegative() && !maxAge.isZero()) ? maxAge : this.maxAge;
+        Duration age = requestedAge.compareTo(this.maxAge) > 0 ? this.maxAge : requestedAge;
         OffsetDateTime observedAt = OffsetDateTime.now();
         OffsetDateTime cutoff = observedAt.minus(age);
 
@@ -112,17 +131,17 @@ public class FxRateService {
             median = sortedMids.get((size / 2) - 1).add(sortedMids.get(size / 2)).divide(BigDecimal.valueOf(2), MC);
         }
 
-        // Identify outliers (for 2 sources, require consensus within OUTLIER_THRESHOLD)
+        // Identify outliers (for 2 sources, require consensus within outlierThreshold)
         List<RateSource> validSources = new ArrayList<>();
         int outlierCount = 0;
         for (RateSource r : raw) {
             BigDecimal diff = r.midRate().subtract(median).abs();
             BigDecimal relativeDiff = diff.divide(median, MC);
-            if (size >= 3 && relativeDiff.compareTo(OUTLIER_THRESHOLD) > 0) {
+            if (size >= 3 && relativeDiff.compareTo(outlierThreshold) > 0) {
                 // Outlier detected
                 db.sql("UPDATE fx_rate_source SET status = 'outlier' WHERE id = :id").param("id", r.id()).update();
                 outlierCount++;
-            } else if (size == 2 && relativeDiff.compareTo(OUTLIER_THRESHOLD) > 0) {
+            } else if (size == 2 && relativeDiff.compareTo(outlierThreshold) > 0) {
                 throw ApiException.conflict("fx_rate_no_consensus",
                         "Two market observations diverge beyond allowed tolerance");
             } else {
@@ -171,7 +190,7 @@ public class FxRateService {
         OffsetDateTime sourceExpiry = validSources.stream()
                 .map(r -> r.capturedAt().plus(age))
                 .min(Comparator.naturalOrder()).orElseThrow();
-        OffsetDateTime ttlExpiry = now.plus(DEFAULT_TTL);
+        OffsetDateTime ttlExpiry = now.plus(this.ttl);
         OffsetDateTime validUntil = sourceExpiry.isBefore(ttlExpiry) ? sourceExpiry : ttlExpiry;
         if (!validUntil.isAfter(now)) {
             throw ApiException.conflict("fx_rate_stale", "Market observations expired during synthesis");
@@ -205,6 +224,6 @@ public class FxRateService {
                         rs.getObject(8, OffsetDateTime.class), rs.getObject(9, OffsetDateTime.class)))
                 .optional();
 
-        return existing.orElseGet(() -> synthesizeRate(sourceCurrency, destinationCurrency, DEFAULT_MAX_AGE));
+        return existing.orElseGet(() -> synthesizeRate(sourceCurrency, destinationCurrency, this.maxAge));
     }
 }

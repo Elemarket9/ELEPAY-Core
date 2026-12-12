@@ -31,12 +31,13 @@ import org.springframework.web.client.RestClient;
 @Component
 public class Webhooks implements OutboxConsumer {
     private static final Logger log = LoggerFactory.getLogger(Webhooks.class);
-    private static final int MAX_ATTEMPTS = 12;
+    private static final int DEFAULT_MAX_ATTEMPTS = 12;
 
     private final JdbcClient db;
     private final RestClient http;
     private final org.apache.hc.client5.http.impl.classic.CloseableHttpClient transport;
     private final boolean enabled;
+    private final int maxAttempts;
     private final TransactionTemplate tx;
 
     private final com.elepay.common.OutboundUrlGuard guard;
@@ -78,17 +79,28 @@ public class Webhooks implements OutboxConsumer {
     }
 
     Webhooks(JdbcClient db, boolean enabled, com.elepay.common.OutboundUrlGuard guard) {
-        this(db, enabled, guard, null);
+        this(db, enabled, guard, null, DEFAULT_MAX_ATTEMPTS, 5, 10);
+    }
+
+    Webhooks(JdbcClient db, boolean enabled, com.elepay.common.OutboundUrlGuard guard,
+             PlatformTransactionManager tm) {
+        this(db, enabled, guard, tm, DEFAULT_MAX_ATTEMPTS, 5, 10);
     }
 
     @Autowired
     Webhooks(JdbcClient db, @Value("${elepay.outbox.enabled:true}") boolean enabled,
              com.elepay.common.OutboundUrlGuard guard,
-             @Autowired(required = false) PlatformTransactionManager tm) {
+             @Autowired(required = false) PlatformTransactionManager tm,
+             @Value("${elepay.webhooks.max-attempts:12}") int maxAttempts,
+             @Value("${elepay.webhooks.connect-timeout-seconds:5}") int connectTimeoutSeconds,
+             @Value("${elepay.webhooks.read-timeout-seconds:10}") int readTimeoutSeconds) {
         this.db = db;
         this.enabled = enabled;
+        this.maxAttempts = Math.max(1, maxAttempts);
         this.guard = guard;
         this.tx = tm != null ? new TransactionTemplate(tm) : null;
+        int connTimeout = Math.max(1, connectTimeoutSeconds);
+        int readTimeout = Math.max(1, readTimeoutSeconds);
         var dns = new org.apache.hc.client5.http.DnsResolver() {
             @Override public java.net.InetAddress[] resolve(String host) throws java.net.UnknownHostException {
                 return guard.resolveForConnection(host);
@@ -101,13 +113,13 @@ public class Webhooks implements OutboxConsumer {
         var manager = org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder.create()
                 .setDnsResolver(dns)
                 .setDefaultConnectionConfig(org.apache.hc.client5.http.config.ConnectionConfig.custom()
-                        .setConnectTimeout(org.apache.hc.core5.util.Timeout.ofSeconds(5))
-                        .setSocketTimeout(org.apache.hc.core5.util.Timeout.ofSeconds(10)).build()).build();
+                        .setConnectTimeout(org.apache.hc.core5.util.Timeout.ofSeconds(connTimeout))
+                        .setSocketTimeout(org.apache.hc.core5.util.Timeout.ofSeconds(readTimeout)).build()).build();
         this.transport = org.apache.hc.client5.http.impl.classic.HttpClients.custom()
                 .setConnectionManager(manager).disableRedirectHandling().disableAutomaticRetries().disableCookieManagement()
                 .setDefaultRequestConfig(org.apache.hc.client5.http.config.RequestConfig.custom()
-                        .setConnectionRequestTimeout(org.apache.hc.core5.util.Timeout.ofSeconds(5))
-                        .setResponseTimeout(org.apache.hc.core5.util.Timeout.ofSeconds(10)).build()).build();
+                        .setConnectionRequestTimeout(org.apache.hc.core5.util.Timeout.ofSeconds(connTimeout))
+                        .setResponseTimeout(org.apache.hc.core5.util.Timeout.ofSeconds(readTimeout)).build()).build();
         this.http = RestClient.builder()
                 .requestFactory(new org.springframework.http.client.HttpComponentsClientHttpRequestFactory(transport)).build();
     }
@@ -318,7 +330,7 @@ public class Webhooks implements OutboxConsumer {
             }
             boolean ok = status != null && status >= 200 && status < 300;
             if (ok) delivered++;
-            String next = ok ? "delivered" : (p.attempts() + 1 >= MAX_ATTEMPTS ? "dead" : "pending");
+            String next = ok ? "delivered" : (p.attempts() + 1 >= maxAttempts ? "dead" : "pending");
             Integer finalStatus = status;
             String finalError = error;
             inTxVoid(() -> db.sql("""

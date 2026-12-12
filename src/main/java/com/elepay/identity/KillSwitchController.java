@@ -27,21 +27,29 @@ public class KillSwitchController {
     private final JdbcClient db;
     private final ObjectMapper json;
     private final boolean dualControl;
+    private final int proposalTtlHours;
 
     public KillSwitchController(KillSwitchService killSwitchService, ApiKeys apiKeys, JdbcClient db,
-                                @Value("${elepay.security.dual-control.enforced:true}") boolean dualControl) {
-        this(killSwitchService, apiKeys, db, new ObjectMapper(), dualControl);
+                                boolean dualControl) {
+        this(killSwitchService, apiKeys, db, new ObjectMapper(), dualControl, 24);
+    }
+
+    public KillSwitchController(KillSwitchService killSwitchService, ApiKeys apiKeys, JdbcClient db,
+                                ObjectMapper json, boolean dualControl) {
+        this(killSwitchService, apiKeys, db, json, dualControl, 24);
     }
 
     @Autowired
     public KillSwitchController(KillSwitchService killSwitchService, ApiKeys apiKeys, JdbcClient db,
                                 ObjectMapper json,
-                                @Value("${elepay.security.dual-control.enforced:true}") boolean dualControl) {
+                                @Value("${elepay.security.dual-control.enforced:true}") boolean dualControl,
+                                @Value("${elepay.security.maker-checker.proposal-ttl-hours:24}") int proposalTtlHours) {
         this.killSwitchService = killSwitchService;
         this.apiKeys = apiKeys;
         this.db = db;
         this.json = json != null ? json : new ObjectMapper();
         this.dualControl = dualControl;
+        this.proposalTtlHours = Math.max(1, proposalTtlHours);
     }
 
     public record GlobalKillSwitchRequest(
@@ -246,9 +254,10 @@ public class KillSwitchController {
                     id, action_type, resource_type, resource_id, merchant_id,
                     payload, reason, status, proposed_by, proposed_at, expires_at)
                 VALUES (:id, :action, :rt, :rid, :mid,
-                    CAST(:payload AS jsonb), :reason, 'PENDING', :by, now(), now() + interval '24 hours')""")
+                    CAST(:payload AS jsonb), :reason, 'PENDING', :by, now(), now() + make_interval(hours => :ttlHours))""")
                 .param("id", id).param("action", action).param("rt", resourceType).param("rid", resourceId)
                 .param("mid", merchantId).param("payload", payloadJson).param("reason", reason).param("by", proposer)
+                .param("ttlHours", proposalTtlHours)
                 .update();
         throw new ApiException(org.springframework.http.HttpStatus.ACCEPTED, "pending_approval",
                 "A different operations administrator must approve proposal " + id);

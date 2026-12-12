@@ -15,7 +15,7 @@ import { onPushTokenRefresh, registerForPush, unregisterPush } from "./src/push"
 
 const KEY_URL = "elepay_merchant_base_url";
 const KEY_TOKEN = "elepay_merchant_token";
-const DEFAULT_URL = defaultServerUrl(Platform.OS, __DEV__, process.env.EXPO_PUBLIC_ELEPAY_API_URL);
+const DEFAULT_URL = defaultServerUrl(Platform.OS, __DEV__);
 
 type Tab = "home" | "sales" | "collect" | "withdraw" | "takings";
 

@@ -24,10 +24,32 @@ public class KdsPrintService {
 
     private final JdbcClient db;
     private final MerchantAccess merchants;
+    private final int claimTimeoutSeconds;
+    private final int maxAttempts;
+    private final int screenStaleSeconds;
+    private final String receiptCurrency;
+    private final String receiptFooter;
 
     public KdsPrintService(JdbcClient db, MerchantAccess merchants) {
+        this(db, merchants, CLAIM_TIMEOUT_SECONDS, MAX_ATTEMPTS, KitchenStationService.SCREEN_STALE_SECONDS, "GHS", "THANK YOU!");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public KdsPrintService(
+            JdbcClient db,
+            MerchantAccess merchants,
+            @org.springframework.beans.factory.annotation.Value("${elepay.kds.print.claim-timeout-seconds:60}") int claimTimeoutSeconds,
+            @org.springframework.beans.factory.annotation.Value("${elepay.kds.print.max-attempts:5}") int maxAttempts,
+            @org.springframework.beans.factory.annotation.Value("${elepay.kds.station.screen-stale-seconds:120}") int screenStaleSeconds,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.receipt.default-currency:GHS}") String receiptCurrency,
+            @org.springframework.beans.factory.annotation.Value("${elepay.kds.receipt.footer:THANK YOU!}") String receiptFooter) {
         this.db = db;
         this.merchants = merchants;
+        this.claimTimeoutSeconds = claimTimeoutSeconds > 0 ? claimTimeoutSeconds : CLAIM_TIMEOUT_SECONDS;
+        this.maxAttempts = maxAttempts > 0 ? maxAttempts : MAX_ATTEMPTS;
+        this.screenStaleSeconds = screenStaleSeconds > 0 ? screenStaleSeconds : KitchenStationService.SCREEN_STALE_SECONDS;
+        this.receiptCurrency = (receiptCurrency == null || receiptCurrency.isBlank()) ? "GHS" : receiptCurrency.trim().toUpperCase(Locale.ROOT);
+        this.receiptFooter = (receiptFooter == null || receiptFooter.isBlank()) ? "THANK YOU!" : receiptFooter.trim();
     }
 
     public record PrintJob(UUID id, UUID merchantId, UUID stationId, String stationName, String printerAddress,
@@ -179,7 +201,7 @@ public class KdsPrintService {
                 order.createdAt(), reprint, lines,
                 order.subtotalPesewas(), order.discountPesewas(), order.taxPesewas(), order.tipPesewas(),
                 order.totalPesewas(), order.paidPesewas(), order.changePesewas(), payments
-        ), width);
+        ), width, receiptCurrency, receiptFooter);
 
         UUID id = UUID.randomUUID();
         db.sql("""
@@ -209,7 +231,7 @@ public class KdsPrintService {
         return db.sql("""
             SELECT last_seen_at IS NULL OR last_seen_at < now() - make_interval(secs => :stale)
             FROM restaurant_kitchen_station WHERE id = :s
-            """).param("s", stationId).param("stale", KitchenStationService.SCREEN_STALE_SECONDS)
+            """).param("s", stationId).param("stale", screenStaleSeconds)
                 .query(Boolean.class).single();
     }
 
@@ -300,7 +322,7 @@ public class KdsPrintService {
                     LIMIT 1
                     FOR UPDATE OF j SKIP LOCKED)
                 RETURNING id
-                """).param("device", deviceId).param("m", merchantId).param("timeout", CLAIM_TIMEOUT_SECONDS)
+                """).param("device", deviceId).param("m", merchantId).param("timeout", claimTimeoutSeconds)
                     .query(UUID.class).optional();
         } else {
             claimed = db.sql("""
@@ -323,7 +345,7 @@ public class KdsPrintService {
                     FOR UPDATE OF j SKIP LOCKED)
                 RETURNING id
                 """).param("device", deviceId).param("m", merchantId).param("branchId", branchId)
-                    .param("timeout", CLAIM_TIMEOUT_SECONDS)
+                    .param("timeout", claimTimeoutSeconds)
                     .query(UUID.class).optional();
         }
         return claimed.flatMap(this::get);
@@ -366,7 +388,7 @@ public class KdsPrintService {
                 SET status = CASE WHEN attempts >= :max THEN 'FAILED' ELSE 'PENDING' END,
                     last_error = left(:error, 500), claimed_by = NULL, claimed_at = NULL
                 WHERE id = :id AND status = 'CLAIMED' AND claimed_by = :device
-                """).param("id", jobId).param("device", deviceId).param("max", MAX_ATTEMPTS)
+                """).param("id", jobId).param("device", deviceId).param("max", maxAttempts)
                     .param("error", error == null ? "Printer error" : error).update();
         }
         return get(jobId).orElseThrow(() -> ApiException.notFound("Print job not found"));

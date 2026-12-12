@@ -40,16 +40,16 @@ public class AbusePenaltyBox {
     private static final Duration LEVEL_MEMORY = Duration.ofHours(24);
     static final int MAX_LOCAL_CLIENTS = 200_000;
 
-    // KEYS: strikes, ban, level. ARGV: weight, windowSeconds, threshold, ladder seconds...
+    // KEYS: strikes, ban, level. ARGV: weight, windowSeconds, threshold, levelMemorySeconds, ladder seconds...
     private static final RedisScript<Long> STRIKE_SCRIPT = new DefaultRedisScript<>("""
             local s = redis.call('INCRBY', KEYS[1], ARGV[1])
             if s == tonumber(ARGV[1]) then redis.call('EXPIRE', KEYS[1], ARGV[2]) end
             if s < tonumber(ARGV[3]) then return 0 end
             local lvl = redis.call('INCR', KEYS[3])
-            local idx = math.min(lvl, #ARGV - 3)
-            local secs = tonumber(ARGV[3 + idx])
-            -- remember the offence level for 24 h after the ban ends, not after it starts
-            redis.call('EXPIRE', KEYS[3], secs + 86400)
+            local idx = math.min(lvl, #ARGV - 4)
+            local secs = tonumber(ARGV[4 + idx])
+            -- remember the offence level after the ban ends, not after it starts
+            redis.call('EXPIRE', KEYS[3], secs + tonumber(ARGV[4]))
             redis.call('SET', KEYS[2], '1', 'EX', secs)
             redis.call('DEL', KEYS[1])
             return secs
@@ -59,29 +59,65 @@ public class AbusePenaltyBox {
     private final int threshold;
     private final Duration window;
     private final List<CidrBlock> exempt;
+    private final List<Duration> banLadder;
+    private final Duration levelMemory;
+    private final int maxLocalClients;
     @Nullable private final StringRedisTemplate redis;
     private final LongSupplier clockMillis;
     private final ConcurrentHashMap<String, LocalState> local = new ConcurrentHashMap<>();
-    private final com.elepay.common.RedisBreaker redisBreaker = new com.elepay.common.RedisBreaker(5_000);
+    private final com.elepay.common.RedisBreaker redisBreaker;
+
+    public AbusePenaltyBox(boolean enabled, int threshold, long windowSeconds,
+                           List<String> exemptAddresses, @Nullable StringRedisTemplate redis) {
+        this(enabled, threshold, Duration.ofSeconds(windowSeconds), exemptAddresses, redis, System::currentTimeMillis,
+                BAN_LADDER, LEVEL_MEMORY, MAX_LOCAL_CLIENTS, 5_000L);
+    }
 
     @Autowired
     public AbusePenaltyBox(@Value("${elepay.abuse.enabled:true}") boolean enabled,
                            @Value("${elepay.abuse.strike-threshold:60}") int threshold,
                            @Value("${elepay.abuse.window-seconds:600}") long windowSeconds,
                            @Value("${elepay.abuse.exempt-addresses:}") List<String> exemptAddresses,
-                           @Nullable StringRedisTemplate redis) {
-        this(enabled, threshold, Duration.ofSeconds(windowSeconds), exemptAddresses, redis, System::currentTimeMillis);
+                           @Nullable StringRedisTemplate redis,
+                           @Value("${elepay.abuse.ban-ladder-seconds:60,300,1800,7200,86400}") List<Long> banLadderSeconds,
+                           @Value("${elepay.abuse.level-memory-seconds:86400}") long levelMemorySeconds,
+                           @Value("${elepay.abuse.max-local-clients:200000}") int maxLocalClients,
+                           @Value("${elepay.abuse.redis-breaker-cooldown-ms:5000}") long redisBreakerCooldownMs) {
+        this(enabled, threshold, Duration.ofSeconds(windowSeconds), exemptAddresses, redis, System::currentTimeMillis,
+                parseLadder(banLadderSeconds), Duration.ofSeconds(Math.max(60L, levelMemorySeconds)),
+                Math.max(1_000, maxLocalClients), Math.max(100L, redisBreakerCooldownMs));
     }
 
     AbusePenaltyBox(boolean enabled, int threshold, Duration window, List<String> exemptAddresses,
                     @Nullable StringRedisTemplate redis, LongSupplier clockMillis) {
+        this(enabled, threshold, window, exemptAddresses, redis, clockMillis,
+                BAN_LADDER, LEVEL_MEMORY, MAX_LOCAL_CLIENTS, 5_000L);
+    }
+
+    private AbusePenaltyBox(boolean enabled, int threshold, Duration window, List<String> exemptAddresses,
+                            @Nullable StringRedisTemplate redis, LongSupplier clockMillis,
+                            List<Duration> banLadder, Duration levelMemory, int maxLocalClients,
+                            long redisBreakerCooldownMs) {
         this.enabled = enabled;
         this.threshold = Math.max(1, threshold);
         this.window = Objects.requireNonNull(window);
         this.exempt = exemptAddresses == null ? List.of()
                 : exemptAddresses.stream().filter(a -> a != null && !a.isBlank()).map(CidrBlock::parse).toList();
+        this.banLadder = (banLadder == null || banLadder.isEmpty()) ? BAN_LADDER : List.copyOf(banLadder);
+        this.levelMemory = levelMemory != null ? levelMemory : LEVEL_MEMORY;
+        this.maxLocalClients = Math.max(1_000, maxLocalClients);
         this.redis = redis;
         this.clockMillis = clockMillis;
+        this.redisBreaker = new com.elepay.common.RedisBreaker(Math.max(100L, redisBreakerCooldownMs));
+    }
+
+    private static List<Duration> parseLadder(List<Long> seconds) {
+        if (seconds == null || seconds.isEmpty()) return BAN_LADDER;
+        List<Duration> parsed = seconds.stream()
+                .filter(s -> s != null && s > 0)
+                .map(Duration::ofSeconds)
+                .toList();
+        return parsed.isEmpty() ? BAN_LADDER : parsed;
     }
 
     public boolean isExempt(String client) {
@@ -125,11 +161,12 @@ public class AbusePenaltyBox {
     }
 
     private Object[] ladderArgs(int weight) {
-        Object[] args = new Object[3 + BAN_LADDER.size()];
+        Object[] args = new Object[4 + banLadder.size()];
         args[0] = String.valueOf(weight);
         args[1] = String.valueOf(window.toSeconds());
         args[2] = String.valueOf(threshold);
-        for (int i = 0; i < BAN_LADDER.size(); i++) args[3 + i] = String.valueOf(BAN_LADDER.get(i).toSeconds());
+        args[3] = String.valueOf(levelMemory.toSeconds());
+        for (int i = 0; i < banLadder.size(); i++) args[4 + i] = String.valueOf(banLadder.get(i).toSeconds());
         return args;
     }
 
@@ -146,10 +183,10 @@ public class AbusePenaltyBox {
         long now = clockMillis.getAsLong();
         LocalState st = local.get(client);
         if (st == null) {
-            if (local.size() >= MAX_LOCAL_CLIENTS) {
+            if (local.size() >= maxLocalClients) {
                 local.entrySet().removeIf(e -> e.getValue().idle(now));
             }
-            if (local.size() >= MAX_LOCAL_CLIENTS) {
+            if (local.size() >= maxLocalClients) {
                 return 0; // table saturated; Redis or the edge proxy must carry the load
             }
             st = local.computeIfAbsent(client, k -> new LocalState());
@@ -159,13 +196,13 @@ public class AbusePenaltyBox {
                 st.windowStart = now;
                 st.points = 0;
             }
-            if (st.level > 0 && now - st.bannedUntil > LEVEL_MEMORY.toMillis()) {
+            if (st.level > 0 && now - st.bannedUntil > levelMemory.toMillis()) {
                 st.level = 0;
             }
             st.points += weight;
             if (st.points < threshold) return 0;
             st.level++;
-            Duration ban = BAN_LADDER.get(Math.min(st.level, BAN_LADDER.size()) - 1);
+            Duration ban = banLadder.get(Math.min(st.level, banLadder.size()) - 1);
             st.bannedUntil = now + ban.toMillis();
             st.points = 0;
             return ban.toSeconds();
@@ -183,7 +220,7 @@ public class AbusePenaltyBox {
         long bannedUntil;
 
         synchronized boolean idle(long now) {
-            return bannedUntil <= now && now - windowStart > window.toMillis() && now - bannedUntil > LEVEL_MEMORY.toMillis();
+            return bannedUntil <= now && now - windowStart > window.toMillis() && now - bannedUntil > levelMemory.toMillis();
         }
     }
 }

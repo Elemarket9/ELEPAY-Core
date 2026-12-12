@@ -19,9 +19,18 @@ public class PosCashierService {
     private static final Set<String> VALID_ROLES = Set.of("CASHIER", "SUPERVISOR", "MANAGER");
     private final JdbcClient db;
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+    private final int maxAttempts;
 
     public PosCashierService(JdbcClient db) {
+        this(db, MAX_ATTEMPTS);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PosCashierService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.cashier.max-pin-attempts:5}") int maxAttempts) {
         this.db = db;
+        this.maxAttempts = maxAttempts > 0 ? maxAttempts : MAX_ATTEMPTS;
     }
 
     public record Cashier(
@@ -175,7 +184,7 @@ public class PosCashierService {
                 UPDATE pos_cashier SET pin_failures = :f,
                        pin_locked_until = CASE WHEN :f >= :max THEN now() + interval '15 minutes' END
                 WHERE id = :id""")
-                .param("f", failures).param("max", MAX_ATTEMPTS).param("id", cashier.id()).update();
+                .param("f", failures).param("max", maxAttempts).param("id", cashier.id()).update();
         return false;
     }
 
@@ -208,7 +217,7 @@ public class PosCashierService {
                     UPDATE pos_cashier SET pin_failures = :f,
                            pin_locked_until = CASE WHEN :f >= :max THEN now() + interval '15 minutes' END
                     WHERE id = :id""")
-                    .param("f", failures).param("max", MAX_ATTEMPTS).param("id", cashier.id()).update();
+                    .param("f", failures).param("max", maxAttempts).param("id", cashier.id()).update();
             throw ApiException.forbidden("manager_pin_invalid", "Invalid manager PIN");
         }
 
@@ -254,7 +263,7 @@ public class PosCashierService {
                     WHERE id = :id
                     """)
                     .param("f", failures)
-                    .param("max", MAX_ATTEMPTS)
+                    .param("max", maxAttempts)
                     .param("id", soleManager.id())
                     .update();
         }

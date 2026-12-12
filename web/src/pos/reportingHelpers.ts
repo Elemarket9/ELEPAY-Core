@@ -2,6 +2,7 @@
  * Pure types and formatting helpers for Phase 6 (Live Order Management)
  * and Phase 7 (Owner Daily Report & CSV Export).
  */
+import { config } from "../config";
 
 export interface BranchView {
   id: string;
@@ -135,7 +136,7 @@ export interface DailyReport {
 export function todayInAccra(now: Date = new Date()): string {
   try {
     const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Africa/Accra",
+      timeZone: config.defaultTimezone,
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -316,13 +317,14 @@ export function formatDailyReportCsv(report: DailyReport, branchName?: string | 
   lines.push(csvRow(["Report", "Timezone", report.timezone]));
   lines.push(csvRow(["Report", "Branch", scopeLabel]));
   lines.push(csvRow(["Report", "Generated At", report.generatedAt]));
-  lines.push(csvRow(["Sales", "Gross Sales (GHS)", formatPesewasDecimal(report.sales.grossSalesPesewas)]));
-  lines.push(csvRow(["Sales", "Discounts (GHS)", formatPesewasDecimal(report.sales.discountsPesewas)]));
-  lines.push(csvRow(["Sales", "Voids (GHS)", formatPesewasDecimal(report.sales.voidsPesewas)]));
-  lines.push(csvRow(["Sales", "Net Sales (GHS)", formatPesewasDecimal(report.sales.netSalesPesewas)]));
-  lines.push(csvRow(["Sales", "Tax (GHS)", formatPesewasDecimal(report.sales.taxPesewas)]));
-  lines.push(csvRow(["Sales", "Tips (GHS)", formatPesewasDecimal(report.sales.tipsPesewas)]));
-  lines.push(csvRow(["Sales", "Total Collected (GHS)", formatPesewasDecimal(report.sales.totalCollectedPesewas)]));
+  const cur = config.defaultCurrency;
+  lines.push(csvRow(["Sales", `Gross Sales (${cur})`, formatPesewasDecimal(report.sales.grossSalesPesewas)]));
+  lines.push(csvRow(["Sales", `Discounts (${cur})`, formatPesewasDecimal(report.sales.discountsPesewas)]));
+  lines.push(csvRow(["Sales", `Voids (${cur})`, formatPesewasDecimal(report.sales.voidsPesewas)]));
+  lines.push(csvRow(["Sales", `Net Sales (${cur})`, formatPesewasDecimal(report.sales.netSalesPesewas)]));
+  lines.push(csvRow(["Sales", `Tax (${cur})`, formatPesewasDecimal(report.sales.taxPesewas)]));
+  lines.push(csvRow(["Sales", `Tips (${cur})`, formatPesewasDecimal(report.sales.tipsPesewas)]));
+  lines.push(csvRow(["Sales", `Total Collected (${cur})`, formatPesewasDecimal(report.sales.totalCollectedPesewas)]));
   lines.push(csvRow(["Sales", "Total Orders", report.sales.orderCount]));
   lines.push(csvRow(["Sales", "Paid Orders", report.sales.paidOrderCount]));
   lines.push(csvRow(["Sales", "Open Orders", report.sales.openOrderCount]));
@@ -330,16 +332,16 @@ export function formatDailyReportCsv(report: DailyReport, branchName?: string | 
   lines.push(csvRow(["Kitchen", "Tickets", report.kitchenTiming.ticketCount]));
   lines.push(csvRow(["Kitchen", "Avg Fired to Ready", formatDurationSeconds(report.kitchenTiming.avgFiredToReadySeconds)]));
   lines.push(csvRow(["Kitchen", "Avg Ready to Served", formatDurationSeconds(report.kitchenTiming.avgReadyToServedSeconds)]));
-  lines.push(csvRow(["Shift Cash", "Expected Cash (GHS)", formatPesewasDecimal(report.shiftCash.totalExpectedCashPesewas)]));
-  lines.push(csvRow(["Shift Cash", "Counted Cash (GHS)", formatPesewasDecimal(report.shiftCash.totalCountedCashPesewas)]));
-  lines.push(csvRow(["Shift Cash", "Variance (GHS)", formatPesewasDecimal(report.shiftCash.totalVariancePesewas)]));
+  lines.push(csvRow(["Shift Cash", `Expected Cash (${cur})`, formatPesewasDecimal(report.shiftCash.totalExpectedCashPesewas)]));
+  lines.push(csvRow(["Shift Cash", `Counted Cash (${cur})`, formatPesewasDecimal(report.shiftCash.totalCountedCashPesewas)]));
+  lines.push(csvRow(["Shift Cash", `Variance (${cur})`, formatPesewasDecimal(report.shiftCash.totalVariancePesewas)]));
   lines.push(csvRow(["Shift Cash", "Open Shifts", report.shiftCash.openShiftCount]));
   lines.push(csvRow(["Shift Cash", "Closed Shifts", report.shiftCash.closedShiftCount]));
 
   // Section 2: Tender Mix
   lines.push("");
   lines.push(csvRow(["Tender Mix"]));
-  lines.push(csvRow(["Tender Type", "Count", "Amount (GHS)"]));
+  lines.push(csvRow(["Tender Type", "Count", `Amount (${cur})`]));
   for (const t of report.tenderMix) {
     lines.push(csvRow([formatTenderLabel(t.tenderType), t.count, formatPesewasDecimal(t.amountPesewas)]));
   }
@@ -347,7 +349,7 @@ export function formatDailyReportCsv(report: DailyReport, branchName?: string | 
   // Section 3: Order Types
   lines.push("");
   lines.push(csvRow(["Order Types"]));
-  lines.push(csvRow(["Order Type", "Orders", "Total (GHS)", "Average Order Value (GHS)"]));
+  lines.push(csvRow(["Order Type", "Orders", `Total (${cur})`, `Average Order Value (${cur})`]));
   for (const ot of report.orderTypes) {
     lines.push(
       csvRow([
@@ -362,7 +364,7 @@ export function formatDailyReportCsv(report: DailyReport, branchName?: string | 
   // Section 4: Top Items by Revenue
   lines.push("");
   lines.push(csvRow(["Top Items by Revenue"]));
-  lines.push(csvRow(["Item", "Quantity", "Revenue (GHS)"]));
+  lines.push(csvRow(["Item", "Quantity", `Revenue (${cur})`]));
   for (const item of report.topItemsByRevenue) {
     lines.push(csvRow([item.itemName, formatQuantity(item.quantity), formatPesewasDecimal(item.revenuePesewas)]));
   }
@@ -370,7 +372,7 @@ export function formatDailyReportCsv(report: DailyReport, branchName?: string | 
   // Section 5: Top Items by Quantity
   lines.push("");
   lines.push(csvRow(["Top Items by Quantity"]));
-  lines.push(csvRow(["Item", "Quantity", "Revenue (GHS)"]));
+  lines.push(csvRow(["Item", "Quantity", `Revenue (${cur})`]));
   for (const item of report.topItemsByQuantity) {
     lines.push(csvRow([item.itemName, formatQuantity(item.quantity), formatPesewasDecimal(item.revenuePesewas)]));
   }
@@ -378,7 +380,7 @@ export function formatDailyReportCsv(report: DailyReport, branchName?: string | 
   // Section 6: Voids
   lines.push("");
   lines.push(csvRow(["Voids"]));
-  lines.push(csvRow(["Order #", "Item", "Quantity", "Amount (GHS)", "Reason", "Voided By", "Approved By", "Voided At"]));
+  lines.push(csvRow(["Order #", "Item", "Quantity", `Amount (${cur})`, "Reason", "Voided By", "Approved By", "Voided At"]));
   for (const v of report.voids) {
     lines.push(
       csvRow([

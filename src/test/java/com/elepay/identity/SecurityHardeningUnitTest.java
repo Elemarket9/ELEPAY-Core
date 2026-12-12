@@ -230,7 +230,7 @@ class SecurityHardeningUnitTest {
     @Test
     void securityConfigCorsAndIssuerOriginExtractionWork() {
         var config = new SecurityConfig();
-        var source = config.corsConfigurationSource("http://localhost:5173, http://localhost:8081");
+        var source = config.corsConfigurationSource("http://localhost:5173, http://localhost:8081", 3600L);
         var corsReq = new MockHttpServletRequest("OPTIONS", "/v1/merchants");
         var cors = source.getCorsConfiguration(corsReq);
         assertThat(cors).isNotNull();
@@ -238,6 +238,7 @@ class SecurityHardeningUnitTest {
         assertThat(cors.getAllowedMethods()).contains("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS");
         assertThat(cors.getAllowedHeaders()).contains("Authorization", "Idempotency-Key", "X-Elepay-Signature");
         assertThat(cors.getExposedHeaders()).contains("X-Trace-Id", "X-Span-Id", "Retry-After");
+        assertThat(cors.getMaxAge()).isEqualTo(3600L);
 
         assertThat(SecurityConfig.extractOrigin("https://auth.elepay.gh/realms/elepay")).isEqualTo("https://auth.elepay.gh");
         assertThat(SecurityConfig.extractOrigin("http://localhost:8180/realms/dev")).isEqualTo("http://localhost:8180");

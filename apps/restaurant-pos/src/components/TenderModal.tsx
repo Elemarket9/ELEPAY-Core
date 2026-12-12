@@ -20,6 +20,7 @@ import {
   colors,
   ElepayClient,
   formatMoney,
+  getMobileConfig,
   isTerminalStatusFailed,
   isTerminalStatusPaid,
   MOMO_NETWORKS,
@@ -47,9 +48,6 @@ const TENDER_BUTTONS = [
   ["GHQR", "ELEPAY GhQR"],
   ["CARD", "ELEPAY Card"],
 ] as const;
-
-const POLL_INTERVAL_MS = 3000;
-const POLL_MAX_MS = 5 * 60 * 1000;
 
 type ExternalTenderMode = "BANK_TRANSFER" | "EXTERNAL_MOMO" | "EXTERNAL_POS" | "EXTERNAL_CARD";
 type ModalTenderMode = TenderMode | ExternalTenderMode;
@@ -401,8 +399,9 @@ export function TenderModal({
   const startPolling = useCallback(
     (ord: PosOrder, refToPoll: string, usedFallback: boolean) => {
       stopPolling();
+      const { tenderPollIntervalMs, tenderPollMaxMs } = getMobileConfig();
       const gen = ++pollGenRef.current;
-      const deadline = Date.now() + POLL_MAX_MS;
+      const deadline = Date.now() + tenderPollMaxMs;
       usedFallbackRef.current = usedFallback;
       setPollStatus("PENDING");
       // Self-scheduling loop: one request in flight at a time, bounded duration.
@@ -450,9 +449,9 @@ export function TenderModal({
           setNotice("Still no rail confirmation. Ask the customer to check their wallet, then tap Verify Now.");
           return;
         }
-        pollRef.current = setTimeout(() => void tick(), POLL_INTERVAL_MS);
+        pollRef.current = setTimeout(() => void tick(), tenderPollIntervalMs);
       };
-      pollRef.current = setTimeout(() => void tick(), POLL_INTERVAL_MS);
+      pollRef.current = setTimeout(() => void tick(), tenderPollIntervalMs);
     },
     [client, completeDigitalOrder, stopPolling],
   );
@@ -1083,7 +1082,7 @@ export function TenderModal({
               </View>
             ) : mode === "CASH" ? (
               <View>
-                <Text style={styles.label}>Cash received (GH₵)</Text>
+                <Text style={styles.label}>Cash received ({getMobileConfig().currencySymbol.trim()})</Text>
                 <TextInput
                   style={styles.amountInput}
                   keyboardType="decimal-pad"
@@ -1121,7 +1120,7 @@ export function TenderModal({
                 <Text style={styles.mutedText}>
                   {EXTERNAL_META[mode].hint}
                 </Text>
-                <Text style={styles.label}>{EXTERNAL_META[mode].label} Amount (GH₵)</Text>
+                <Text style={styles.label}>{EXTERNAL_META[mode].label} Amount ({getMobileConfig().currencySymbol.trim()})</Text>
                 <TextInput
                   style={styles.amountInput}
                   keyboardType="decimal-pad"

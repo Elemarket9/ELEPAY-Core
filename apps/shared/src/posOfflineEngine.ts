@@ -4,6 +4,7 @@
  */
 
 import { ApiError } from "./api";
+import { getMobileConfig } from "./config";
 import type { PosCartLine, PosOrderItem, PosTerminal } from "./posHelpers";
 import type { CatalogRow, DiningTable, OrderItemKdsMeta, TenderType } from "./types";
 
@@ -82,7 +83,9 @@ export interface PosOfflineState {
   lastSyncAt: number | null;
 }
 
-const MAX_HISTORY = 50;
+function maxHistory(): number {
+  return getMobileConfig().posOfflineMaxHistory;
+}
 
 export function emptyPosOfflineState(): PosOfflineState {
   return {
@@ -325,7 +328,7 @@ export function posSettleOfflineOrder(
     settledAt: now,
   };
 
-  const history = [record, ...state.history].slice(0, MAX_HISTORY);
+  const history = [record, ...state.history].slice(0, maxHistory());
   return {
     ...state,
     queue,
@@ -345,7 +348,8 @@ export function posRetryFailedOrder(state: PosOfflineState, idempotencyKey: stri
 }
 
 export function posOfflineBackoff(failures: number): number {
-  return failures <= 0 ? 5000 : Math.min(30000, 5000 * 2 ** failures);
+  const { posSyncBackoffBaseMs, posSyncBackoffMaxMs } = getMobileConfig();
+  return failures <= 0 ? posSyncBackoffBaseMs : Math.min(posSyncBackoffMaxMs, posSyncBackoffBaseMs * 2 ** failures);
 }
 
 /**

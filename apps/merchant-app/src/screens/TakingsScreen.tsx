@@ -8,6 +8,7 @@ import {
   DeclarableTender,
   ElepayClient,
   formatMoney,
+  getMobileConfig,
   MerchantView,
   parseMoney,
   radius,
@@ -147,7 +148,7 @@ export function TakingsScreen({ client, merchant }: Props) {
         <Text style={styles.label}>Notes (optional)</Text>
         <TextInput
           style={styles.input}
-          placeholder="e.g. GH₵2 short, given as change"
+          placeholder={`e.g. ${getMobileConfig().currencySymbol.trim()}2 short, given as change`}
           placeholderTextColor={colors.subtle}
           maxLength={1000}
           value={notes}

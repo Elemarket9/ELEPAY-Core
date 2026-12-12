@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, newKey } from "./api";
+import { config } from "./config";
 import { formatMoney, normalizeGhanaPhone, parseMoney } from "./money";
 
 interface Account { code: string; bucket: string; balance: number }
@@ -31,7 +32,7 @@ export function Wallet() {
     try {
       const w = await api<{ accounts: Account[] }>("/v1/wallet");
       setAccounts(w.accounts);
-      setOperations(await api<Operation[]>("/v1/wallet/operations?limit=200"));
+      setOperations(await api<Operation[]>(`/v1/wallet/operations?limit=${config.walletOperationsLimit}`));
     } catch (e) {
       if (e instanceof ApiError && e.code === "FEATURE_NOT_ENABLED") {
         setModuleDisabled(true);
@@ -142,7 +143,7 @@ function SendMoney({ onSent }: { onSent: () => void }) {
   async function check() {
     if (busy) return;
     const msisdn = normalizeGhanaPhone(phone);
-    if (!msisdn) { setMessage("Enter the full number, e.g. 024 123 4567 or +233 24 123 4567"); return; }
+    if (!msisdn) { setMessage(`Enter the full number, e.g. 024 123 4567 or +${config.phoneCountryCode} 24 123 4567`); return; }
     setBusy(true);
     try {
       setLookup(await api<Lookup>("/v1/wallet/recipients/lookup", { body: { rail, phone: msisdn, network } }));
@@ -197,7 +198,7 @@ function SendMoney({ onSent }: { onSent: () => void }) {
       {lookup?.status === "verified" && !preview && (
         <>
           <p className="notice ok">Recipient: <strong>{lookup.verifiedName}</strong> ({lookup.destination})</p>
-          <label>Amount (GH₵)<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+          <label>Amount ({config.defaultCurrencySymbol})<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           <button disabled={busy} onClick={() => void review()}>{busy ? "Reviewing…" : "Review"}</button>
         </>
       )}
@@ -308,7 +309,7 @@ function ExportStatements({ operations }: { operations: Operation[] }) {
 
   function exportCsv() {
     const filtered = filterOperationsByRange(operations, range);
-    const headers = "Reference,Type,Counterparty,Amount (Pesewas),Amount (GHS),Status,CreatedAt\n";
+    const headers = `Reference,Type,Counterparty,Amount (Minor),Amount (${config.defaultCurrency}),Status,CreatedAt\n`;
     const rows = filtered.map((o) =>
       [
         o.reference,

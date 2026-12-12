@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   type AuthChallenge,
+  devAuthEnabled,
   loginWithPassword,
   oidcEnabled,
   registerAccount,
@@ -12,6 +13,7 @@ import {
   verifyEmailAndSms,
   verifySecurityKey,
 } from "./auth";
+import { config } from "./config";
 import { SecurityKeysPanel } from "./SecurityKeysPanel";
 import { BrandMark, IconKey, IconLock } from "./ui/Icons";
 import { getAssertion } from "./webauthn";
@@ -67,7 +69,7 @@ export function LoginScreen({
     setSmsCode("");
     setEmailVerified(Boolean(next.emailVerified));
     setSmsVerified(Boolean(next.smsVerified));
-    setSecondsLeft(next.expiresInSeconds || 600);
+    setSecondsLeft(next.expiresInSeconds || config.authChallengeDefaultExpirySec);
     setMode(nextMode);
   }
 
@@ -210,7 +212,7 @@ export function LoginScreen({
       setSmsVerified(false);
       setEmailCode("");
       setSmsCode("");
-      setSecondsLeft(next.expiresInSeconds || 600);
+      setSecondsLeft(next.expiresInSeconds || config.authChallengeDefaultExpirySec);
       setNotice("Fresh verification codes sent to your email and phone.");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -687,7 +689,7 @@ export function LoginScreen({
           </div>
         )}
 
-        {!oidcEnabled && (mode === "login" || mode === "register") && (
+        {devAuthEnabled && !oidcEnabled && (mode === "login" || mode === "register") && (
           <details style={{ marginTop: "1rem", paddingTop: "0.75rem", borderTop: "1px solid var(--line)" }}>
             <summary className="small muted" style={{ cursor: "pointer" }}>
               Developer / Sandbox quick sign-in
@@ -713,7 +715,7 @@ export function LoginScreen({
                 <input
                   value={devSubject}
                   onChange={(e) => setDevSubject(e.target.value)}
-                  placeholder={roles.includes("ops") ? "ops-admin@elepay.gh" : "merchant-owner@elepay.gh"}
+                  placeholder={roles.includes("ops") ? "ops-admin@example.com" : "merchant-owner@example.com"}
                   required
                 />
               </label>

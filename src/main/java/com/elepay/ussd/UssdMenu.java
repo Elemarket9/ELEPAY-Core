@@ -25,12 +25,18 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 class UssdMenu {
     static final String ROOT = "ELEPAY\n1. Balance\n2. Send money\n3. Pay merchant\n0. Exit";
-    private static final long SESSION_IDLE_SECONDS = 300;
+    private static final long DEFAULT_SESSION_IDLE_SECONDS = 300;
 
     private final JdbcClient db;
     private final WalletChannel wallet;
     private final CheckoutChannel checkout;
     private final ObjectMapper json;
+    private long sessionIdleSeconds = DEFAULT_SESSION_IDLE_SECONDS;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSessionIdleSeconds(@org.springframework.beans.factory.annotation.Value("${elepay.ussd.session-idle-seconds:300}") long sessionIdleSeconds) {
+        if (sessionIdleSeconds > 0) this.sessionIdleSeconds = sessionIdleSeconds;
+    }
 
     UssdMenu(JdbcClient db, WalletChannel wallet, CheckoutChannel checkout, ObjectMapper json) {
         this.db = db;
@@ -193,7 +199,7 @@ class UssdMenu {
         return db.sql("SELECT msisdn, state::text, updated_at FROM ussd_session WHERE session_id = :id")
                 .param("id", request.gateway() + ":" + request.sessionId())
                 .query((rs, i) -> {
-                    boolean fresh = rs.getObject(3, OffsetDateTime.class).isAfter(OffsetDateTime.now().minusSeconds(SESSION_IDLE_SECONDS));
+                    boolean fresh = rs.getObject(3, OffsetDateTime.class).isAfter(OffsetDateTime.now().minusSeconds(sessionIdleSeconds));
                     if (!rs.getString(1).equals(msisdn) || !fresh) return new HashMap<String, String>();
                     return new HashMap<>(json.readValue(rs.getString(2), new TypeReference<Map<String, String>>() {}));
                 }).optional().orElseGet(HashMap::new);
@@ -202,7 +208,7 @@ class UssdMenu {
     /**
      * Persists session state while enforcing strict MSISDN ownership:
      * only overwrites an existing session row if it belongs to the same MSISDN
-     * or has expired past {@link #SESSION_IDLE_SECONDS}.
+     * or has expired past {@link #DEFAULT_SESSION_IDLE_SECONDS}.
      */
     private boolean save(Request request, String msisdn, Map<String, String> state) {
         int updated = db.sql("""
@@ -213,11 +219,12 @@ class UssdMenu {
                     state = EXCLUDED.state,
                     updated_at = now()
                 WHERE ussd_session.msisdn = EXCLUDED.msisdn
-                   OR ussd_session.updated_at < now() - interval '300 seconds'""")
+                   OR ussd_session.updated_at < now() - make_interval(secs => :idleSeconds)""")
                 .param("id", request.gateway() + ":" + request.sessionId())
                 .param("m", msisdn)
                 .param("s", json.writeValueAsString(state))
                 .param("g", request.gateway())
+                .param("idleSeconds", sessionIdleSeconds)
                 .update();
         return updated > 0;
     }

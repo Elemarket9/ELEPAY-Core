@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, newKey } from "./api";
 import { getToken } from "./auth";
+import { config } from "./config";
 import { kitchenClient, learnServerTime, loadDevice, pairDevice, saveDevice, type DeviceCredential, type KitchenCall } from "./kds/device";
 import {
   applySync, backoff, bump, cancel, elapsed, groupByCourse, groupByLane, hasAutoReadyAtStation,
@@ -277,7 +278,7 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
                 for (const id of arrivedSet) next.delete(id);
                 return next;
               });
-            }, 8000);
+            }, config.kdsFreshHighlightMs);
             freshTimers.add(ft);
           }
           more = result.hasMore;
@@ -336,7 +337,7 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
     document.addEventListener("visibilitychange", again);
     return () => document.removeEventListener("visibilitychange", again);
   }, []);
-  useEffect(() => { if (!notice) return; const t = window.setTimeout(() => setNotice(null), 6000); return () => window.clearTimeout(t); }, [notice]);
+  useEffect(() => { if (!notice) return; const t = window.setTimeout(() => setNotice(null), config.kdsNoticeDismissMs); return () => window.clearTimeout(t); }, [notice]);
 
   const setAndPersistViewMode = (mode: "grid" | "lanes") => {
     setViewMode(mode);
@@ -468,7 +469,7 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
             {waiting > 0 && ` · ${waiting} queued`}
             {!online && lastSync !== null && ` · ${ago(lastSync)}`}
           </span>
-          <span className="kitchen-clock">{new Date(now).toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Accra" })}</span>
+          <span className="kitchen-clock">{new Date(now).toLocaleTimeString(config.defaultLocale, { hour: "2-digit", minute: "2-digit", timeZone: config.defaultTimezone })}</span>
         </div>
       </div>
       {signedOut && (paired

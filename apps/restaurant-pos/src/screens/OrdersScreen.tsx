@@ -12,6 +12,7 @@ import {
   colors,
   ElepayClient,
   formatMoney,
+  getMobileConfig,
   MerchantView,
   radius,
   spacing,
@@ -154,7 +155,10 @@ export function OrdersScreen({ client, merchant, branchId, onOpenOrder }: Orders
 
   const buildPath = useCallback(
     (cursor?: string | null) => {
-      const params: string[] = [`merchantId=${encodeURIComponent(merchant.id)}`, "limit=30"];
+      const params: string[] = [
+        `merchantId=${encodeURIComponent(merchant.id)}`,
+        `limit=${getMobileConfig().ordersPageSize}`,
+      ];
       if (branchId) params.push(`branchId=${encodeURIComponent(branchId)}`);
       if (statusFilter !== "ALL") params.push(`status=${encodeURIComponent(statusFilter)}`);
       if (typeFilter !== "ALL") params.push(`type=${encodeURIComponent(typeFilter)}`);
@@ -202,18 +206,20 @@ export function OrdersScreen({ client, merchant, branchId, onOpenOrder }: Orders
     void loadPage();
   }, [loadPage]);
 
-  // Auto-refresh every 10s while enabled
+  const pollIntervalMs = getMobileConfig().ordersPollIntervalMs;
+
+  // Auto-refresh while enabled
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = setInterval(() => {
       void loadPage({ silent: true });
-    }, 10_000);
+    }, pollIntervalMs);
     return () => clearInterval(timer);
-  }, [autoRefresh, loadPage]);
+  }, [autoRefresh, loadPage, pollIntervalMs]);
 
-  // Keep order ages ticking smoothly every 15s
+  // Keep order ages ticking smoothly
   useEffect(() => {
-    const tick = setInterval(() => setNowMs(Date.now()), 15_000);
+    const tick = setInterval(() => setNowMs(Date.now()), getMobileConfig().ordersAgeTickMs);
     return () => clearInterval(tick);
   }, []);
 
@@ -245,7 +251,7 @@ export function OrdersScreen({ client, merchant, branchId, onOpenOrder }: Orders
           >
             <View style={[styles.dot, { backgroundColor: autoRefresh ? colors.ok : colors.muted }]} />
             <Text style={[styles.autoPillText, { color: autoRefresh ? colors.ok : colors.muted }]}>
-              {autoRefresh ? "Live 10s" : "Paused"}
+              {autoRefresh ? `Live ${Math.round(pollIntervalMs / 1000)}s` : "Paused"}
             </Text>
           </Pressable>
           <Pressable style={styles.refreshBtn} onPress={() => void loadPage()}>

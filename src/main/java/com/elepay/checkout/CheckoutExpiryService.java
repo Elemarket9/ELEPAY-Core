@@ -17,6 +17,7 @@ class CheckoutExpiryService {
     private final JdbcClient db;
     private final CheckoutReserveService reserves;
     private final boolean jobsEnabled;
+    private final int expiryBatchSize;
     private ScheduledJobLock jobLock;
 
     @Autowired(required = false)
@@ -24,11 +25,18 @@ class CheckoutExpiryService {
         this.jobLock = jobLock;
     }
 
+    CheckoutExpiryService(JdbcClient db, CheckoutReserveService reserves, boolean jobsEnabled) {
+        this(db, reserves, jobsEnabled, 1000);
+    }
+
+    @Autowired
     CheckoutExpiryService(JdbcClient db, CheckoutReserveService reserves,
-                          @Value("${elepay.checkout.jobs-enabled:true}") boolean jobsEnabled) {
+                          @Value("${elepay.checkout.jobs-enabled:true}") boolean jobsEnabled,
+                          @Value("${elepay.checkout.expiry-batch-size:1000}") int expiryBatchSize) {
         this.db = db;
         this.reserves = reserves;
         this.jobsEnabled = jobsEnabled;
+        this.expiryBatchSize = Math.max(1, expiryBatchSize);
     }
 
     @Scheduled(fixedDelayString = "${elepay.checkout.job-ms:60000}")
@@ -43,8 +51,8 @@ class CheckoutExpiryService {
                     SELECT id FROM checkout
                     WHERE status = 'open' AND expires_at < now()
                     ORDER BY expires_at ASC
-                    LIMIT 1000
+                    LIMIT :batchSize
                     FOR UPDATE SKIP LOCKED
-                )""").update();
+                )""").param("batchSize", expiryBatchSize).update();
     }
 }

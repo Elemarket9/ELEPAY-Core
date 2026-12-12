@@ -91,7 +91,8 @@ class SecurityConfig {
 
     @Bean
     CorsConfigurationSource corsConfigurationSource(
-            @Value("${elepay.cors.allowed-origins:}") String allowedOrigins) {
+            @Value("${elepay.cors.allowed-origins:}") String allowedOrigins,
+            @Value("${elepay.cors.max-age-seconds:3600}") long corsMaxAgeSeconds) {
         CorsConfiguration config = new CorsConfiguration();
         List<String> origins = allowedOrigins == null || allowedOrigins.isBlank()
                 ? List.of()
@@ -108,7 +109,7 @@ class SecurityConfig {
         ));
         config.setExposedHeaders(List.of("X-Trace-Id", "X-Span-Id", "Retry-After"));
         config.setAllowCredentials(false);
-        config.setMaxAge(3600L);
+        config.setMaxAge(Math.max(0L, corsMaxAgeSeconds));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);
         return source;
@@ -142,9 +143,12 @@ class SecurityConfig {
                             Environment env,
                             @Value("${management.server.port:0}") int managementPort,
                             @Value("${elepay.security.trusted-proxies:}") String trustedProxies,
-                            @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri:}") String issuerUri)
+                            @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri:}") String issuerUri,
+                            @Value("${elepay.security.hsts-max-age-seconds:31536000}") long hstsMaxAgeSeconds)
             throws Exception {
-        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production"));
+        boolean allowDevSandbox = env != null
+                && env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"))
+                && !env.acceptsProfiles(Profiles.of("prod", "production", "pilot"));
         String issuerOrigin = extractOrigin(issuerUri);
         String connectSrc = issuerOrigin != null ? "connect-src 'self' " + issuerOrigin : "connect-src 'self'";
 
@@ -167,7 +171,7 @@ class SecurityConfig {
                                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                                 + "img-src 'self' data:; " + connectSrc + "; font-src 'self'; object-src 'none'; "
                                 + "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"))
-                        .httpStrictTransportSecurity(hsts -> hsts.includeSubDomains(true).maxAgeInSeconds(31_536_000))
+                        .httpStrictTransportSecurity(hsts -> hsts.includeSubDomains(true).maxAgeInSeconds(Math.max(0L, hstsMaxAgeSeconds)))
                         .frameOptions(f -> f.deny())
                         .referrerPolicy(r -> r.policy(org.springframework.security.web.header.writers
                                 .ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
@@ -175,7 +179,7 @@ class SecurityConfig {
                                 "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(self)")))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> {
-                    if (isProd) {
+                    if (!allowDevSandbox) {
                         auth.requestMatchers("/sandbox/**", "/dev/token").denyAll();
                     } else {
                         auth.requestMatchers("/sandbox/**", "/dev/token").permitAll();

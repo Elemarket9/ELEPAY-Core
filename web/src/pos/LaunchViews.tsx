@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
+import { config } from "../config";
 import { formatMoney, parseMoney } from "../money";
 import { IconAlertTriangle, IconCheckCircle, IconDownload, IconRefresh, IconShieldCheck } from "../ui/Icons";
 import { formatTenderLabel, todayInAccra, type BranchView, type DailyReport } from "./reportingHelpers";
@@ -277,12 +278,12 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
             </div>
           )}
           <label>
-            Allowed difference (GH₵, optional)
+            Allowed difference ({config.defaultCurrencySymbol}, optional)
             <input inputMode="decimal" placeholder="0.00" value={tolerance} onChange={(e) => setTolerance(e.target.value)} />
           </label>
           <label>
             Notes (optional)
-            <input maxLength={1000} placeholder="e.g. GH₵2 short, given as change" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <input maxLength={1000} placeholder={`e.g. ${config.defaultCurrencySymbol}2 short, given as change`} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </label>
           <button type="button" disabled={busy} onClick={() => void submit()}>
             {busy ? "Saving…" : result && result.businessDate === date ? "Update end of day" : "Save end of day"}
@@ -407,19 +408,20 @@ function cedis(pesewas: number): string {
 }
 
 function tractionCsv(r: TractionReport): string {
+  const cur = config.defaultCurrency;
   const rows: (string | number)[][] = [
-    ["ELEPAY traction report", r.merchantId ?? "All merchants"],
+    [`${config.brandName} traction report`, r.merchantId ?? "All merchants"],
     ["Period", `${r.from} to ${r.to} (${r.timezone})`],
-    ["Recorded GMV (GHS)", cedis(r.summary.recordedGmvPesewas)],
+    [`Recorded GMV (${cur})`, cedis(r.summary.recordedGmvPesewas)],
     ["Payments", r.summary.paymentCount],
     ["Paid orders", r.summary.paidOrderCount],
-    ["Average order (GHS)", cedis(r.summary.averageOrderValuePesewas)],
+    [`Average order (${cur})`, cedis(r.summary.averageOrderValuePesewas)],
     ["Own-rail payments with reference (%)", r.summary.referencedSharePercent],
     ["Reconciled and matched (%)", r.reconciliation.matchedSharePercent],
     ["Active merchants", r.summary.activeMerchants],
     ["Active branches", r.summary.activeBranches],
     [],
-    ["Month", "Payments", "Recorded GMV (GHS)", "Active merchants"],
+    ["Month", "Payments", `Recorded GMV (${cur})`, "Active merchants"],
     ...r.monthly.map((m) => [m.month, m.paymentCount, cedis(m.recordedGmvPesewas), m.activeMerchants]),
     [],
     ["Note", r.disclosure],
@@ -453,7 +455,7 @@ export function TractionReportView({ merchantId, platform = false }: { merchantI
 
   function exportCsv() {
     if (!report) return;
-    const blob = new Blob(["﻿" + tractionCsv(report)], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob(["\ufeff" + tractionCsv(report)], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -470,8 +472,8 @@ export function TractionReportView({ merchantId, platform = false }: { merchantI
       <div className="panel" style={{ padding: "0.9rem 1rem" }}>
         <div className="flex-between" style={{ flexWrap: "wrap", gap: "0.75rem" }}>
           <div>
-            <h3 style={{ margin: 0 }}>{platform ? "Platform traction" : "Sales recorded through ELEPAY"}</h3>
-            <p className="small muted" style={{ margin: "0.2rem 0 0" }}>Africa/Accra business days</p>
+            <h3 style={{ margin: 0 }}>{platform ? "Platform traction" : `Sales recorded through ${config.brandName}`}</h3>
+            <p className="small muted" style={{ margin: "0.2rem 0 0" }}>{report?.timezone ?? config.defaultTimezone} business days</p>
           </div>
           <div className="flex-row" style={{ flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
             <input type="date" aria-label="From" value={from} max={to} onChange={(e) => setFrom(e.target.value)} style={{ width: "auto", margin: 0 }} />

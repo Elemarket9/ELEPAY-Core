@@ -67,6 +67,24 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         this.merchantAccess = merchantAccess;
     }
 
+    private int maxBatch = MAX_BATCH;
+    private Set<String> momoNetworks = MOMO;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPayoutLimits(
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.max-batch-size:500}") int maxBatch,
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.momo-networks:mtn,telecel,airteltigo}") String momoNetworksCsv
+    ) {
+        if (maxBatch > 0) this.maxBatch = maxBatch;
+        if (momoNetworksCsv != null && !momoNetworksCsv.isBlank()) {
+            Set<String> parsed = java.util.Arrays.stream(momoNetworksCsv.split(","))
+                    .map(s -> s.trim().toLowerCase(java.util.Locale.ROOT))
+                    .filter(s -> !s.isEmpty())
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            if (!parsed.isEmpty()) this.momoNetworks = parsed;
+        }
+    }
+
     Payouts(JdbcClient db, Ledger ledger, RailTransactions rails, NameVerifications verifications, Outbox outbox,
             Audit audit, OpsQueue ops, ObjectMapper json, org.springframework.context.ApplicationEventPublisher events,
             EmtechCapture regulatory,
@@ -127,7 +145,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         if (d.accountName() == null || d.accountName().isBlank()) throw ApiException.badRequest("invalid_destination", "Account name is required");
         return switch (d.type()) {
             case "momo" -> {
-                if (!MOMO.contains(d.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+                if (d.network() == null || !momoNetworks.contains(d.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
                 yield new Destination("momo", d.network(), References.msisdn(d.accountNumber()), d.accountName());
             }
             case "bank" -> {
@@ -154,8 +172,8 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
     @Transactional
     Batch create(String ownerType, UUID owner, List<Item> items, String batchDescription, String actor,
                  boolean makerCheckerApproved) {
-        if (items == null || items.isEmpty() || items.size() > MAX_BATCH) {
-            throw ApiException.badRequest("invalid_batch", "A batch needs 1 to " + MAX_BATCH + " items");
+        if (items == null || items.isEmpty() || items.size() > maxBatch) {
+            throw ApiException.badRequest("invalid_batch", "A batch needs 1 to " + maxBatch + " items");
         }
         Set<String> refs = new HashSet<>();
         long total = 0;

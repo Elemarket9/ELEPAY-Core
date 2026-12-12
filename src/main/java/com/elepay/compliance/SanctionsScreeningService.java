@@ -75,9 +75,21 @@ public class SanctionsScreeningService implements com.elepay.common.SanctionsScr
     private final Map<UUID, SanctionEntry> sanctionsRegistry = new ConcurrentHashMap<>();
     private final Map<UUID, ScreeningAlert> alertRegistry = new ConcurrentHashMap<>();
     private static final double JARO_WINKLER_THRESHOLD = 0.85;
+    private final double jaroWinklerThreshold;
+    private final double soundexSecondaryThreshold;
 
     public SanctionsScreeningService(JdbcClient db) {
+        this(db, JARO_WINKLER_THRESHOLD, 0.70);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SanctionsScreeningService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.sanctions.jaro-winkler-threshold:0.85}") double jaroWinklerThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.sanctions.soundex-secondary-threshold:0.70}") double soundexSecondaryThreshold) {
         this.db = db;
+        this.jaroWinklerThreshold = jaroWinklerThreshold;
+        this.soundexSecondaryThreshold = soundexSecondaryThreshold;
     }
 
     public void addSanctionEntry(SanctionEntry entry) {
@@ -148,7 +160,7 @@ public class SanctionsScreeningService implements com.elepay.common.SanctionsScr
 
             // 2. Jaro-Winkler similarity
             double jwScore = computeJaroWinkler(normCandidate, normEntry);
-            if (jwScore >= JARO_WINKLER_THRESHOLD) {
+            if (jwScore >= jaroWinklerThreshold) {
                 matches.add(new ScreeningMatch(entry, MatchType.JARO_WINKLER, jwScore));
                 continue;
             }
@@ -156,7 +168,7 @@ public class SanctionsScreeningService implements com.elepay.common.SanctionsScr
             // 3. Soundex phonetic match
             if (candidateSoundex.equals(entry.soundexCode())) {
                 double secondaryJw = computeJaroWinkler(normCandidate, normEntry);
-                if (secondaryJw >= 0.70) {
+                if (secondaryJw >= soundexSecondaryThreshold) {
                     matches.add(new ScreeningMatch(entry, MatchType.SOUNDEX, secondaryJw));
                 }
             }

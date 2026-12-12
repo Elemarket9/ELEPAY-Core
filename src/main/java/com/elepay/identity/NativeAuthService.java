@@ -104,6 +104,30 @@ public class NativeAuthService {
     private final long resendCooldownSeconds;
     private final String jwtIssuer;
     private final String jwtAudience;
+    private final int maxLoginFailures;
+    private final int lockoutMinutes;
+    private final int challengeTtlMinutes;
+    private final int maxChallengeAttempts;
+    private final int maxResends;
+    private final int maxSecurityKeyAttempts;
+
+    public NativeAuthService(
+            JdbcClient db,
+            VerificationDelivery verificationDelivery,
+            Environment env,
+            Audit audit,
+            DistributedSessionService sessionService,
+            SecurityKeyService securityKeys,
+            String jwtSigningSecret,
+            long jwtTtlSeconds,
+            long resendCooldownSeconds,
+            String jwtIssuer,
+            String jwtAudience) {
+        this(db, verificationDelivery, env, audit, sessionService, securityKeys,
+                jwtSigningSecret, jwtTtlSeconds, resendCooldownSeconds, jwtIssuer, jwtAudience,
+                MAX_LOGIN_FAILURES, LOCKOUT_MINUTES, CHALLENGE_TTL_MINUTES,
+                MAX_CHALLENGE_ATTEMPTS, MAX_RESENDS, MAX_SECURITY_KEY_ATTEMPTS);
+    }
 
     @Autowired
     public NativeAuthService(
@@ -117,7 +141,13 @@ public class NativeAuthService {
             @Value("${elepay.auth.jwt-ttl-seconds:3600}") long jwtTtlSeconds,
             @Value("${elepay.auth.resend-cooldown-seconds:30}") long resendCooldownSeconds,
             @Value("${elepay.auth.jwt-issuer:" + NativeJwtDecoderConfig.DEFAULT_NATIVE_ISSUER + "}") String jwtIssuer,
-            @Value("${elepay.auth.jwt-audience:" + NativeJwtDecoderConfig.DEFAULT_NATIVE_AUDIENCE + "}") String jwtAudience) {
+            @Value("${elepay.auth.jwt-audience:" + NativeJwtDecoderConfig.DEFAULT_NATIVE_AUDIENCE + "}") String jwtAudience,
+            @Value("${elepay.auth.max-login-failures:5}") int maxLoginFailures,
+            @Value("${elepay.auth.lockout-minutes:15}") int lockoutMinutes,
+            @Value("${elepay.auth.challenge-ttl-minutes:10}") int challengeTtlMinutes,
+            @Value("${elepay.auth.max-challenge-attempts:5}") int maxChallengeAttempts,
+            @Value("${elepay.auth.max-resends:3}") int maxResends,
+            @Value("${elepay.auth.max-security-key-attempts:5}") int maxSecurityKeyAttempts) {
         this.db = db;
         this.verificationDelivery = verificationDelivery;
         this.env = env;
@@ -129,6 +159,12 @@ public class NativeAuthService {
         this.resendCooldownSeconds = Math.max(0, resendCooldownSeconds);
         this.jwtIssuer = (jwtIssuer == null || jwtIssuer.isBlank()) ? NativeJwtDecoderConfig.DEFAULT_NATIVE_ISSUER : jwtIssuer.trim();
         this.jwtAudience = (jwtAudience == null || jwtAudience.isBlank()) ? NativeJwtDecoderConfig.DEFAULT_NATIVE_AUDIENCE : jwtAudience.trim();
+        this.maxLoginFailures = Math.max(1, maxLoginFailures);
+        this.lockoutMinutes = Math.max(1, lockoutMinutes);
+        this.challengeTtlMinutes = Math.max(1, challengeTtlMinutes);
+        this.maxChallengeAttempts = Math.max(1, maxChallengeAttempts);
+        this.maxResends = Math.max(1, maxResends);
+        this.maxSecurityKeyAttempts = Math.max(1, maxSecurityKeyAttempts);
     }
 
     @Transactional
@@ -181,7 +217,7 @@ public class NativeAuthService {
         }
         if (!passwordEncoder.matches(password, account.passwordHash())) {
             int nextAttempts = account.failedAttempts() + 1;
-            OffsetDateTime lockUntil = nextAttempts >= MAX_LOGIN_FAILURES ? now.plusMinutes(LOCKOUT_MINUTES) : null;
+            OffsetDateTime lockUntil = nextAttempts >= maxLoginFailures ? now.plusMinutes(lockoutMinutes) : null;
             db.sql("""
                     UPDATE auth_account
                     SET failed_login_attempts = :attempts, locked_until = :lockUntil, updated_at = now()
@@ -304,7 +340,7 @@ public class NativeAuthService {
         }
         Integer keyAttempts = db.sql("SELECT security_key_attempts FROM auth_verification_challenge WHERE id = :id")
                 .param("id", challengeId).query(Integer.class).single();
-        if (keyAttempts != null && keyAttempts >= MAX_SECURITY_KEY_ATTEMPTS) {
+        if (keyAttempts != null && keyAttempts >= maxSecurityKeyAttempts) {
             throw ApiException.forbidden("Too many failed security key attempts. Start again.");
         }
         if (!securityKeys.keyRequiredAtSignIn(ch.accountId())) {
@@ -384,7 +420,7 @@ public class NativeAuthService {
         if (ch.attempts() >= ch.maxAttempts()) {
             throw ApiException.forbidden("Verification challenge is locked due to too many failed attempts");
         }
-        if (ch.resendCount() >= MAX_RESENDS) {
+        if (ch.resendCount() >= maxResends) {
             throw ApiException.forbidden("Maximum code resends reached. Please start sign-in again.");
         }
         OffsetDateTime now = OffsetDateTime.now();
@@ -400,7 +436,7 @@ public class NativeAuthService {
         }
         String emailCode = References.digits(6);
         String smsCode = References.digits(6);
-        OffsetDateTime expiresAt = now.plusMinutes(CHALLENGE_TTL_MINUTES);
+        OffsetDateTime expiresAt = now.plusMinutes(challengeTtlMinutes);
 
         String purposeLabel = switch (ch.purpose()) {
             case "register" -> "account registration";
@@ -432,7 +468,7 @@ public class NativeAuthService {
         return new ChallengeResponse(
                 challengeId, ch.purpose(), List.of("email", "sms"),
                 receipt.maskedEmail(), receipt.maskedPhone(),
-                CHALLENGE_TTL_MINUTES * 60, false, false);
+                challengeTtlMinutes * 60, false, false);
     }
 
     @Transactional
@@ -445,13 +481,13 @@ public class NativeAuthService {
             // Return a synthetic non-enumerating response shape when account is unknown.
             return new ChallengeResponse(
                     UUID.randomUUID(), "reset_password", List.of("email", "sms"),
-                    "***", "****", CHALLENGE_TTL_MINUTES * 60, false, false);
+                    "***", "****", challengeTtlMinutes * 60, false, false);
         }
         AccountRow account = opt.get();
         if (isAccountBlocked(account.status())) {
             return new ChallengeResponse(
                     UUID.randomUUID(), "reset_password", List.of("email", "sms"),
-                    "***", "****", CHALLENGE_TTL_MINUTES * 60, false, false);
+                    "***", "****", challengeTtlMinutes * 60, false, false);
         }
         return createAndDispatchChallenge(account.id(), account.email(), account.phone(), "reset_password",
                 "ELEPAY Password Reset Codes", "password reset");
@@ -645,7 +681,7 @@ public class NativeAuthService {
         String emailCode = References.digits(6);
         String smsCode = References.digits(6);
         OffsetDateTime now = OffsetDateTime.now();
-        OffsetDateTime expiresAt = now.plusMinutes(CHALLENGE_TTL_MINUTES);
+        OffsetDateTime expiresAt = now.plusMinutes(challengeTtlMinutes);
 
         var receipt = verificationDelivery.sendBoth(
                 email, emailCode,
@@ -662,7 +698,7 @@ public class NativeAuthService {
                 .param("purpose", purpose)
                 .param("eh", Idempotency.sha256(emailCode))
                 .param("sh", Idempotency.sha256(smsCode))
-                .param("maxAttempts", MAX_CHALLENGE_ATTEMPTS)
+                .param("maxAttempts", maxChallengeAttempts)
                 .param("now", now)
                 .param("exp", expiresAt)
                 .update();
@@ -670,7 +706,7 @@ public class NativeAuthService {
         return new ChallengeResponse(
                 challengeId, purpose, List.of("email", "sms"),
                 receipt.maskedEmail(), receipt.maskedPhone(),
-                CHALLENGE_TTL_MINUTES * 60, false, false);
+                challengeTtlMinutes * 60, false, false);
     }
 
     private String mintJwt(AccountRow account, List<String> roles, List<String> amr) {
@@ -725,7 +761,7 @@ public class NativeAuthService {
             }
             return bytes;
         }
-        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production"))
+        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
                 && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
         if (!isProd && env != null) {
             String devSecret = env.getProperty("elepay.security.dev-jwt-secret", "");

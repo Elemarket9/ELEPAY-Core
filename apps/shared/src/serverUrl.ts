@@ -5,13 +5,20 @@
  * EXPO_PUBLIC_ELEPAY_API_URL variable; development builds fall back to the local emulator address.
  */
 
+import { getMobileConfig } from "./config";
+
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "10.0.2.2", "[::1]"]);
 
 /** The server URL a fresh install starts with. */
 export function defaultServerUrl(platformOs: string, isDev: boolean, configured?: string | null): string {
-  const fromBuild = (configured ?? "").trim();
+  const cfg = getMobileConfig();
+  const fromArg = (configured ?? "").trim();
+  const fromBuild = fromArg || (configured === undefined ? cfg.apiUrl : "");
   if (fromBuild) return fromBuild.replace(/\/+$/, "");
-  if (isDev) return platformOs === "android" ? "http://10.0.2.2:8080" : "http://localhost:8080";
+  if (isDev) {
+    if (cfg.devApiUrl) return cfg.devApiUrl;
+    return platformOs === "android" ? `http://10.0.2.2:${cfg.devApiPort}` : `http://localhost:${cfg.devApiPort}`;
+  }
   return "";
 }
 

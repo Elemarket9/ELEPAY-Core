@@ -11,7 +11,7 @@ import { OrdersScreen } from "./src/screens/OrdersScreen";
 
 const KEY_URL = "elepay_pos_base_url";
 const KEY_TOKEN = "elepay_pos_token";
-const DEFAULT_URL = defaultServerUrl(Platform.OS, __DEV__, process.env.EXPO_PUBLIC_ELEPAY_API_URL);
+const DEFAULT_URL = defaultServerUrl(Platform.OS, __DEV__);
 
 export default function App() {
   const [booted, setBooted] = useState(false);

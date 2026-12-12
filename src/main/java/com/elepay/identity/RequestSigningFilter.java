@@ -48,6 +48,7 @@ public class RequestSigningFilter extends OncePerRequestFilter {
 
     private final String defaultSigningSecret;
     private final boolean enforceSigning;
+    private final long maxSkewSeconds;
     @Value("${elepay.security.request-signing.require-v2:false}")
     private boolean requireV2;
     /**
@@ -61,7 +62,15 @@ public class RequestSigningFilter extends OncePerRequestFilter {
     private final ApiKeys apiKeys;
 
     public RequestSigningFilter(String defaultSigningSecret) {
-        this(defaultSigningSecret, false, new DistributedNonceStore(), null);
+        this(defaultSigningSecret, false, new DistributedNonceStore(), null, MAX_SKEW_SECONDS);
+    }
+
+    public RequestSigningFilter(
+            String defaultSigningSecret,
+            boolean enforceSigning,
+            DistributedNonceStore nonceStore,
+            ApiKeys apiKeys) {
+        this(defaultSigningSecret, enforceSigning, nonceStore, apiKeys, MAX_SKEW_SECONDS);
     }
 
     @Autowired
@@ -69,11 +78,13 @@ public class RequestSigningFilter extends OncePerRequestFilter {
             @Value("${elepay.security.signing-secret:}") String defaultSigningSecret,
             @Value("${elepay.security.request-signing.enforce:false}") boolean enforceSigning,
             DistributedNonceStore nonceStore,
-            @Autowired(required = false) ApiKeys apiKeys) {
+            @Autowired(required = false) ApiKeys apiKeys,
+            @Value("${elepay.security.request-signing.max-skew-seconds:300}") long maxSkewSeconds) {
         this.defaultSigningSecret = defaultSigningSecret;
         this.enforceSigning = enforceSigning;
         this.nonceStore = nonceStore;
         this.apiKeys = apiKeys;
+        this.maxSkewSeconds = Math.max(1L, maxSkewSeconds);
     }
 
     /** Test hook; production takes the value from {@code elepay.edge.max-body-bytes}. */
@@ -150,9 +161,9 @@ public class RequestSigningFilter extends OncePerRequestFilter {
         }
 
         long nowSeconds = Instant.now().getEpochSecond();
-        if (timestampSeconds < nowSeconds - MAX_SKEW_SECONDS || timestampSeconds > nowSeconds + MAX_SKEW_SECONDS) {
+        if (timestampSeconds < nowSeconds - maxSkewSeconds || timestampSeconds > nowSeconds + maxSkewSeconds) {
             sendJsonError(response, HttpServletResponse.SC_UNAUTHORIZED, "request_expired",
-                    "Timestamp outside 300-second window");
+                    "Timestamp outside " + maxSkewSeconds + "-second window");
             return;
         }
 
@@ -215,7 +226,7 @@ public class RequestSigningFilter extends OncePerRequestFilter {
         try {
             String replayKey = com.elepay.common.Idempotency.sha256(v2
                     ? "v2:" + hmacSha256(nonce, signingSecret) : "v1:" + calculatedSig);
-            if (!nonceStore.recordNonceIfAbsent(replayKey, Duration.ofSeconds(MAX_SKEW_SECONDS * 2 + 1))) {
+            if (!nonceStore.recordNonceIfAbsent(replayKey, Duration.ofSeconds(maxSkewSeconds * 2 + 1))) {
                 sendJsonError(response, HttpServletResponse.SC_CONFLICT, "replay_detected", "Request has already been used");
                 return;
             }

@@ -28,6 +28,8 @@ public final class CallbackAuthenticity {
     private static final ThreadLocal<Boolean> ALREADY_VERIFIED_ASYNC = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private static volatile StringRedisTemplate redis;
     private static volatile boolean failClosedOnRedisError;
+    private static volatile long configuredWindowSeconds = WINDOW_SECONDS;
+    private static volatile int configuredMaxLocalNonces = MAX_LOCAL_NONCES;
 
     private CallbackAuthenticity() {}
 
@@ -36,11 +38,15 @@ public final class CallbackAuthenticity {
         RedisBridge(
                 @Autowired(required = false) StringRedisTemplate redisTemplate,
                 @Autowired(required = false) Environment env,
-                @Value("${elepay.rate-limits.shared-required:false}") boolean sharedRequired) {
+                @Value("${elepay.rate-limits.shared-required:false}") boolean sharedRequired,
+                @Value("${elepay.callbacks.window-seconds:300}") long windowSeconds,
+                @Value("${elepay.callbacks.max-local-nonces:100000}") int maxLocalNonces) {
             CallbackAuthenticity.redis = redisTemplate;
-            boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production"))
+            boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
                     && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
             CallbackAuthenticity.failClosedOnRedisError = sharedRequired || isProd;
+            CallbackAuthenticity.configuredWindowSeconds = Math.max(1L, windowSeconds);
+            CallbackAuthenticity.configuredMaxLocalNonces = Math.max(1_000, maxLocalNonces);
         }
     }
 
@@ -90,8 +96,9 @@ public final class CallbackAuthenticity {
             throw new IllegalArgumentException("Callback timestamp is not a unix time");
         }
         boolean asyncAlreadyVerified = Boolean.TRUE.equals(ALREADY_VERIFIED_ASYNC.get());
+        long windowSeconds = configuredWindowSeconds;
         long now = Instant.now().getEpochSecond();
-        if (!asyncAlreadyVerified && Math.abs(now - ts) > WINDOW_SECONDS) {
+        if (!asyncAlreadyVerified && Math.abs(now - ts) > windowSeconds) {
             throw new IllegalArgumentException("Callback timestamp is outside the allowed window");
         }
         if (nonce.length() > 128 || nonce.indexOf('.') >= 0) {
@@ -118,7 +125,7 @@ public final class CallbackAuthenticity {
         if (redisClient != null) {
             try {
                 Boolean fresh = redisClient.opsForValue()
-                        .setIfAbsent(REDIS_NONCE_PREFIX + key, "1", Duration.ofSeconds(WINDOW_SECONDS * 2 + 1));
+                        .setIfAbsent(REDIS_NONCE_PREFIX + key, "1", Duration.ofSeconds(windowSeconds * 2 + 1));
                 if (Boolean.FALSE.equals(fresh)) {
                     throw new IllegalArgumentException("Callback nonce was already used");
                 }
@@ -142,8 +149,8 @@ public final class CallbackAuthenticity {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "replay_store_unavailable",
                     "Callback replay protection store is unavailable");
         }
-        SEEN.entrySet().removeIf(e -> now - e.getValue() > WINDOW_SECONDS * 2 + 1);
-        if (SEEN.size() >= MAX_LOCAL_NONCES) {
+        SEEN.entrySet().removeIf(e -> now - e.getValue() > windowSeconds * 2 + 1);
+        if (SEEN.size() >= configuredMaxLocalNonces) {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "replay_store_full",
                     "Callback replay cache capacity exceeded");
         }
@@ -157,6 +164,8 @@ public final class CallbackAuthenticity {
     public static void resetForTesting() {
         SEEN.clear();
         failClosedOnRedisError = false;
+        configuredWindowSeconds = WINDOW_SECONDS;
+        configuredMaxLocalNonces = MAX_LOCAL_NONCES;
     }
 
     private static String header(Map<String, String> headers, String name) {

@@ -3,6 +3,8 @@
  * Mirrors web/src/kds/engine.ts so server sync cursors and idempotent action queues match 1:1.
  */
 
+import { getMobileConfig } from "./config";
+
 export type KdsStatus = "NEW" | "PREPARING" | "READY" | "SERVED" | "CANCELLED";
 export const KDS_FLOW: KdsStatus[] = ["NEW", "PREPARING", "READY", "SERVED"];
 
@@ -11,10 +13,15 @@ export interface KdsUrgencyThresholds {
   criticalMinutes: number;
 }
 
-export const DEFAULT_KDS_URGENCY: KdsUrgencyThresholds = {
-  warningMinutes: 10,
-  criticalMinutes: 15,
-};
+export function getDefaultKdsUrgency(): KdsUrgencyThresholds {
+  const cfg = getMobileConfig();
+  return {
+    warningMinutes: cfg.kdsWarnMinutes,
+    criticalMinutes: cfg.kdsCriticalMinutes,
+  };
+}
+
+export const DEFAULT_KDS_URGENCY: KdsUrgencyThresholds = getDefaultKdsUrgency();
 
 export const KDS_CANCEL_REASONS = [
   "Out of stock",
@@ -120,7 +127,7 @@ export const emptyKdsState = (): KdsState => ({
   queue: [],
   lastSyncAt: null,
   printerFailures: [],
-  urgencyThresholds: { ...DEFAULT_KDS_URGENCY },
+  urgencyThresholds: getDefaultKdsUrgency(),
   needsFullResync: false,
 });
 
@@ -215,13 +222,13 @@ function withPending(server: KdsTicketView, queue: KdsQueuedAction[]): KdsTicket
   return queue.filter((a) => a.ticketId === server.ticket.id).reduce(kdsApplyLocally, server);
 }
 
-const KEEP_FINISHED_MS = 2 * 60 * 1000;
 function prune(tickets: Record<string, KdsTicketView>, now: number): Record<string, KdsTicketView> {
+  const keepFinishedMs = getMobileConfig().kdsKeepFinishedMs;
   const out: Record<string, KdsTicketView> = {};
   for (const [id, v] of Object.entries(tickets)) {
     const t = v.ticket;
     const doneAt = t.servedAt ?? t.cancelledAt;
-    if (!isLive(t.status) && doneAt && now - Date.parse(doneAt) > KEEP_FINISHED_MS) continue;
+    if (!isLive(t.status) && doneAt && now - Date.parse(doneAt) > keepFinishedMs) continue;
     out[id] = v;
   }
   return out;
@@ -260,7 +267,7 @@ export function kdsApplySync(
     result.urgencyThresholds.warningMinutes > 0 &&
     result.urgencyThresholds.criticalMinutes > result.urgencyThresholds.warningMinutes
       ? result.urgencyThresholds
-      : (state.urgencyThresholds ?? { ...DEFAULT_KDS_URGENCY });
+      : (state.urgencyThresholds ?? getDefaultKdsUrgency());
 
   return {
     state: {
@@ -324,8 +331,9 @@ export function kdsUrgency(
   now = Date.now(),
   thresholds?: KdsUrgencyThresholds | null,
 ): "normal" | "warning" | "critical" {
-  const warn = thresholds?.warningMinutes ?? DEFAULT_KDS_URGENCY.warningMinutes;
-  const crit = thresholds?.criticalMinutes ?? DEFAULT_KDS_URGENCY.criticalMinutes;
+  const defaults = getDefaultKdsUrgency();
+  const warn = thresholds?.warningMinutes ?? defaults.warningMinutes;
+  const crit = thresholds?.criticalMinutes ?? defaults.criticalMinutes;
   const minutes = (now - Date.parse(view.ticket.createdAt)) / 60000;
   return minutes >= crit ? "critical" : minutes >= warn ? "warning" : "normal";
 }
@@ -397,7 +405,8 @@ export function kdsElapsed(view: KdsTicketView, now = Date.now()): string {
 }
 
 export function kdsBackoff(failures: number): number {
-  return failures <= 0 ? 3000 : Math.min(20000, 3000 * 2 ** failures);
+  const { kdsPollIntervalMs, kdsMaxBackoffMs } = getMobileConfig();
+  return failures <= 0 ? kdsPollIntervalMs : Math.min(kdsMaxBackoffMs, kdsPollIntervalMs * 2 ** failures);
 }
 
 export function kdsStorageKey(merchantId: string, stationId: string | null): string {

@@ -70,17 +70,26 @@ public class JwksService {
     private final int maxCacheSize;
     private final Duration cacheTtl;
     private final Duration minRefreshInterval;
+    private final Duration rolloverGracePeriod;
+    private final long nbfClockSkewSeconds;
     private volatile Instant lastRefreshAttempt = Instant.EPOCH;
 
     public JwksService(ObjectMapper json) {
-        this(json, 100, Duration.ofHours(1), Duration.ofSeconds(10));
+        this(json, 100, Duration.ofHours(1), Duration.ofSeconds(10), Duration.ofMinutes(30), 60L);
     }
 
     public JwksService(ObjectMapper json, int maxCacheSize, Duration cacheTtl, Duration minRefreshInterval) {
+        this(json, maxCacheSize, cacheTtl, minRefreshInterval, Duration.ofMinutes(30), 60L);
+    }
+
+    public JwksService(ObjectMapper json, int maxCacheSize, Duration cacheTtl, Duration minRefreshInterval,
+                       Duration rolloverGracePeriod, long nbfClockSkewSeconds) {
         this.json = json != null ? json : new ObjectMapper();
         this.maxCacheSize = maxCacheSize;
         this.cacheTtl = cacheTtl;
         this.minRefreshInterval = minRefreshInterval;
+        this.rolloverGracePeriod = rolloverGracePeriod != null ? rolloverGracePeriod : Duration.ofMinutes(30);
+        this.nbfClockSkewSeconds = Math.max(0L, nbfClockSkewSeconds);
     }
 
     public void registerKey(String kid, String alg, String use, PublicKey publicKey, boolean activeForSigning) {
@@ -162,7 +171,7 @@ public class JwksService {
         // 2. Mark retired key as no longer active for new signing, but keep it for verification during rollover grace period
         JwkKey oldKey = keyCache.get(retiredKid);
         if (oldKey != null) {
-            keyCache.put(retiredKid, new JwkKey(oldKey.kid(), oldKey.kty(), oldKey.alg(), oldKey.use(), oldKey.publicKey(), oldKey.cachedAt(), now.plus(Duration.ofMinutes(30)), false));
+            keyCache.put(retiredKid, new JwkKey(oldKey.kid(), oldKey.kty(), oldKey.alg(), oldKey.use(), oldKey.publicKey(), oldKey.cachedAt(), now.plus(rolloverGracePeriod), false));
         }
     }
 
@@ -225,8 +234,8 @@ public class JwksService {
                     return false;
                 }
                 long nbf = payload.get("nbf").asLong();
-                if (Instant.ofEpochSecond(nbf).isAfter(Instant.now().plusSeconds(60))) {
-                    return false; // Not yet valid beyond 60s skew
+                if (Instant.ofEpochSecond(nbf).isAfter(Instant.now().plusSeconds(nbfClockSkewSeconds))) {
+                    return false; // Not yet valid beyond configured skew
                 }
             }
 

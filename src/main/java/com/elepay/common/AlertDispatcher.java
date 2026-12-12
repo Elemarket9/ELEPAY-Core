@@ -32,21 +32,29 @@ public class AlertDispatcher {
     private final OutboundUrlGuard urlGuard;
     private final ObjectMapper json;
     private final HttpClient http;
+    private final Duration requestTimeout;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "elepay-alert-dispatcher");
         t.setDaemon(true);
         return t;
     });
 
+    public AlertDispatcher(String webhookUrl, OutboundUrlGuard urlGuard, ObjectMapper json) {
+        this(webhookUrl, urlGuard, json, 3_000L, 5_000L);
+    }
+
     @Autowired
     public AlertDispatcher(
             @Value("${elepay.alerts.webhook-url:}") String webhookUrl,
             @Autowired(required = false) OutboundUrlGuard urlGuard,
-            ObjectMapper json) {
+            ObjectMapper json,
+            @Value("${elepay.alerts.connect-timeout-ms:3000}") long connectTimeoutMs,
+            @Value("${elepay.alerts.request-timeout-ms:5000}") long requestTimeoutMs) {
         this.webhookUrl = webhookUrl == null ? "" : webhookUrl.trim();
         this.urlGuard = urlGuard;
         this.json = json;
-        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+        this.http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(Math.max(100L, connectTimeoutMs))).build();
+        this.requestTimeout = Duration.ofMillis(Math.max(100L, requestTimeoutMs));
     }
 
     public boolean isConfigured() {
@@ -77,7 +85,7 @@ public class AlertDispatcher {
             payload.put("text", "[ELEPAY ALERT] " + kind + " (" + subject + ")");
 
             HttpRequest req = HttpRequest.newBuilder(URI.create(webhookUrl))
-                    .timeout(Duration.ofSeconds(5))
+                    .timeout(requestTimeout)
                     .header("Content-Type", "application/json")
                     .header("User-Agent", "ELEPAY-Core/1.0")
                     .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload), StandardCharsets.UTF_8))

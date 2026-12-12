@@ -26,11 +26,11 @@ public class NetworkHealthDetector {
 
     public enum CircuitState { CLOSED, OPEN, HALF_OPEN }
 
-    private static final int WINDOW_SIZE = 50;
-    private static final int MIN_SAMPLES_FOR_CIRCUIT = 5;
-    private static final double ERROR_RATE_THRESHOLD = 0.40; // 40% error rate trips circuit
-    private static final int CONSECUTIVE_TIMEOUTS_THRESHOLD = 3;
-    private static final Duration OPEN_COOLDOWN = Duration.ofSeconds(30);
+    private static final int DEFAULT_WINDOW_SIZE = 50;
+    private static final int DEFAULT_MIN_SAMPLES_FOR_CIRCUIT = 5;
+    private static final double DEFAULT_ERROR_RATE_THRESHOLD = 0.40;
+    private static final int DEFAULT_CONSECUTIVE_TIMEOUTS_THRESHOLD = 3;
+    private static final Duration DEFAULT_OPEN_COOLDOWN = Duration.ofSeconds(30);
 
     public record RequestMetric(
             Instant timestamp,
@@ -62,6 +62,26 @@ public class NetworkHealthDetector {
 
     private final JdbcClient db;
     private final Map<String, RailState> railStates = new ConcurrentHashMap<>();
+    private int windowSize = DEFAULT_WINDOW_SIZE;
+    private int minSamplesForCircuit = DEFAULT_MIN_SAMPLES_FOR_CIRCUIT;
+    private double errorRateThreshold = DEFAULT_ERROR_RATE_THRESHOLD;
+    private int consecutiveTimeoutsThreshold = DEFAULT_CONSECUTIVE_TIMEOUTS_THRESHOLD;
+    private Duration openCooldown = DEFAULT_OPEN_COOLDOWN;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCircuitPolicy(
+            @org.springframework.beans.factory.annotation.Value("${elepay.rails.health.window-size:50}") int windowSize,
+            @org.springframework.beans.factory.annotation.Value("${elepay.rails.health.min-samples:5}") int minSamplesForCircuit,
+            @org.springframework.beans.factory.annotation.Value("${elepay.rails.health.error-rate-threshold:0.40}") double errorRateThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.rails.health.consecutive-timeouts-threshold:3}") int consecutiveTimeoutsThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.rails.health.open-cooldown-seconds:30}") long openCooldownSeconds
+    ) {
+        if (windowSize > 0) this.windowSize = windowSize;
+        if (minSamplesForCircuit > 0) this.minSamplesForCircuit = minSamplesForCircuit;
+        if (errorRateThreshold > 0.0 && errorRateThreshold <= 1.0) this.errorRateThreshold = errorRateThreshold;
+        if (consecutiveTimeoutsThreshold > 0) this.consecutiveTimeoutsThreshold = consecutiveTimeoutsThreshold;
+        if (openCooldownSeconds > 0) this.openCooldown = Duration.ofSeconds(openCooldownSeconds);
+    }
 
     public NetworkHealthDetector(JdbcClient db) {
         this.db = db;
@@ -78,7 +98,7 @@ public class NetworkHealthDetector {
         RailState rs = getOrCreate(rail);
         RequestMetric m = new RequestMetric(Instant.now(), success, timeout, Math.max(0, latencyMs));
         rs.metrics.addLast(m);
-        while (rs.metrics.size() > WINDOW_SIZE) {
+        while (rs.metrics.size() > windowSize) {
             rs.metrics.pollFirst();
         }
 
@@ -111,7 +131,7 @@ public class NetworkHealthDetector {
         }
 
         if (rs.state == CircuitState.OPEN) {
-            if (now.isAfter(rs.lastStateChange.plus(OPEN_COOLDOWN))) {
+            if (now.isAfter(rs.lastStateChange.plus(openCooldown))) {
                 rs.state = CircuitState.HALF_OPEN;
                 rs.lastStateChange = now;
                 rs.probing.set(false);
@@ -122,7 +142,7 @@ public class NetworkHealthDetector {
 
         // Circuit is CLOSED: check if trip threshold exceeded
         int timeouts = rs.consecutiveTimeouts.get();
-        if (timeouts >= CONSECUTIVE_TIMEOUTS_THRESHOLD) {
+        if (timeouts >= consecutiveTimeoutsThreshold) {
             rs.state = CircuitState.OPEN;
             rs.lastStateChange = now;
             log.warn("Rail {} tripped circuit to OPEN due to {} consecutive timeouts", rail, timeouts);
@@ -130,14 +150,14 @@ public class NetworkHealthDetector {
         }
 
         List<RequestMetric> samples = new ArrayList<>(rs.metrics);
-        if (samples.size() >= MIN_SAMPLES_FOR_CIRCUIT) {
+        if (samples.size() >= minSamplesForCircuit) {
             long failures = samples.stream().filter(s -> !s.success()).count();
             double errorRate = (double) failures / samples.size();
-            if (errorRate >= ERROR_RATE_THRESHOLD) {
+            if (errorRate >= errorRateThreshold) {
                 rs.state = CircuitState.OPEN;
                 rs.lastStateChange = now;
                 log.warn("Rail {} tripped circuit to OPEN: error rate {}% exceeds threshold {}% (samples={})",
-                        rail, (int)(errorRate * 100), (int)(ERROR_RATE_THRESHOLD * 100), samples.size());
+                        rail, (int)(errorRate * 100), (int)(errorRateThreshold * 100), samples.size());
             }
         }
     }
@@ -150,9 +170,9 @@ public class NetworkHealthDetector {
         if (rs.state == CircuitState.CLOSED) return true;
         if (rs.state == CircuitState.OPEN) {
             // Check if cooldown elapsed for probe
-            if (Instant.now().isAfter(rs.lastStateChange.plus(OPEN_COOLDOWN))) {
+            if (Instant.now().isAfter(rs.lastStateChange.plus(openCooldown))) {
                 synchronized (this) {
-                    if (rs.state == CircuitState.OPEN && Instant.now().isAfter(rs.lastStateChange.plus(OPEN_COOLDOWN))) {
+                    if (rs.state == CircuitState.OPEN && Instant.now().isAfter(rs.lastStateChange.plus(openCooldown))) {
                         rs.state = CircuitState.HALF_OPEN;
                         rs.lastStateChange = Instant.now();
                         rs.probing.set(true);
@@ -175,7 +195,7 @@ public class NetworkHealthDetector {
         RailState rs = railStates.get(rail);
         if (rs == null || rs.state == CircuitState.CLOSED) return true;
         if (rs.state == CircuitState.OPEN) {
-            return Instant.now().isAfter(rs.lastStateChange.plus(OPEN_COOLDOWN));
+            return Instant.now().isAfter(rs.lastStateChange.plus(openCooldown));
         }
         return !rs.probing.get();
     }
@@ -241,7 +261,7 @@ public class NetworkHealthDetector {
     /**
      * Periodically persists sliding window snapshots to the database.
      */
-    @Scheduled(fixedDelay = 60000)
+    @Scheduled(fixedDelayString = "${elepay.rails.health.snapshot-ms:60000}")
     public void persistHealthWindows() {
         Instant now = Instant.now();
         Instant windowStart = now.minusSeconds(60);

@@ -98,6 +98,7 @@ public class FirebasePushService {
     private final String privateKeyPem;
     private final String tokenUri;
     private final String fcmBaseUrl;
+    private final Duration requestTimeout;
 
     private final Object tokenLock = new Object();
     private volatile CachedAccessToken cachedToken;
@@ -116,7 +117,24 @@ public class FirebasePushService {
             String privateKeyPem,
             String tokenUri,
             String fcmBaseUrl) {
-        this(db, json, urlGuard, env, enabled, projectId, clientEmail, privateKeyPem, tokenUri, fcmBaseUrl, "");
+        this(db, json, urlGuard, env, enabled, projectId, clientEmail, privateKeyPem, tokenUri, fcmBaseUrl, "",
+                5_000L, 10_000L);
+    }
+
+    public FirebasePushService(
+            JdbcClient db,
+            ObjectMapper json,
+            OutboundUrlGuard urlGuard,
+            Environment env,
+            boolean enabled,
+            String projectId,
+            String clientEmail,
+            String privateKeyPem,
+            String tokenUri,
+            String fcmBaseUrl,
+            String serviceAccountJson) {
+        this(db, json, urlGuard, env, enabled, projectId, clientEmail, privateKeyPem, tokenUri, fcmBaseUrl,
+                serviceAccountJson, 5_000L, 10_000L);
     }
 
     /**
@@ -137,7 +155,9 @@ public class FirebasePushService {
             @Value("${elepay.notifications.fcm.private-key:}") String privateKeyPem,
             @Value("${elepay.notifications.fcm.token-uri:}") String tokenUri,
             @Value("${elepay.notifications.fcm.base-url:https://fcm.googleapis.com}") String fcmBaseUrl,
-            @Value("${elepay.notifications.fcm.service-account-json:}") String serviceAccountJson) {
+            @Value("${elepay.notifications.fcm.service-account-json:}") String serviceAccountJson,
+            @Value("${elepay.notifications.fcm.connect-timeout-ms:5000}") long connectTimeoutMs,
+            @Value("${elepay.notifications.fcm.request-timeout-ms:10000}") long requestTimeoutMs) {
         Map<String, String> account = parseServiceAccount(json, serviceAccountJson);
         projectId = firstNonBlank(projectId, account.get("project_id"));
         clientEmail = firstNonBlank(clientEmail, account.get("client_email"));
@@ -148,9 +168,10 @@ public class FirebasePushService {
         this.urlGuard = urlGuard;
         this.env = env;
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
+                .connectTimeout(Duration.ofMillis(Math.max(100L, connectTimeoutMs)))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
+        this.requestTimeout = Duration.ofMillis(Math.max(100L, requestTimeoutMs));
         this.enabled = enabled;
         this.projectId = trim(projectId);
         this.clientEmail = trim(clientEmail);
@@ -372,7 +393,7 @@ public class FirebasePushService {
 
             String payload = json.writeValueAsString(Map.of("message", message));
             HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
-                    .timeout(Duration.ofSeconds(10))
+                    .timeout(requestTimeout)
                     .header("Authorization", "Bearer " + accessToken)
                     .header("Content-Type", "application/json; charset=UTF-8")
                     .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
@@ -453,7 +474,7 @@ public class FirebasePushService {
                     + "&assertion=" + URLEncoder.encode(assertion, StandardCharsets.UTF_8);
 
             HttpRequest request = HttpRequest.newBuilder(URI.create(tokenUri))
-                    .timeout(Duration.ofSeconds(10))
+                    .timeout(requestTimeout)
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(formBody, StandardCharsets.UTF_8))
                     .build();
@@ -539,7 +560,8 @@ public class FirebasePushService {
     }
 
     private void recordNonProdDispatch(String token, String title, String body, Map<String, String> data) {
-        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production"));
+        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
+                && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
         if (!isProd) {
             if (capturedDispatches.size() >= MAX_CAPTURED_DISPATCHES) {
                 capturedDispatches.remove(0);

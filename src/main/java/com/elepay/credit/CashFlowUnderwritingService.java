@@ -18,9 +18,30 @@ import org.springframework.transaction.annotation.Transactional;
 public class CashFlowUnderwritingService {
 
     private final JdbcClient db;
+    private final int minOperatingDays;
+    private final long minMonthlyTurnoverPesewas;
+    private final int maxRefundRateBps;
+    private final double capacityTurnoverRatio;
+    private final double baseFactorRate;
 
     public CashFlowUnderwritingService(JdbcClient db) {
+        this(db, 60, 50_000L, 800, 0.35, 1.10);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CashFlowUnderwritingService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.credit.underwriting.min-operating-days:60}") int minOperatingDays,
+            @org.springframework.beans.factory.annotation.Value("${elepay.credit.underwriting.min-monthly-turnover-pesewas:50000}") long minMonthlyTurnoverPesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.credit.underwriting.max-refund-rate-bps:800}") int maxRefundRateBps,
+            @org.springframework.beans.factory.annotation.Value("${elepay.credit.underwriting.capacity-turnover-ratio:0.35}") double capacityTurnoverRatio,
+            @org.springframework.beans.factory.annotation.Value("${elepay.credit.underwriting.base-factor-rate:1.10}") double baseFactorRate) {
         this.db = db;
+        this.minOperatingDays = minOperatingDays >= 0 ? minOperatingDays : 60;
+        this.minMonthlyTurnoverPesewas = minMonthlyTurnoverPesewas >= 0 ? minMonthlyTurnoverPesewas : 50_000L;
+        this.maxRefundRateBps = maxRefundRateBps >= 0 ? maxRefundRateBps : 800;
+        this.capacityTurnoverRatio = capacityTurnoverRatio > 0.0 ? capacityTurnoverRatio : 0.35;
+        this.baseFactorRate = baseFactorRate > 0.0 ? baseFactorRate : 1.10;
     }
 
     public record DailyTradingVolume(long grossPesewas, long refundPesewas) {}
@@ -42,8 +63,8 @@ public class CashFlowUnderwritingService {
     public UnderwritingDecision evaluateMerchant(UUID merchantId, List<DailyTradingVolume> dailyTradingHistory, int operatingDays) {
         UUID id = UUID.randomUUID();
 
-        if (operatingDays < 60) {
-            String reason = "Operating history (" + operatingDays + " days) is below mandatory threshold of 60 days";
+        if (operatingDays < minOperatingDays) {
+            String reason = "Operating history (" + operatingDays + " days) is below mandatory threshold of " + minOperatingDays + " days";
             saveAssessment(id, merchantId, 0L, 0, 1.0, 0L, BigDecimal.valueOf(1.25), "DECLINED", reason, "{}");
             return new UnderwritingDecision(id, merchantId, 0L, 0, 1.0, 0L, BigDecimal.valueOf(1.25), "DECLINED", reason, "{}");
         }
@@ -76,24 +97,24 @@ public class CashFlowUnderwritingService {
         double cv = meanDaily > 0 ? (stdDev / meanDaily) : 1.0;
 
         // Decision logic
-        if (monthlyTurnover < 50_000L) { // Min 500 GHS monthly turnover
+        if (monthlyTurnover < minMonthlyTurnoverPesewas) {
             String reason = "Monthly turnover (" + monthlyTurnover + " pesewas) is below minimum qualification threshold";
             saveAssessment(id, merchantId, monthlyTurnover, refundRateBps, cv, 0L, BigDecimal.valueOf(1.25), "DECLINED", reason, "{}");
             return new UnderwritingDecision(id, merchantId, monthlyTurnover, refundRateBps, cv, 0L, BigDecimal.valueOf(1.25), "DECLINED", reason, "{}");
         }
 
-        if (refundRateBps > 800) { // Over 8% refund rate is excessive
-            String reason = "Refund rate (" + (refundRateBps / 100.0) + "%) exceeds maximum risk tolerance of 8.0%";
+        if (refundRateBps > maxRefundRateBps) {
+            String reason = "Refund rate (" + (refundRateBps / 100.0) + "%) exceeds maximum risk tolerance of " + (maxRefundRateBps / 100.0) + "%";
             saveAssessment(id, merchantId, monthlyTurnover, refundRateBps, cv, 0L, BigDecimal.valueOf(1.25), "DECLINED", reason, "{}");
             return new UnderwritingDecision(id, merchantId, monthlyTurnover, refundRateBps, cv, 0L, BigDecimal.valueOf(1.25), "DECLINED", reason, "{}");
         }
 
-        // Capacity calculation: 30% of monthly turnover, adjusted by consistency (1 - CV * 0.5)
+        // Capacity calculation: configured ratio of monthly turnover, adjusted by consistency
         double consistencyMultiplier = Math.max(0.5, Math.min(1.0, 1.0 - (cv * 0.3)));
-        long maxCredit = Math.round(monthlyTurnover * 0.35 * consistencyMultiplier);
+        long maxCredit = Math.round(monthlyTurnover * capacityTurnoverRatio * consistencyMultiplier);
 
         // Factor rate pricing recommendation based on risk profile
-        BigDecimal factorRate = BigDecimal.valueOf(1.10 + (cv * 0.05) + (refundRateBps / 20000.0)).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal factorRate = BigDecimal.valueOf(baseFactorRate + (cv * 0.05) + (refundRateBps / 20000.0)).setScale(4, RoundingMode.HALF_UP);
 
         String decision = "APPROVED";
         String reason = String.format("Approved with capacity %d pesewas based on consistent turnover (%d pesewas/mo) and healthy refund rate (%d bps)",

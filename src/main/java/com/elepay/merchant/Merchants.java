@@ -48,6 +48,21 @@ class Merchants {
     @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-name-match-required:true}")
     private boolean destinationNameMatchRequired = true;
 
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-name-match-min-score:70}")
+    private int destinationNameMatchMinScore = 70;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-oob-ttl-minutes:15}")
+    private int destinationOobTtlMinutes = 15;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-oob-max-attempts:5}")
+    private int destinationOobMaxAttempts = 5;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-oob-max-resends:5}")
+    private int destinationOobMaxResends = 5;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-oob-resend-cooldown-seconds:30}")
+    private int destinationOobResendCooldownSeconds = 30;
+
     Merchants(JdbcClient db, MerchantAccess access, Ledger ledger, Audit audit, ApiKeys apiKeys, Webhooks webhooks,
               com.elepay.rails.NameVerifications verifications, tools.jackson.databind.ObjectMapper json,
               com.elepay.outbox.Outbox outbox, com.elepay.security.DualControl dualControl, OobDelivery oobDelivery,
@@ -421,7 +436,7 @@ class Merchants {
         String legalName = db.sql("SELECT legal_name FROM merchant WHERE id = :id").param("id", id).query(String.class).single();
         int nameScore = NameMatch.score(legalName, check.name());
         boolean networkVerified = check.outcome() == com.elepay.rails.NameVerification.Outcome.VERIFIED;
-        boolean nameOk = !destinationNameMatchRequired || nameScore >= 70;
+        boolean nameOk = !destinationNameMatchRequired || nameScore >= destinationNameMatchMinScore;
         boolean verified = networkVerified && nameOk;
         UUID dest = UUID.randomUUID();
         // A client may only lengthen the hold. Zero or a shorter value cannot clear the server minimum.
@@ -434,7 +449,7 @@ class Merchants {
         String oobStatus = requireOob ? "pending_oob" : "confirmed";
         String oobToken = References.digits(6);
         String oobHash = com.elepay.common.Idempotency.sha256(oobToken);
-        java.time.OffsetDateTime oobExpires = requireOob ? java.time.OffsetDateTime.now().plusMinutes(15) : null;
+        java.time.OffsetDateTime oobExpires = requireOob ? java.time.OffsetDateTime.now().plusMinutes(destinationOobTtlMinutes) : null;
         if (requireOob) {
             String phone = access.contactPhone(id).orElse(null);
             String email = db.sql("SELECT contact_email FROM merchant WHERE id = :id").param("id", id)
@@ -490,7 +505,7 @@ class Merchants {
         String storedHash = (String) rowOpt.get()[0];
         int attempts = (Integer) rowOpt.get()[2];
         java.time.OffsetDateTime oobExpires = (java.time.OffsetDateTime) rowOpt.get()[3];
-        if (attempts >= 5) throw ApiException.forbidden("Out-of-band confirmation is locked");
+        if (attempts >= destinationOobMaxAttempts) throw ApiException.forbidden("Out-of-band confirmation is locked");
         if (request == null || request.token() == null || request.token().isBlank() || storedHash == null) {
             throw ApiException.badRequest("oob_token_required", "Enter the confirmation code sent to the merchant contact");
         }
@@ -551,16 +566,16 @@ class Merchants {
         if ("confirmed".equals(status)) {
             return Map.of("destinationId", destination, "oobVerificationStatus", "confirmed", "resent", false);
         }
-        if (attempts >= 5 || resendCount >= 5) {
+        if (attempts >= destinationOobMaxAttempts || resendCount >= destinationOobMaxResends) {
             throw ApiException.forbidden("Out-of-band confirmation is locked; remove and re-add the destination");
         }
         java.time.OffsetDateTime now = java.time.OffsetDateTime.now();
-        if (updatedAt != null && updatedAt.plusSeconds(30).isAfter(now)) {
-            throw ApiException.tooManyRequests("Please wait 30 seconds before requesting another confirmation code");
+        if (updatedAt != null && updatedAt.plusSeconds(destinationOobResendCooldownSeconds).isAfter(now)) {
+            throw ApiException.tooManyRequests("Please wait " + destinationOobResendCooldownSeconds + " seconds before requesting another confirmation code");
         }
         String oobToken = References.digits(6);
         String oobHash = com.elepay.common.Idempotency.sha256(oobToken);
-        java.time.OffsetDateTime oobExpires = now.plusMinutes(15);
+        java.time.OffsetDateTime oobExpires = now.plusMinutes(destinationOobTtlMinutes);
         String phone = access.contactPhone(id).orElse(null);
         String email = db.sql("SELECT contact_email FROM merchant WHERE id = :id").param("id", id)
                 .query(String.class).optional().orElse(null);

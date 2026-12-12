@@ -25,16 +25,36 @@ public class EnterpriseWithdrawalComplianceService {
 
     private final SanctionsScreeningService sanctionsService;
     private final JdbcClient db;
+    private final long tier1DailyLimit;
+    private final long tier2DailyLimit;
+    private final long tier3DailyLimit;
+    private final double sanctionsSimilarityThreshold;
 
     // Concurrent in-memory daily accumulator: "enterpriseId:customerId:date" -> totalWithdrawnPesewas
     private final Map<String, Long> dailyAccumulators = new ConcurrentHashMap<>();
 
     public EnterpriseWithdrawalComplianceService(
-            @org.springframework.beans.factory.annotation.Autowired(required = false) SanctionsScreeningService sanctionsService,
+            SanctionsScreeningService sanctionsService,
             JdbcClient db
+    ) {
+        this(sanctionsService, db, BOG_TIER_1_DAILY_LIMIT, BOG_TIER_2_DAILY_LIMIT, BOG_TIER_3_DAILY_LIMIT, 0.85);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public EnterpriseWithdrawalComplianceService(
+            @org.springframework.beans.factory.annotation.Autowired(required = false) SanctionsScreeningService sanctionsService,
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.payout.tier1-daily-limit-pesewas:100000}") long tier1DailyLimit,
+            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.payout.tier2-daily-limit-pesewas:500000}") long tier2DailyLimit,
+            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.payout.tier3-daily-limit-pesewas:1000000}") long tier3DailyLimit,
+            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.payout.sanctions-similarity-threshold:0.85}") double sanctionsSimilarityThreshold
     ) {
         this.sanctionsService = sanctionsService != null ? sanctionsService : new SanctionsScreeningService(db);
         this.db = db;
+        this.tier1DailyLimit = tier1DailyLimit > 0 ? tier1DailyLimit : BOG_TIER_1_DAILY_LIMIT;
+        this.tier2DailyLimit = tier2DailyLimit > 0 ? tier2DailyLimit : BOG_TIER_2_DAILY_LIMIT;
+        this.tier3DailyLimit = tier3DailyLimit > 0 ? tier3DailyLimit : BOG_TIER_3_DAILY_LIMIT;
+        this.sanctionsSimilarityThreshold = sanctionsSimilarityThreshold;
     }
 
     /**
@@ -42,9 +62,9 @@ public class EnterpriseWithdrawalComplianceService {
      */
     public long getDailyLimitForTier(int kycTier) {
         return switch (kycTier) {
-            case 3 -> BOG_TIER_3_DAILY_LIMIT;
-            case 2 -> BOG_TIER_2_DAILY_LIMIT;
-            default -> BOG_TIER_1_DAILY_LIMIT;
+            case 3 -> tier3DailyLimit;
+            case 2 -> tier2DailyLimit;
+            default -> tier1DailyLimit;
         };
     }
 
@@ -64,7 +84,7 @@ public class EnterpriseWithdrawalComplianceService {
         if (sanctionsService != null && customerName != null && !customerName.isBlank()) {
             List<ScreeningMatch> matches = sanctionsService.screenName(customerName);
             for (ScreeningMatch match : matches) {
-                if (match.similarityScore() >= 0.85) {
+                if (match.similarityScore() >= sanctionsSimilarityThreshold) {
                     return ComplianceCheckResult.sanctionsViolation(
                             "Sanctions screening match detected (" + match.matchType() + " score="
                                     + String.format("%.2f", match.similarityScore()) + ") against listed entity: "

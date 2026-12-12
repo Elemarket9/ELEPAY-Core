@@ -1,4 +1,5 @@
 import { api, ApiError, DEFAULT_TIMEOUT_MS, type CallOptions } from "../api";
+import { resolveApiUrl } from "../config";
 
 /**
  * A paired kitchen device. Pairing gives the device its own kitchen-only key, so it keeps working after
@@ -42,7 +43,7 @@ export function kitchenClient(device: DeviceCredential | null): KitchenCall {
     const headers: Record<string, string> = { Accept: "application/json", "X-Elepay-Api-Key": device.apiKey };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
     if (method !== "GET") {
-      const url = new URL(path, window.location.origin);
+      const url = new URL(resolveApiUrl(path), window.location.origin);
       const timestamp = String(Math.floor((Date.now() + clockOffsetMs) / 1000));
       const nonce = crypto.randomUUID();
       headers["X-Elepay-Timestamp"] = timestamp;
@@ -56,7 +57,7 @@ export function kitchenClient(device: DeviceCredential | null): KitchenCall {
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     let response: Response;
     try {
-      response = await fetch(path, {
+      response = await fetch(resolveApiUrl(path), {
         method,
         headers,
         body: options.body === undefined ? undefined : body,

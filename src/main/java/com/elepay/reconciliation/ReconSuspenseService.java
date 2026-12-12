@@ -55,10 +55,21 @@ public class ReconSuspenseService {
 
     private final JdbcClient db;
     private final Ledger ledger;
+    private final String defaultCurrency;
 
     public ReconSuspenseService(JdbcClient db, Ledger ledger) {
+        this(db, ledger, "GHS");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ReconSuspenseService(
+            JdbcClient db,
+            Ledger ledger,
+            @org.springframework.beans.factory.annotation.Value("${elepay.reconciliation.default-currency:GHS}") String defaultCurrency
+    ) {
         this.db = db;
         this.ledger = ledger;
+        this.defaultCurrency = (defaultCurrency != null && !defaultCurrency.isBlank()) ? defaultCurrency.trim() : "GHS";
     }
 
     @Transactional
@@ -86,7 +97,7 @@ public class ReconSuspenseService {
         }
 
         UUID id = UUID.randomUUID();
-        String curr = (currency != null && !currency.isBlank()) ? currency : "GHS";
+        String curr = (currency != null && !currency.isBlank()) ? currency : defaultCurrency;
         String bank = (bankCode != null && !bankCode.isBlank()) ? bankCode.toUpperCase() : "GENERAL";
         String suspenseAccount = "system:suspense:recon:" + bank + ":" + curr;
         String clearingAccount = "system:clearing:" + bank.toLowerCase() + ":" + curr;

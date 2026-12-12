@@ -1,3 +1,4 @@
+import { getMobileConfig } from "./config";
 import { canonicalV2, hmacSha256Hex } from "./hmac";
 import type { AvailableTenders } from "./tenders";
 import type {
@@ -35,7 +36,9 @@ export function newKey(): string {
   return out;
 }
 
-const DEFAULT_TIMEOUT_MS = 20_000;
+function defaultTimeoutMs(): number {
+  return getMobileConfig().apiTimeoutMs;
+}
 
 export interface CallOptions {
   method?: string;
@@ -159,7 +162,7 @@ export class ElepayClient {
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
       },
-      options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      options.timeoutMs ?? defaultTimeoutMs(),
     );
 
     const text = await response.text();
@@ -404,7 +407,7 @@ export class ElepayClient {
         headers,
         body: options.body === undefined ? undefined : body,
       },
-      options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      options.timeoutMs ?? defaultTimeoutMs(),
     );
     const text = await response.text();
     let data: ErrorBody | null = null;

@@ -78,6 +78,12 @@ public class CustodianBankHostToHostClient implements CustodianBankGateway {
     private final ObjectMapper json;
     private final HttpClient client;
     private final OutboundUrlGuard urlGuard;
+    private Duration requestTimeout = Duration.ofSeconds(15);
+
+    @Autowired(required = false)
+    void setRequestTimeout(@Value("${elepay.custodian.h2h.request-timeout-seconds:15}") long requestTimeoutSeconds) {
+        if (requestTimeoutSeconds > 0) this.requestTimeout = Duration.ofSeconds(requestTimeoutSeconds);
+    }
 
     @Autowired
     public CustodianBankHostToHostClient(
@@ -88,18 +94,32 @@ public class CustodianBankHostToHostClient implements CustodianBankGateway {
             @Value("${elepay.custodian.h2h.trust-account-number:}") String trustAccountNumber,
             @Value("${elepay.custodian.h2h.api-key:}") String apiKey,
             @Value("${elepay.custodian.h2h.signing-secret:}") String signingSecret,
-            OutboundUrlGuard urlGuard
+            OutboundUrlGuard urlGuard,
+            @Value("${elepay.custodian.h2h.connect-timeout-seconds:5}") long connectTimeoutSeconds
     ) {
         this(
                 json,
                 productionBase(baseUrl, parseAllowedHosts(allowedHostsCsv)),
                 new Credentials(institutionCode, trustAccountNumber, apiKey, signingSecret),
                 HttpClient.newBuilder()
-                        .connectTimeout(Duration.ofSeconds(5))
+                        .connectTimeout(Duration.ofSeconds(Math.max(1L, connectTimeoutSeconds)))
                         .followRedirects(HttpClient.Redirect.NEVER)
                         .build(),
                 urlGuard != null ? urlGuard : new OutboundUrlGuard(false, false)
         );
+    }
+
+    public CustodianBankHostToHostClient(
+            ObjectMapper json,
+            String baseUrl,
+            String allowedHostsCsv,
+            String institutionCode,
+            String trustAccountNumber,
+            String apiKey,
+            String signingSecret,
+            OutboundUrlGuard urlGuard
+    ) {
+        this(json, baseUrl, allowedHostsCsv, institutionCode, trustAccountNumber, apiKey, signingSecret, urlGuard, 5L);
     }
 
     public CustodianBankHostToHostClient(
@@ -380,7 +400,7 @@ public class CustodianBankHostToHostClient implements CustodianBankGateway {
         String timestamp = String.valueOf(Instant.now().getEpochSecond());
         String signature = sign(timestamp, method, path, idempotencyKey, body, credentials.signingSecret());
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(fullUrl))
-                .timeout(Duration.ofSeconds(15))
+                .timeout(requestTimeout)
                 .header("Accept", "application/json")
                 .header("X-Custodian-Institution", credentials.institutionCode())
                 .header("X-Custodian-Api-Key", credentials.apiKey())

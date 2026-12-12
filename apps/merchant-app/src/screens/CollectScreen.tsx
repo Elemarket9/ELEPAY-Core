@@ -14,6 +14,7 @@ import {
   colors,
   ElepayClient,
   formatMoney,
+  getMobileConfig,
   MerchantView,
   createAttemptKeys,
   parseMoney,
@@ -88,7 +89,7 @@ export function CollectScreen({ client, merchant }: Props) {
           Generate a live checkout link for MTN MoMo, Telecel Cash, AT Money, GhQR, Card, or ELEPAY Wallet.
         </Text>
 
-        <Text style={styles.label}>Amount (GH₵)</Text>
+        <Text style={styles.label}>Amount ({getMobileConfig().currencySymbol.trim()})</Text>
         <TextInput
           style={styles.amountInput}
           keyboardType="decimal-pad"

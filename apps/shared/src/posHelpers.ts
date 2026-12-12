@@ -1,4 +1,5 @@
 import { ApiError } from "./api";
+import { getMobileConfig } from "./config";
 import type { CatalogRow } from "./types";
 
 export type OrderType = "RETAIL" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
@@ -320,7 +321,7 @@ export function parseHeldCartPayload(payloadJson: string): {
     return {
       items: parsed.items as PosCartLine[],
       discount: typeof parsed.discount === "string" ? parsed.discount : "",
-      taxPercent: typeof parsed.taxPercent === "string" ? parsed.taxPercent : "0",
+      taxPercent: typeof parsed.taxPercent === "string" ? parsed.taxPercent : getMobileConfig().defaultTaxPercent,
       orderType:
         parsed.orderType === "DINE_IN" ||
         parsed.orderType === "TAKEAWAY" ||

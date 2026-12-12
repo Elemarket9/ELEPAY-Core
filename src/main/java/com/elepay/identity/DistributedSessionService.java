@@ -37,6 +37,8 @@ public class DistributedSessionService {
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
     private final boolean requireRedis;
+    private final Duration defaultRevocationTtl;
+    private final Duration persistedRevocationCacheTtl;
     private final ConcurrentHashMap<String, UserSession> memorySessions = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Instant> revokedJtis = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Instant> revokedUsersBefore = new ConcurrentHashMap<>();
@@ -55,7 +57,7 @@ public class DistributedSessionService {
             JdbcClient db,
             StringRedisTemplate redisTemplate,
             ObjectMapper objectMapper) {
-        this(db, redisTemplate, objectMapper, true);
+        this(db, redisTemplate, objectMapper, true, DEFAULT_REVOCATION_TTL, PERSISTED_REVOCATION_CACHE);
     }
 
     @Autowired
@@ -64,21 +66,29 @@ public class DistributedSessionService {
             @Autowired(required = false) StringRedisTemplate redisTemplate,
             @Autowired(required = false) ObjectMapper objectMapper,
             @Autowired(required = false) Environment env,
-            @Value("${elepay.rate-limits.shared-required:false}") boolean sharedRequired) {
+            @Value("${elepay.rate-limits.shared-required:false}") boolean sharedRequired,
+            @Value("${elepay.sessions.default-revocation-ttl-seconds:86400}") long defaultRevocationTtlSeconds,
+            @Value("${elepay.sessions.revocation-cache-ttl-seconds:15}") long revocationCacheTtlSeconds) {
         this(db, redisTemplate, objectMapper,
-                sharedRequired || (env != null && env.acceptsProfiles(Profiles.of("prod", "production"))
-                        && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"))));
+                sharedRequired || (env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
+                        && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"))),
+                Duration.ofSeconds(Math.max(60L, defaultRevocationTtlSeconds)),
+                Duration.ofSeconds(Math.max(1L, revocationCacheTtlSeconds)));
     }
 
     private DistributedSessionService(
             JdbcClient db,
             StringRedisTemplate redisTemplate,
             ObjectMapper objectMapper,
-            boolean requireRedis) {
+            boolean requireRedis,
+            Duration defaultRevocationTtl,
+            Duration persistedRevocationCacheTtl) {
         this.db = db;
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.requireRedis = requireRedis;
+        this.defaultRevocationTtl = defaultRevocationTtl;
+        this.persistedRevocationCacheTtl = persistedRevocationCacheTtl;
     }
 
     @Transactional
@@ -231,12 +241,12 @@ public class DistributedSessionService {
     public void revokeSession(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) return;
         memorySessions.remove(sessionId);
-        revokedJtis.put(sessionId, Instant.now().plus(DEFAULT_REVOCATION_TTL));
+        revokedJtis.put(sessionId, Instant.now().plus(defaultRevocationTtl));
 
         if (redisTemplate != null) {
             try {
                 redisTemplate.delete(REDIS_PREFIX + sessionId);
-                redisTemplate.opsForValue().set(REDIS_REVOKED_JTI_PREFIX + sessionId, "1", DEFAULT_REVOCATION_TTL);
+                redisTemplate.opsForValue().set(REDIS_REVOKED_JTI_PREFIX + sessionId, "1", defaultRevocationTtl);
             } catch (Exception e) {
                 if (requireRedis) {
                     throw new IllegalStateException("Failed to revoke session in Redis", e);
@@ -271,7 +281,7 @@ public class DistributedSessionService {
                     redisTemplate.delete(keys);
                     redisTemplate.delete(REDIS_USER_PREFIX + userId);
                 }
-                redisTemplate.opsForValue().set(REDIS_REVOKED_USER_PREFIX + userId, String.valueOf(now.toEpochMilli()), DEFAULT_REVOCATION_TTL);
+                redisTemplate.opsForValue().set(REDIS_REVOKED_USER_PREFIX + userId, String.valueOf(now.toEpochMilli()), defaultRevocationTtl);
             } catch (Exception e) {
                 if (requireRedis) {
                     throw new IllegalStateException("Failed to revoke user sessions in Redis", e);
@@ -295,7 +305,7 @@ public class DistributedSessionService {
     @Transactional
     public void revokeToken(String jti, Duration ttl) {
         if (jti == null || jti.isBlank()) return;
-        Duration effectiveTtl = (ttl != null && !ttl.isNegative() && !ttl.isZero()) ? ttl : DEFAULT_REVOCATION_TTL;
+        Duration effectiveTtl = (ttl != null && !ttl.isNegative() && !ttl.isZero()) ? ttl : defaultRevocationTtl;
         memorySessions.remove(jti);
         revokedJtis.put(jti, Instant.now().plus(effectiveTtl));
 
@@ -338,7 +348,7 @@ public class DistributedSessionService {
                     redisTemplate.opsForValue().set(
                             REDIS_REVOKED_USER_PREFIX + normalized,
                             String.valueOf(now.toEpochMilli()),
-                            DEFAULT_REVOCATION_TTL);
+                            defaultRevocationTtl);
                 } catch (Exception e) {
                     if (requireRedis) {
                         throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
@@ -483,7 +493,7 @@ public class DistributedSessionService {
         if (db == null) return null;
         Instant now = Instant.now();
         CachedRevocation cached = persistedRevocations.get(key);
-        if (cached != null && cached.fetchedAt().plus(PERSISTED_REVOCATION_CACHE).isAfter(now)) {
+        if (cached != null && cached.fetchedAt().plus(persistedRevocationCacheTtl).isAfter(now)) {
             return cached.revokedBefore();
         }
         try {

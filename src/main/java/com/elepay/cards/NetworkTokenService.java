@@ -24,6 +24,17 @@ public class NetworkTokenService {
     private final JdbcClient db;
     private final SecureRandom rng = new SecureRandom();
     private final byte[] tokenCryptogramKey;
+    private String visaTokenBin = "480001";
+    private String defaultTokenBin = "580001";
+
+    @Autowired(required = false)
+    void setTokenBins(
+            @Value("${elepay.cards.token-bin.visa:480001}") String visaTokenBin,
+            @Value("${elepay.cards.token-bin.default:580001}") String defaultTokenBin
+    ) {
+        if (visaTokenBin != null && visaTokenBin.matches("\\d{6}")) this.visaTokenBin = visaTokenBin;
+        if (defaultTokenBin != null && defaultTokenBin.matches("\\d{6}")) this.defaultTokenBin = defaultTokenBin;
+    }
 
     public record CryptogramResult(
             String cryptogram,
@@ -99,7 +110,7 @@ public class NetworkTokenService {
         int expiryYear = (Integer) cardInfo.get("expiryYear");
 
         // Generate 16-digit Token PAN with designated Token BIN
-        String tokenBin = "VISA".equalsIgnoreCase(scheme) ? "480001" : "580001";
+        String tokenBin = "VISA".equalsIgnoreCase(scheme) ? visaTokenBin : defaultTokenBin;
         StringBuilder sb = new StringBuilder(tokenBin);
         for (int i = 0; i < 9; i++) {
             sb.append(rng.nextInt(10));

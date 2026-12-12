@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, newKey } from "./api";
 import { getToken, oidcEnabled, signIn } from "./auth";
+import { config } from "./config";
 import { formatMoney, normalizeGhanaPhone, parseMoney } from "./money";
 import {
   BrandMark,
@@ -141,7 +142,7 @@ export function Checkout({ reference }: { reference: string }) {
 
   useEffect(() => {
     if (status?.status !== "processing") return;
-    const timer = setInterval(() => void refresh(), 4000);
+    const timer = setInterval(() => void refresh(), config.checkoutPollIntervalMs);
     return () => clearInterval(timer);
   }, [status?.status, refresh]);
 
@@ -486,7 +487,9 @@ export function Checkout({ reference }: { reference: string }) {
         </main>
 
         <p className="checkout-footer">
-          Need help? Quote reference <strong className="mono">{checkout.reference}</strong> to ELEPAY support.
+          Need help? Quote reference <strong className="mono">{checkout.reference}</strong> to {config.brandName} support
+          {config.supportEmail ? <> (<a href={`mailto:${config.supportEmail}`}>{config.supportEmail}</a>)</> : null}
+          {config.supportUrl ? <> · <a href={config.supportUrl} target="_blank" rel="noopener noreferrer">Help Center</a></> : null}.
         </p>
       </div>
     </div>
@@ -543,7 +546,7 @@ export function StartFromLink({ slug, code }: { slug?: string; code?: string }) 
         <div className="checkout-topbar">
           <span className="flex-row" style={{ gap: "0.5rem" }}>
             <BrandMark size={24} />
-            <strong>ELEPAY</strong>
+            <strong>{config.brandName}</strong>
           </span>
           <span className="checkout-secure-pill"><IconLock size={13} /> Payment Link</span>
         </div>
@@ -562,7 +565,7 @@ export function StartFromLink({ slug, code }: { slug?: string; code?: string }) 
               </div>
             ) : (
               <label>
-                Amount (GH₵)
+                Amount ({config.defaultCurrencySymbol})
                 <input
                   className="mono"
                   inputMode="decimal"

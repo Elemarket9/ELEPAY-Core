@@ -1,4 +1,5 @@
 import { ApiError } from "../api";
+import { config } from "../config";
 
 export type OrderType = "STANDARD" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
 export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
@@ -377,7 +378,7 @@ export function parseHeldCartPayload(json: string): HeldCartPayload | null {
     return {
       items: parsed.items,
       discount: typeof parsed.discount === "string" ? parsed.discount : "",
-      taxPercent: typeof parsed.taxPercent === "string" ? parsed.taxPercent : "0",
+      taxPercent: typeof parsed.taxPercent === "string" ? parsed.taxPercent : config.defaultTaxPercent,
       orderType: (parsed.orderType as string | undefined) === "RETAIL" ? "STANDARD" : (parsed.orderType ?? "STANDARD"),
       tableId: parsed.tableId ?? null,
     };

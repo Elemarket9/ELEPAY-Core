@@ -23,6 +23,7 @@ import {
   emptyPosOfflineState,
   filterUnfiredOrderItems,
   formatMoney,
+  getMobileConfig,
   HeldCart,
   isFeatureNotEnabled,
   isOfflineNetworkError,
@@ -120,7 +121,7 @@ export function PosRegisterScreen({
   const [activeSeat, setActiveSeat] = useState<number | null>(null);
   const [discount, setDiscount] = useState("");
   const [discountReason, setDiscountReason] = useState("");
-  const [taxPercent, setTaxPercent] = useState("0");
+  const [taxPercent, setTaxPercent] = useState(() => getMobileConfig().defaultTaxPercent);
 
   const [order, setOrder] = useState<PosOrder | null>(null);
   const [orderKey, setOrderKey] = useState<string>(() => newKey());
@@ -358,7 +359,7 @@ export function PosRegisterScreen({
     };
 
     if (offlineStateRef.current.queue.length > 0 || !online) {
-      timer = setTimeout(() => void runSync(), 1500);
+      timer = setTimeout(() => void runSync(), getMobileConfig().posSyncInitialDelayMs);
     }
 
     return () => {
@@ -1484,7 +1485,7 @@ export function PosRegisterScreen({
                 setOfflineCashError(null);
               }}
               keyboardType="decimal-pad"
-              placeholder="Cash received (GHS)"
+              placeholder={`Cash received (${getMobileConfig().currencyCode})`}
               placeholderTextColor={colors.subtle}
             />
 

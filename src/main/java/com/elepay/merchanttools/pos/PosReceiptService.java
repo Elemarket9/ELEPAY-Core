@@ -16,11 +16,25 @@ public class PosReceiptService {
     private final JdbcClient db;
     private final PosOrderService orderService;
     private final com.elepay.merchant.MerchantAccess merchants;
+    private final String defaultCurrency;
+    private final String receiptFooter;
 
     public PosReceiptService(JdbcClient db, PosOrderService orderService, com.elepay.merchant.MerchantAccess merchants) {
+        this(db, orderService, merchants, "GHS", "THANK YOU FOR YOUR PATRONAGE");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PosReceiptService(
+            JdbcClient db,
+            PosOrderService orderService,
+            com.elepay.merchant.MerchantAccess merchants,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.receipt.default-currency:GHS}") String defaultCurrency,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.receipt.footer:THANK YOU FOR YOUR PATRONAGE}") String receiptFooter) {
         this.merchants = merchants;
         this.db = db;
         this.orderService = orderService;
+        this.defaultCurrency = (defaultCurrency == null || defaultCurrency.isBlank()) ? "GHS" : defaultCurrency.trim().toUpperCase(java.util.Locale.ROOT);
+        this.receiptFooter = (receiptFooter == null || receiptFooter.isBlank()) ? "THANK YOU FOR YOUR PATRONAGE" : receiptFooter.trim();
     }
 
     public record PosReceipt(
@@ -75,7 +89,7 @@ public class PosReceiptService {
         sb.append("Order No  : ").append(order.orderNumber()).append("\n");
         sb.append("Date      : ").append(OffsetDateTime.now().format(DateTimeFormatter.RFC_1123_DATE_TIME)).append("\n");
         sb.append("----------------------------------------\n");
-        sb.append(String.format("%-20s %4s %12s\n", "ITEM", "QTY", "TOTAL (GHS)"));
+        sb.append(String.format("%-20s %4s %12s\n", "ITEM", "QTY", "TOTAL (" + defaultCurrency + ")"));
         sb.append("----------------------------------------\n");
 
         for (PosOrderService.PosOrderItem item : items) {
@@ -94,16 +108,16 @@ public class PosReceiptService {
             sb.append(String.format("%-25s %12s\n", "Tip:", formatMinorUnits(order.tipPesewas())));
         }
         sb.append("========================================\n");
-        sb.append(String.format("%-25s %12s GHS\n", "TOTAL DUE:", formatMinorUnits(order.totalPesewas())));
+        sb.append(String.format("%-25s %12s %s\n", "TOTAL DUE:", formatMinorUnits(order.totalPesewas()), defaultCurrency));
         sb.append("========================================\n");
 
         sb.append("PAYMENTS:\n");
         for (PosOrderService.TenderPayment p : payments) {
             String label = formatTenderLabel(p.tenderType());
-            sb.append(String.format(" - %-13s %10s GHS (%s)\n", label, formatMinorUnits(p.amountPesewas()), p.reference() == null ? "OK" : p.reference()));
+            sb.append(String.format(" - %-13s %10s %s (%s)\n", label, formatMinorUnits(p.amountPesewas()), defaultCurrency, p.reference() == null ? "OK" : p.reference()));
         }
         if (order.changePesewas() > 0) {
-            sb.append(String.format("%-25s %12s GHS\n", "CHANGE GIVEN:", formatMinorUnits(order.changePesewas())));
+            sb.append(String.format("%-25s %12s %s\n", "CHANGE GIVEN:", formatMinorUnits(order.changePesewas()), defaultCurrency));
         }
 
         sb.append("----------------------------------------\n");
@@ -112,7 +126,8 @@ public class PosReceiptService {
             sb.append(digitalReceiptUrl).append("\n");
         }
         sb.append("========================================\n");
-        sb.append("       THANK YOU FOR YOUR PATRONAGE     \n");
+        int pad = Math.max(0, (40 - receiptFooter.length()) / 2);
+        sb.append(" ".repeat(pad)).append(receiptFooter).append("\n");
         sb.append("========================================\n");
 
         String escposText = sb.toString();

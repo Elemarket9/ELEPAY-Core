@@ -161,7 +161,7 @@ class NativeJwtDecoderConfig {
     }
 
     private static boolean isProdProfile(Environment env) {
-        return env != null && env.acceptsProfiles(Profiles.of("prod", "production"))
+        return env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
                 && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
     }
 

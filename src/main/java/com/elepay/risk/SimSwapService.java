@@ -17,9 +17,27 @@ import java.util.UUID;
 public class SimSwapService {
 
     private final JdbcClient db;
+    private final long recentWindowHours;
+    private final long agingWindowHours;
+    private final long recentRejectAmountMinorUnits;
+    private final long agingStepUpAmountMinorUnits;
 
     public SimSwapService(JdbcClient db) {
+        this(db, 48L, 168L, 50_000L, 200_000L);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SimSwapService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.sim-swap.recent-window-hours:48}") long recentWindowHours,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.sim-swap.aging-window-hours:168}") long agingWindowHours,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.sim-swap.recent-reject-amount-minor-units:50000}") long recentRejectAmountMinorUnits,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.sim-swap.aging-step-up-amount-minor-units:200000}") long agingStepUpAmountMinorUnits) {
         this.db = db;
+        this.recentWindowHours = recentWindowHours > 0 ? recentWindowHours : 48L;
+        this.agingWindowHours = agingWindowHours > 0 ? agingWindowHours : 168L;
+        this.recentRejectAmountMinorUnits = recentRejectAmountMinorUnits >= 0 ? recentRejectAmountMinorUnits : 50_000L;
+        this.agingStepUpAmountMinorUnits = agingStepUpAmountMinorUnits >= 0 ? agingStepUpAmountMinorUnits : 200_000L;
     }
 
     public enum SimSignalStatus {
@@ -81,34 +99,34 @@ public class SimSwapService {
         }
 
         long hoursSinceSwap = Math.max(0, Duration.between(imsiLastSwappedAt, now).toHours());
-        boolean swapDetected = hoursSinceSwap <= (7 * 24);
+        boolean swapDetected = hoursSinceSwap <= agingWindowHours;
 
         SimSignalStatus status;
         RiskDecision decision;
         String explanation;
 
-        if (hoursSinceSwap < 48) {
+        if (hoursSinceSwap < recentWindowHours) {
             status = SimSignalStatus.VERIFIED_RECENT_SWAP;
-            if (transactionAmountMinorUnits > 50_000L) { // > 500 GHS
+            if (transactionAmountMinorUnits > recentRejectAmountMinorUnits) {
                 decision = RiskDecision.REJECT;
-                explanation = "Critical: SIM swapped " + hoursSinceSwap + "h ago (<48h). High-value transaction blocked to prevent ATO";
+                explanation = "Critical: SIM swapped " + hoursSinceSwap + "h ago (<" + recentWindowHours + "h). High-value transaction blocked to prevent ATO";
             } else {
                 decision = RiskDecision.STEP_UP;
                 explanation = "Recent SIM swap detected (" + hoursSinceSwap + "h ago). Mandatory biometric step-up challenge required";
             }
-        } else if (hoursSinceSwap <= 168) { // 7 days
+        } else if (hoursSinceSwap <= agingWindowHours) {
             status = SimSignalStatus.VERIFIED_AGING_SWAP;
-            if (transactionAmountMinorUnits > 200_000L) { // > 2,000 GHS
+            if (transactionAmountMinorUnits > agingStepUpAmountMinorUnits) {
                 decision = RiskDecision.STEP_UP;
-                explanation = "SIM swap within 7 days (" + hoursSinceSwap + "h ago). Step-up required for elevated amount";
+                explanation = "SIM swap within " + agingWindowHours + "h (" + hoursSinceSwap + "h ago). Step-up required for elevated amount";
             } else {
                 decision = RiskDecision.ALLOW;
-                explanation = "SIM swap within 7 days (" + hoursSinceSwap + "h ago), within normal risk allowance for amount";
+                explanation = "SIM swap within " + agingWindowHours + "h (" + hoursSinceSwap + "h ago), within normal risk allowance for amount";
             }
         } else {
             status = SimSignalStatus.VERIFIED_STABLE;
             decision = RiskDecision.ALLOW;
-            explanation = "SIM swap older than 7 days (" + hoursSinceSwap + "h ago). Low risk";
+            explanation = "SIM swap older than " + agingWindowHours + "h (" + hoursSinceSwap + "h ago). Low risk";
         }
 
         SimSwapEvaluation eval = new SimSwapEvaluation(

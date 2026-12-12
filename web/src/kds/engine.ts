@@ -9,6 +9,8 @@
  *    ticket first, the server's version wins.
  */
 
+import { config } from "../config";
+
 export type Status = "NEW" | "PREPARING" | "READY" | "SERVED" | "CANCELLED";
 export const FLOW: Status[] = ["NEW", "PREPARING", "READY", "SERVED"];
 
@@ -18,8 +20,8 @@ export interface UrgencyThresholds {
 }
 
 export const DEFAULT_URGENCY: UrgencyThresholds = {
-  warningMinutes: 10,
-  criticalMinutes: 15,
+  warningMinutes: config.kdsWarningMinutes,
+  criticalMinutes: config.kdsCriticalMinutes,
 };
 
 export const KDS_CANCEL_REASONS = [
@@ -191,7 +193,7 @@ export function settle(state: KdsState, actionId: string, result: BumpResult | n
 }
 
 /** Finished tickets stay briefly (so a mistaken bump can be seen) and are then dropped from the device. */
-const KEEP_FINISHED_MS = 2 * 60 * 1000;
+const KEEP_FINISHED_MS = config.kdsKeepFinishedMs;
 function prune(tickets: Record<string, TicketView>, now: number): Record<string, TicketView> {
   const out: Record<string, TicketView> = {};
   for (const [id, v] of Object.entries(tickets)) {
@@ -303,9 +305,10 @@ export function elapsed(view: TicketView, now = Date.now()): string {
   return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 }
 
-/** Retry delay after failed syncs: 3s, 6s, 12s, then every 20s. */
+/** Retry delay after failed syncs: base, 2x, 4x, capped at max (defaults: 3s, 6s, 12s, then every 20s). */
 export function backoff(failures: number): number {
-  return failures <= 0 ? 3000 : Math.min(20000, 3000 * 2 ** failures);
+  const base = config.kdsBackoffBaseMs;
+  return failures <= 0 ? base : Math.min(config.kdsBackoffMaxMs, base * 2 ** failures);
 }
 
 // ---------------------------------------------------------------- device storage

@@ -28,12 +28,27 @@ public class KitchenDeviceService {
     private final ApiKeys keys;
     private final MerchantAccess merchants;
     private final KitchenStationService stations;
+    private final int codeMinutes;
+    private final int maxFailed;
 
     public KitchenDeviceService(JdbcClient db, ApiKeys keys, MerchantAccess merchants, KitchenStationService stations) {
+        this(db, keys, merchants, stations, CODE_MINUTES, MAX_FAILED);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public KitchenDeviceService(
+            JdbcClient db,
+            ApiKeys keys,
+            MerchantAccess merchants,
+            KitchenStationService stations,
+            @org.springframework.beans.factory.annotation.Value("${elepay.kds.pairing.code-ttl-minutes:10}") int codeMinutes,
+            @org.springframework.beans.factory.annotation.Value("${elepay.kds.pairing.max-failed-attempts:5}") int maxFailed) {
         this.db = db;
         this.keys = keys;
         this.merchants = merchants;
         this.stations = stations;
+        this.codeMinutes = codeMinutes > 0 ? codeMinutes : CODE_MINUTES;
+        this.maxFailed = maxFailed > 0 ? maxFailed : MAX_FAILED;
     }
 
     public record PairingCode(String code, String merchantCode, UUID stationId, OffsetDateTime expiresAt) {}
@@ -46,7 +61,7 @@ public class KitchenDeviceService {
         String merchantCode = merchants.find(merchantId).map(MerchantAccess.Merchant::merchantCode)
                 .orElseThrow(() -> ApiException.notFound("Merchant not found"));
         String code = String.format("%06d", RANDOM.nextInt(1_000_000));
-        OffsetDateTime expires = OffsetDateTime.now().plusMinutes(CODE_MINUTES);
+        OffsetDateTime expires = OffsetDateTime.now().plusMinutes(codeMinutes);
         db.sql("""
             INSERT INTO restaurant_kitchen_pairing (id, merchant_id, station_id, code_hash, created_by, expires_at)
             VALUES (:id, :m, :s, :hash, :by, :exp)
@@ -71,7 +86,7 @@ public class KitchenDeviceService {
             SELECT id FROM restaurant_kitchen_pairing
             WHERE merchant_id = :m AND used_at IS NULL AND expires_at > now() AND failed_attempts < :max
               AND code_hash = :hash
-            """).param("m", merchantId).param("max", MAX_FAILED).param("hash", hash(merchantId, code))
+            """).param("m", merchantId).param("max", maxFailed).param("hash", hash(merchantId, code))
                 .query(UUID.class).optional();
         if (match.isEmpty()) {
             db.sql("""

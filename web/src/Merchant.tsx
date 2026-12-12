@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import QRCode from "qrcode";
 import { api, newKey } from "./api";
 import { safeRedirectUrl } from "./Checkout";
+import { config } from "./config";
 import { formatMoney, parseMoney } from "./money";
 import { BusinessAccounting, CustomersAndLoyalty, FloorPlanView, InventoryAndStock, InvoicesAndQuotes, PayrollAndEmployees, PosRegister } from "./MerchantTools";
 import {
@@ -338,7 +339,7 @@ function OrdersAndReceipts({ merchantId }: { merchantId: string }) {
       if (cursor) setLoadingMore(true);
       else if (!silent) setLoading(true);
 
-      const params = new URLSearchParams({ merchantId, limit: "50" });
+      const params = new URLSearchParams({ merchantId, limit: String(config.merchantOrdersPageSize) });
       if (branchId) params.set("branchId", branchId);
       if (filterStatus !== "ALL") params.set("status", filterStatus);
       if (filterType !== "ALL") params.set("type", filterType);
@@ -374,12 +375,12 @@ function OrdersAndReceipts({ merchantId }: { merchantId: string }) {
     if (!autoRefresh) return;
     const timer = window.setInterval(() => {
       void loadOrders({ silent: true });
-    }, 10_000);
+    }, config.merchantOrdersPollIntervalMs);
     return () => window.clearInterval(timer);
   }, [autoRefresh, loadOrders]);
 
   useEffect(() => {
-    const tick = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    const tick = window.setInterval(() => setNowMs(Date.now()), config.merchantClockTickMs);
     return () => window.clearInterval(tick);
   }, []);
 
@@ -484,7 +485,7 @@ function OrdersAndReceipts({ merchantId }: { merchantId: string }) {
               onClick={() => setAutoRefresh((v) => !v)}
               title="Toggle 10-second live refresh"
             >
-              <IconClock size={13} /> {autoRefresh ? "Live (10s)" : "Auto-refresh off"}
+              <IconClock size={13} /> {autoRefresh ? `Live (${Math.round(config.merchantOrdersPollIntervalMs / 1000)}s)` : "Auto-refresh off"}
             </button>
             <button
               type="button"
@@ -826,7 +827,7 @@ function KitchenSetup({ merchantId }: { merchantId: string }) {
               <dt>Merchant code</dt><dd className="big-code" style={{ textAlign: "left" }}>{pairing.merchantCode}</dd>
               <dt>Pairing code</dt><dd className="big-code" style={{ textAlign: "left" }}>{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</dd>
             </dl>
-            <p className="muted small" style={{ margin: 0 }}>Single-use code, expires at {new Date(pairing.expiresAt).toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })}.</p>
+            <p className="muted small" style={{ margin: 0 }}>Single-use code, expires at {new Date(pairing.expiresAt).toLocaleTimeString(config.defaultLocale, { hour: "2-digit", minute: "2-digit" })}.</p>
           </div>
         )}
         <div className="table-wrap" style={{ margin: "0.75rem 0 0" }}>
@@ -836,7 +837,7 @@ function KitchenSetup({ merchantId }: { merchantId: string }) {
               {devices.map((d) => (
                 <tr key={d.id}>
                   <td><strong>{d.label}</strong></td>
-                  <td className="small muted">{new Date(d.createdAt).toLocaleDateString("en-GH")}</td>
+                  <td className="small muted">{new Date(d.createdAt).toLocaleDateString(config.defaultLocale)}</td>
                   <td className="num">
                     {d.revokedAt ? <span className="tag failed">removed</span>
                       : <button className="secondary small" onClick={() => void revokeDevice(d.id)}>Remove</button>}
@@ -1049,7 +1050,7 @@ function TodayReportDashboard({ merchantId }: { merchantId: string }) {
             <h3 style={{ margin: 0 }}>
               Today&apos;s Operations{" "}
               <span className="small muted" style={{ fontWeight: 500 }}>
-                ({report?.businessDate ?? date} · {report?.timezone ?? "Africa/Accra"})
+                ({report?.businessDate ?? date} · {report?.timezone ?? config.defaultTimezone})
               </span>
             </h3>
             {isBranchScopedByServer && (
@@ -1477,7 +1478,7 @@ function Transactions({ id }: { id: string }) {
             </p>
             {refundError && <p className="notice error" role="alert">{refundError}</p>}
             <form onSubmit={(e) => void submitRefund(e)}>
-              <label>Refund Amount (GH₵)
+              <label>Refund Amount ({config.defaultCurrencySymbol})
                 <input
                   className="mono"
                   inputMode="decimal"
@@ -1823,7 +1824,7 @@ function Payouts({ id }: { id: string }) {
               );
             })}
           </select></label>
-          <label>Amount (GH₵)<input className="mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="50.00" /></label>
+          <label>Amount ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="50.00" /></label>
         </div>
         <button disabled={busy} onClick={() => void withdraw()}>
           <IconSend size={15} />
@@ -1897,7 +1898,7 @@ function Collect({ merchant }: { merchant: MerchantView }) {
       <section className="panel">
         <h3>Request a Payment</h3>
         <p className="small muted">Generate a hosted ELEPAY checkout link for MoMo, Card, GhQR, or Wallet payment.</p>
-        <label>Amount (GH₵)<input className="mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="25.00" /></label>
+        <label>Amount ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="25.00" /></label>
         <button disabled={busy} onClick={() => void create()}>{busy ? "Creating…" : "Create Payment Link"}</button>
         {link && (
           <div className="notice ok" style={{ marginTop: "1rem" }}>

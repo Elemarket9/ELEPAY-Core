@@ -43,6 +43,12 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
     @org.springframework.beans.factory.annotation.Value("${elepay.wallet.require-recipient-confirmation:true}")
     private boolean requireRecipientConfirmation = true;
 
+    @org.springframework.beans.factory.annotation.Value("${elepay.wallet.statement.default-days:30}")
+    private int statementDefaultDays = 30;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.wallet.statement.max-days:31}")
+    private int statementMaxDays = 31;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setRiskEngine(com.elepay.risk.RiskEngineService riskEngine) {
         this.riskEngine = riskEngine;
@@ -137,9 +143,11 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
             @RequestParam(required = false) Instant to) {
         UUID id = customer(Actor.current());
         Instant toVal = to != null ? to : Instant.now();
-        Instant fromVal = from != null ? from : toVal.minus(Duration.ofDays(30));
-        if (!fromVal.isBefore(toVal) || Duration.between(fromVal, toVal).compareTo(Duration.ofDays(31)) > 0) {
-            throw ApiException.badRequest("statement_range", "Select a statement range of up to 31 days");
+        int defaultDays = Math.max(1, statementDefaultDays);
+        int maxDays = Math.max(defaultDays, statementMaxDays);
+        Instant fromVal = from != null ? from : toVal.minus(Duration.ofDays(defaultDays));
+        if (!fromVal.isBefore(toVal) || Duration.between(fromVal, toVal).compareTo(Duration.ofDays(maxDays)) > 0) {
+            throw ApiException.badRequest("statement_range", "Select a statement range of up to " + maxDays + " days");
         }
         return ledger.statement(available(id), fromVal, toVal);
     }

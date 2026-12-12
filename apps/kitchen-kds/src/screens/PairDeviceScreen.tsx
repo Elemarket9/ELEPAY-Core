@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { ApiError, colors, DeviceCredential, ElepayClient, radius, serverUrlProblem, spacing } from "@elepay/mobile-core";
+import { ApiError, colors, DeviceCredential, ElepayClient, getMobileConfig, radius, serverUrlProblem, spacing } from "@elepay/mobile-core";
 
 interface Props {
   initialBaseUrl: string;
@@ -82,7 +82,7 @@ export function PairDeviceScreen({ initialBaseUrl, onPaired }: Props) {
             onChangeText={setBaseUrl}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="https://api.elepay.gh"
+            placeholder={getMobileConfig().apiUrl || "https://api.example.com"}
             placeholderTextColor="#667A71"
           />
 

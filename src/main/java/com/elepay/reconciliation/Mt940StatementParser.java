@@ -77,6 +77,14 @@ public class Mt940StatementParser {
 
     private final JdbcClient db;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private String defaultCurrency = "GHS";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDefaultCurrency(@org.springframework.beans.factory.annotation.Value("${elepay.reconciliation.default-currency:GHS}") String defaultCurrency) {
+        if (defaultCurrency != null && !defaultCurrency.isBlank()) {
+            this.defaultCurrency = defaultCurrency.trim();
+        }
+    }
 
     public Mt940StatementParser(JdbcClient db) {
         this(db, null);
@@ -101,7 +109,7 @@ public class Mt940StatementParser {
         String accountNumber = null;
         String statementNumber = "1";
         String sequenceNumber = "1";
-        String currency = "GHS";
+        String currency = defaultCurrency;
         long openingBalance = 0L;
         long closingBalance = 0L;
         LocalDate statementDate = LocalDate.now();

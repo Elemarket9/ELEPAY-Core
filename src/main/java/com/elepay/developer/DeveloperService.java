@@ -49,16 +49,26 @@ public class DeveloperService {
     private final ObjectMapper json;
     private final com.elepay.identity.ApiKeys apiKeys;
     private final Webhooks webhooks;
+    private final String defaultApiBaseUrl;
 
     public DeveloperService(JdbcClient db, MerchantAccess access, Audit audit, ObjectMapper json,
                             com.elepay.identity.ApiKeys apiKeys, Webhooks webhooks) {
+        this(db, access, audit, json, apiKeys, webhooks, "https://api.elepay.com");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DeveloperService(JdbcClient db, MerchantAccess access, Audit audit, ObjectMapper json,
+                            com.elepay.identity.ApiKeys apiKeys, Webhooks webhooks,
+                            @org.springframework.beans.factory.annotation.Value("${elepay.developer.default-api-base-url:https://api.elepay.com}") String defaultApiBaseUrl) {
         this.db = db;
         this.access = access;
         this.audit = audit;
         this.json = json;
         this.apiKeys = apiKeys;
         this.webhooks = webhooks;
-
+        this.defaultApiBaseUrl = (defaultApiBaseUrl == null || defaultApiBaseUrl.isBlank())
+                ? "https://api.elepay.com"
+                : defaultApiBaseUrl.trim().replaceAll("/+$", "");
     }
 
     // --- Records / DTOs ---
@@ -384,7 +394,7 @@ public class DeveloperService {
 
     public SdkSnippet generateSnippet(String action, String language, String apiKey, String baseUrl) {
         String key = (apiKey != null && !apiKey.isBlank()) ? apiKey : "ek_live_sample_key_123456789";
-        String host = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl : "https://api.elepay.com";
+        String host = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl : defaultApiBaseUrl;
         String lang = (language != null) ? language.toLowerCase() : "curl";
         String act = (action != null) ? action.toLowerCase() : "create_checkout";
 

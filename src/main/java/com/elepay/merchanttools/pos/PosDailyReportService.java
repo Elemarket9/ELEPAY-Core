@@ -25,9 +25,18 @@ public class PosDailyReportService {
     private static final int TOP_ITEMS_LIMIT = 10;
 
     private final JdbcClient db;
+    private final int topItemsLimit;
 
     public PosDailyReportService(JdbcClient db) {
+        this(db, TOP_ITEMS_LIMIT);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PosDailyReportService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.reports.top-items-limit:10}") int topItemsLimit) {
         this.db = db;
+        this.topItemsLimit = topItemsLimit > 0 ? topItemsLimit : TOP_ITEMS_LIMIT;
     }
 
     public record DailyReport(
@@ -190,14 +199,14 @@ public class PosDailyReportService {
                 .sorted(Comparator.comparing(TopItem::quantity).reversed()
                         .thenComparing(Comparator.comparingLong(TopItem::revenuePesewas).reversed())
                         .thenComparing(TopItem::itemName))
-                .limit(TOP_ITEMS_LIMIT)
+                .limit(topItemsLimit)
                 .toList();
 
         List<TopItem> topByRevenue = allItems.stream()
                 .sorted(Comparator.comparingLong(TopItem::revenuePesewas).reversed()
                         .thenComparing(Comparator.comparing(TopItem::quantity).reversed())
                         .thenComparing(TopItem::itemName))
-                .limit(TOP_ITEMS_LIMIT)
+                .limit(topItemsLimit)
                 .toList();
 
         return new DailyReport(

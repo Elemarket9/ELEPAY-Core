@@ -108,6 +108,7 @@ public class ComprehensiveFinancialReconciliationService {
     private final Audit audit;
     private final AlertDispatcher alerts;
     private com.elepay.rails.PlatformRevenueSweepService revenueSweepService;
+    private List<String> crossCellCurrencies = List.of("GHS", "USD");
     private final Map<UUID, AdjustmentProposal> proposalsById = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, UUID> proposalIdByIdempotencyKey = new java.util.concurrent.ConcurrentHashMap<>();
     private final Object proposalLock = new Object();
@@ -115,6 +116,20 @@ public class ComprehensiveFinancialReconciliationService {
     @Autowired(required = false)
     void setRevenueSweepService(com.elepay.rails.PlatformRevenueSweepService revenueSweepService) {
         this.revenueSweepService = revenueSweepService;
+    }
+
+    @Autowired(required = false)
+    void setCrossCellCurrencies(
+            @org.springframework.beans.factory.annotation.Value("${elepay.reconciliation.cross-cell-currencies:GHS,USD}") String csv) {
+        if (csv != null && !csv.isBlank()) {
+            List<String> parsed = java.util.Arrays.stream(csv.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .toList();
+            if (!parsed.isEmpty()) {
+                this.crossCellCurrencies = parsed;
+            }
+        }
     }
 
     @Autowired
@@ -227,8 +242,10 @@ public class ComprehensiveFinancialReconciliationService {
                 .query(Long.class)
                 .single();
         long expectedInTransit = reservedInTransitSum == null ? 0L : reservedInTransitSum;
-        long actualInTransitLedger = ledger.rawBalance("system:cross_cell_in_transit:GHS")
-                + ledger.rawBalance("system:cross_cell_in_transit:USD");
+        long actualInTransitLedger = 0L;
+        for (String ccy : crossCellCurrencies) {
+            actualInTransitLedger += ledger.rawBalance("system:cross_cell_in_transit:" + ccy);
+        }
         long crossCellVariance = actualInTransitLedger - expectedInTransit;
         if (crossCellVariance != 0L) {
             exceptions.add(new DiscrepancyException(

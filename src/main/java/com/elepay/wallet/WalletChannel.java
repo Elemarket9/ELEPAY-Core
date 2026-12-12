@@ -25,14 +25,27 @@ import org.springframework.web.bind.annotation.RestController;
 @Service
 @RestController
 public class WalletChannel {
-    private static final int MAX_PIN_FAILURES = 3;
+    private static final int DEFAULT_MAX_PIN_FAILURES = 3;
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
     private final JdbcClient db;
     private final RecipientConfirmations confirmations;
     private final Wallets wallets;
     private final Audit audit;
-
     private final com.elepay.ledger.Ledger ledger;
+    private int maxPinFailures = DEFAULT_MAX_PIN_FAILURES;
+    private int hardLockFailures = 10;
+    private int tempLockMinutes = 30;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPinLockPolicy(
+            @org.springframework.beans.factory.annotation.Value("${elepay.wallet.ussd-pin.max-failures:3}") int maxPinFailures,
+            @org.springframework.beans.factory.annotation.Value("${elepay.wallet.ussd-pin.hard-lock-failures:10}") int hardLockFailures,
+            @org.springframework.beans.factory.annotation.Value("${elepay.wallet.ussd-pin.temp-lock-minutes:30}") int tempLockMinutes
+    ) {
+        this.maxPinFailures = Math.max(1, maxPinFailures);
+        this.hardLockFailures = Math.max(this.maxPinFailures, hardLockFailures);
+        this.tempLockMinutes = Math.max(1, tempLockMinutes);
+    }
 
     WalletChannel(JdbcClient db, RecipientConfirmations confirmations, Wallets wallets, Audit audit,
                   com.elepay.ledger.Ledger ledger) {
@@ -178,19 +191,21 @@ public class WalletChannel {
         int failures = db.sql("""
                 UPDATE customer SET ussd_pin_failures = CASE WHEN :expiredLock THEN 1 ELSE ussd_pin_failures + 1 END,
                        ussd_pin_total_failures = ussd_pin_total_failures + 1,
-                       ussd_pin_hard_locked = ussd_pin_total_failures + 1 >= 10,
+                       ussd_pin_hard_locked = ussd_pin_total_failures + 1 >= :hardMax,
                        ussd_locked_until = CASE
-                           WHEN ussd_pin_total_failures + 1 >= 10 THEN now() + interval '100 years'
-                           WHEN (CASE WHEN :expiredLock THEN 1 ELSE ussd_pin_failures + 1 END) >= :max THEN now() + interval '30 minutes'
+                           WHEN ussd_pin_total_failures + 1 >= :hardMax THEN now() + interval '100 years'
+                           WHEN (CASE WHEN :expiredLock THEN 1 ELSE ussd_pin_failures + 1 END) >= :max THEN now() + make_interval(mins => :lockMinutes)
                            ELSE NULL
                        END
                 WHERE id = :id RETURNING ussd_pin_failures""")
                 .param("expiredLock", expiredTempLock)
-                .param("max", MAX_PIN_FAILURES)
+                .param("hardMax", hardLockFailures)
+                .param("max", maxPinFailures)
+                .param("lockMinutes", tempLockMinutes)
                 .param("id", customer)
                 .query(Integer.class).single();
         audit.record("ussd", "customer.ussd_pin_failed", "customer:" + customer, Map.of("failures", failures));
-        if (failures >= MAX_PIN_FAILURES) return PinCheck.LOCKED;
+        if (failures >= maxPinFailures) return PinCheck.LOCKED;
         return PinCheck.WRONG;
     }
 

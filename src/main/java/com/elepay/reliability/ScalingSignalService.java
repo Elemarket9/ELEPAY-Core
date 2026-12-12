@@ -16,9 +16,39 @@ import org.springframework.transaction.annotation.Transactional;
 public class ScalingSignalService {
 
     private final JdbcClient db;
+    private final double scaleUpPoolPct;
+    private final int scaleUpQueueDepth;
+    private final long scaleUpOutboxLagMs;
+    private final long scaleUpP99LatencyMs;
+    private final double scaleDownPoolPct;
+    private final int scaleDownQueueDepth;
+    private final long scaleDownOutboxLagMs;
+    private final long scaleDownP99LatencyMs;
 
     public ScalingSignalService(JdbcClient db) {
+        this(db, 80.0, 50, 5_000L, 1_000L, 20.0, 5, 200L, 100L);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ScalingSignalService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.reliability.scaling.scale-up-pool-pct:80.0}") double scaleUpPoolPct,
+            @org.springframework.beans.factory.annotation.Value("${elepay.reliability.scaling.scale-up-queue-depth:50}") int scaleUpQueueDepth,
+            @org.springframework.beans.factory.annotation.Value("${elepay.reliability.scaling.scale-up-outbox-lag-ms:5000}") long scaleUpOutboxLagMs,
+            @org.springframework.beans.factory.annotation.Value("${elepay.reliability.scaling.scale-up-p99-latency-ms:1000}") long scaleUpP99LatencyMs,
+            @org.springframework.beans.factory.annotation.Value("${elepay.reliability.scaling.scale-down-pool-pct:20.0}") double scaleDownPoolPct,
+            @org.springframework.beans.factory.annotation.Value("${elepay.reliability.scaling.scale-down-queue-depth:5}") int scaleDownQueueDepth,
+            @org.springframework.beans.factory.annotation.Value("${elepay.reliability.scaling.scale-down-outbox-lag-ms:200}") long scaleDownOutboxLagMs,
+            @org.springframework.beans.factory.annotation.Value("${elepay.reliability.scaling.scale-down-p99-latency-ms:100}") long scaleDownP99LatencyMs) {
         this.db = db;
+        this.scaleUpPoolPct = scaleUpPoolPct;
+        this.scaleUpQueueDepth = scaleUpQueueDepth;
+        this.scaleUpOutboxLagMs = scaleUpOutboxLagMs;
+        this.scaleUpP99LatencyMs = scaleUpP99LatencyMs;
+        this.scaleDownPoolPct = scaleDownPoolPct;
+        this.scaleDownQueueDepth = scaleDownQueueDepth;
+        this.scaleDownOutboxLagMs = scaleDownOutboxLagMs;
+        this.scaleDownP99LatencyMs = scaleDownP99LatencyMs;
     }
 
     public enum ScaleAction {
@@ -44,11 +74,13 @@ public class ScalingSignalService {
         ScaleAction action;
         String reason;
 
-        if (poolUtilizationPct > 80.0 || queueDepth > 50 || outboxLagMs > 5000L || p99LatencyMs > 1000L) {
+        if (poolUtilizationPct > scaleUpPoolPct || queueDepth > scaleUpQueueDepth
+                || outboxLagMs > scaleUpOutboxLagMs || p99LatencyMs > scaleUpP99LatencyMs) {
             action = ScaleAction.SCALE_UP;
             reason = String.format("High bottleneck detected: pool=%.1f%%, queue=%d, outboxLag=%dms, p99=%dms",
                     poolUtilizationPct, queueDepth, outboxLagMs, p99LatencyMs);
-        } else if (poolUtilizationPct < 20.0 && queueDepth < 5 && outboxLagMs < 200L && p99LatencyMs < 100L) {
+        } else if (poolUtilizationPct < scaleDownPoolPct && queueDepth < scaleDownQueueDepth
+                && outboxLagMs < scaleDownOutboxLagMs && p99LatencyMs < scaleDownP99LatencyMs) {
             action = ScaleAction.SCALE_DOWN;
             reason = "Capacity underutilized across all metrics; scale down safe";
         } else {

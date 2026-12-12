@@ -30,6 +30,8 @@ public class PosTerminalService {
     private final ApiKeys apiKeys;
     private final MerchantAccess merchants;
     private final PosDukptKeyManagementService dukptService;
+    private final int pairingTtlMinutes;
+    private final int maxFailedPairingAttempts;
 
     public PosTerminalService(
             JdbcClient db,
@@ -37,11 +39,25 @@ public class PosTerminalService {
             ApiKeys apiKeys,
             MerchantAccess merchants,
             PosDukptKeyManagementService dukptService) {
+        this(db, emtech, apiKeys, merchants, dukptService, PAIRING_TTL_MINUTES, MAX_FAILED_PAIRING_ATTEMPTS);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PosTerminalService(
+            JdbcClient db,
+            EmtechReporter emtech,
+            ApiKeys apiKeys,
+            MerchantAccess merchants,
+            PosDukptKeyManagementService dukptService,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.terminal.pairing-ttl-minutes:10}") int pairingTtlMinutes,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.terminal.max-failed-pairing-attempts:5}") int maxFailedPairingAttempts) {
         this.db = db;
         this.emtech = emtech;
         this.apiKeys = apiKeys;
         this.merchants = merchants;
         this.dukptService = dukptService;
+        this.pairingTtlMinutes = pairingTtlMinutes > 0 ? pairingTtlMinutes : PAIRING_TTL_MINUTES;
+        this.maxFailedPairingAttempts = maxFailedPairingAttempts > 0 ? maxFailedPairingAttempts : MAX_FAILED_PAIRING_ATTEMPTS;
     }
 
     /** Shop location captured once at device registration. Not a customer's GPS fix. */
@@ -151,7 +167,7 @@ public class PosTerminalService {
         UUID id = UUID.randomUUID();
         String pairingCode = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
         String pairingCodeHash = hashPairingCode(merchantId, pairingCode);
-        OffsetDateTime pairingExpiresAt = OffsetDateTime.now().plusMinutes(PAIRING_TTL_MINUTES);
+        OffsetDateTime pairingExpiresAt = OffsetDateTime.now().plusMinutes(pairingTtlMinutes);
         String secretKey = UUID.randomUUID().toString().replace("-", "");
 
         var place = profile == null ? null : ServerSidePlaces.Place.of(profile.city(), profile.region(), profile.country(), "TERMINAL");
@@ -371,7 +387,7 @@ public class PosTerminalService {
                 && state.pairingCodeHash() != null
                 && state.pairingExpiresAt() != null
                 && state.pairingExpiresAt().isAfter(OffsetDateTime.now())
-                && state.failedAttempts() < MAX_FAILED_PAIRING_ATTEMPTS
+                && state.failedAttempts() < maxFailedPairingAttempts
                 && "INACTIVE".equals(state.status())
                 && MessageDigest.isEqual(
                         hashPairingCode(merchantId, pairingCode).getBytes(StandardCharsets.UTF_8),

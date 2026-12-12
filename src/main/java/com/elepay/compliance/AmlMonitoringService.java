@@ -64,9 +64,29 @@ public class AmlMonitoringService {
     private final JdbcClient db;
     private final Map<UUID, AmlCase> cases = new ConcurrentHashMap<>();
     private static final Set<String> HIGH_RISK_JURISDICTIONS = Set.of("IR", "KP", "MM", "SY", "YE");
+    private final long dormancyDaysThreshold;
+    private final long dormancyMinAmountPesewas;
+    private final int velocitySpikeMultiplier;
+    private final long rapidMovementWindowMinutes;
+    private final double rapidMovementRatio;
 
     public AmlMonitoringService(JdbcClient db) {
+        this(db, 180L, 1_000_000L, 4, 15L, 0.80);
+    }
+
+    public AmlMonitoringService(
+            JdbcClient db,
+            long dormancyDaysThreshold,
+            long dormancyMinAmountPesewas,
+            int velocitySpikeMultiplier,
+            long rapidMovementWindowMinutes,
+            double rapidMovementRatio) {
         this.db = db;
+        this.dormancyDaysThreshold = dormancyDaysThreshold > 0 ? dormancyDaysThreshold : 180L;
+        this.dormancyMinAmountPesewas = dormancyMinAmountPesewas >= 0 ? dormancyMinAmountPesewas : 1_000_000L;
+        this.velocitySpikeMultiplier = velocitySpikeMultiplier > 0 ? velocitySpikeMultiplier : 4;
+        this.rapidMovementWindowMinutes = rapidMovementWindowMinutes > 0 ? rapidMovementWindowMinutes : 15L;
+        this.rapidMovementRatio = rapidMovementRatio > 0.0 ? rapidMovementRatio : 0.80;
     }
 
     public List<AmlCase> evaluateTransaction(AmlEvent event, List<AmlEvent> recentCustomerEvents) {
@@ -105,10 +125,10 @@ public class AmlMonitoringService {
             ));
         }
 
-        // Rule 2: Dormant account reactivation (> 180 days inactive with txn > 10,000 GHS = 1,000,000 pesewas)
+        // Rule 2: Dormant account reactivation
         if (event.lastActivityTimestamp() != null) {
             long daysInactive = Duration.between(event.lastActivityTimestamp(), event.timestamp()).toDays();
-            if (daysInactive >= 180 && event.amountPesewas() >= 1_000_000L) {
+            if (daysInactive >= dormancyDaysThreshold && event.amountPesewas() >= dormancyMinAmountPesewas) {
                 generated.add(createCase(
                         event.customerId(),
                         AmlRule.DORMANT_ACTIVATION,
@@ -121,9 +141,9 @@ public class AmlMonitoringService {
             }
         }
 
-        // Rule 3: Velocity Spike (> 4x average daily baseline)
+        // Rule 3: Velocity Spike
         if (event.averageDailyBaselinePesewas() > 0) {
-            if (event.amountPesewas() >= event.averageDailyBaselinePesewas() * 4) {
+            if (event.amountPesewas() >= event.averageDailyBaselinePesewas() * velocitySpikeMultiplier) {
                 generated.add(createCase(
                         event.customerId(),
                         AmlRule.VELOCITY_SPIKE,
@@ -136,12 +156,12 @@ public class AmlMonitoringService {
             }
         }
 
-        // Rule 4: Rapid Movement of Funds (Inflow followed by > 80% outflow within 15 minutes)
+        // Rule 4: Rapid Movement of Funds
         if ("OUTFLOW".equalsIgnoreCase(event.direction()) && recentCustomerEvents != null) {
-            Instant fifteenMinutesAgo = event.timestamp().minus(Duration.ofMinutes(15));
+            Instant windowAgo = event.timestamp().minus(Duration.ofMinutes(rapidMovementWindowMinutes));
             for (AmlEvent prior : recentCustomerEvents) {
-                if ("INFLOW".equalsIgnoreCase(prior.direction()) && prior.timestamp().isAfter(fifteenMinutesAgo)) {
-                    if (event.amountPesewas() >= (long) (prior.amountPesewas() * 0.80)) {
+                if ("INFLOW".equalsIgnoreCase(prior.direction()) && prior.timestamp().isAfter(windowAgo)) {
+                    if (event.amountPesewas() >= (long) (prior.amountPesewas() * rapidMovementRatio)) {
                         generated.add(createCase(
                                 event.customerId(),
                                 AmlRule.RAPID_MOVEMENT,

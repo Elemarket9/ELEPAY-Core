@@ -58,6 +58,8 @@ public class MakerCheckerService {
     private final java.util.List<ApprovedActionHandler> handlers;
     private final AdminAnomalyDetector anomalyDetector;
     private final TransactionTemplate requiresNewTx;
+    private final int proposalTtlHours;
+    private final String trustedProxies;
 
     public MakerCheckerService(
             JdbcClient db,
@@ -67,7 +69,8 @@ public class MakerCheckerService {
             KillSwitchService killSwitchService,
             java.util.List<ApprovedActionHandler> handlers
     ) {
-        this(db, audit, ops, json, killSwitchService, handlers, null);
+        this(db, audit, ops, json, killSwitchService, handlers, null,
+                24, "", "22:00", "05:30", 10, 5, 900.0, 50.0, 100);
     }
 
     @Autowired
@@ -78,7 +81,16 @@ public class MakerCheckerService {
             ObjectMapper json,
             @Autowired(required = false) KillSwitchService killSwitchService,
             @Autowired(required = false) java.util.List<ApprovedActionHandler> handlers,
-            @Autowired(required = false) PlatformTransactionManager txManager
+            @Autowired(required = false) PlatformTransactionManager txManager,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.maker-checker.proposal-ttl-hours:24}") int proposalTtlHours,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.trusted-proxies:}") String trustedProxies,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.off-hours-start:22:00}") String offHoursStart,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.off-hours-end:05:30}") String offHoursEnd,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.bulk-enumeration-threshold:10}") int bulkEnumerationThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.bulk-enumeration-window-minutes:5}") int bulkEnumerationWindowMinutes,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.max-travel-speed-kmh:900.0}") double maxTravelSpeedKmH,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.instant-travel-distance-km:50.0}") double instantTravelDistanceKm,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.max-history-size:100}") int maxHistorySize
     ) {
         this.db = db;
         this.audit = audit;
@@ -86,13 +98,32 @@ public class MakerCheckerService {
         this.json = json;
         this.killSwitchService = killSwitchService;
         this.handlers = handlers == null ? java.util.List.of() : handlers;
-        this.anomalyDetector = new AdminAnomalyDetector(db);
+        this.proposalTtlHours = Math.max(1, proposalTtlHours);
+        this.trustedProxies = trustedProxies == null ? "" : trustedProxies;
+        this.anomalyDetector = new AdminAnomalyDetector(
+                db,
+                parseLocalTime(offHoursStart, java.time.LocalTime.of(22, 0)),
+                parseLocalTime(offHoursEnd, java.time.LocalTime.of(5, 30)),
+                bulkEnumerationThreshold,
+                java.time.Duration.ofMinutes(Math.max(1, bulkEnumerationWindowMinutes)),
+                maxTravelSpeedKmH,
+                instantTravelDistanceKm,
+                maxHistorySize);
         if (txManager != null) {
             TransactionTemplate template = new TransactionTemplate(txManager);
             template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             this.requiresNewTx = template;
         } else {
             this.requiresNewTx = null;
+        }
+    }
+
+    private static java.time.LocalTime parseLocalTime(String raw, java.time.LocalTime fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            return java.time.LocalTime.parse(raw.trim());
+        } catch (Exception e) {
+            return fallback;
         }
     }
 
@@ -144,7 +175,7 @@ public class MakerCheckerService {
                     payload, reason, status, proposed_by, proposed_at, expires_at
                 ) VALUES (
                     :id, :action, :rt, :rid, :mid,
-                    CAST(:payload AS jsonb), :reason, 'PENDING', :by, now(), now() + interval '24 hours'
+                    CAST(:payload AS jsonb), :reason, 'PENDING', :by, now(), now() + make_interval(hours => :ttlHours)
                 )""")
                 .param("id", id)
                 .param("action", normalizedType)
@@ -154,6 +185,7 @@ public class MakerCheckerService {
                 .param("payload", payloadJson)
                 .param("reason", reason)
                 .param("by", proposerSubject)
+                .param("ttlHours", proposalTtlHours)
                 .update();
 
         if (audit != null) {
@@ -499,7 +531,7 @@ public class MakerCheckerService {
                 "APPROVE_" + existing.actionType(),
                 existing.resourceType(),
                 existing.resourceId(),
-                "127.0.0.1",
+                resolveCurrentClientIp(),
                 "MakerCheckerService",
                 null,
                 null,
@@ -515,6 +547,17 @@ public class MakerCheckerService {
             ops.raise("maker_checker_self_approval_attempt", "critical", "proposal:" + proposalId,
                     Map.of("actor", approverSubject, "actionType", existing.actionType()));
         }
+    }
+
+    private String resolveCurrentClientIp() {
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes sra) {
+            String resolved = com.elepay.identity.ClientIpResolver.resolve(sra.getRequest(), trustedProxies);
+            if (resolved != null && !resolved.isBlank()) {
+                return resolved;
+            }
+        }
+        return "internal";
     }
 
     private static UUID toUuid(String subject) {

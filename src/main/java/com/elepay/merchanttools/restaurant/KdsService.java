@@ -34,11 +34,25 @@ public class KdsService {
     private final JdbcClient db;
     private final KitchenStationService stations;
     private final KdsPrintService printing;
+    private final int syncOverlapSeconds;
+    private final int syncPageSize;
 
     public KdsService(JdbcClient db, KitchenStationService stations, KdsPrintService printing) {
+        this(db, stations, printing, SYNC_OVERLAP_SECONDS, SYNC_PAGE);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public KdsService(
+            JdbcClient db,
+            KitchenStationService stations,
+            KdsPrintService printing,
+            @org.springframework.beans.factory.annotation.Value("${elepay.kds.sync-overlap-seconds:20}") int syncOverlapSeconds,
+            @org.springframework.beans.factory.annotation.Value("${elepay.kds.sync-page-size:300}") int syncPageSize) {
         this.db = db;
         this.stations = stations;
         this.printing = printing;
+        this.syncOverlapSeconds = syncOverlapSeconds > 0 ? syncOverlapSeconds : SYNC_OVERLAP_SECONDS;
+        this.syncPageSize = syncPageSize > 0 ? syncPageSize : SYNC_PAGE;
     }
 
     static final int DEFAULT_WARNING_MINUTES = 10;
@@ -381,14 +395,14 @@ public class KdsService {
                 : " AND (t.change_seq > :since OR t.updated_at > now() - make_interval(secs => :overlap))";
         var query = db.sql("SELECT " + TICKET_COLS_T + TICKET_FROM_T + branchJoin
                         + " WHERE t.merchant_id = :m" + branchFilter + window + stationFilter
-                        + " ORDER BY t.change_seq LIMIT " + (SYNC_PAGE + 1))
+                        + " ORDER BY t.change_seq LIMIT " + (syncPageSize + 1))
                 .param("m", merchantId);
         if (branchId != null) query = query.param("branchId", branchId);
-        if (since != 0) query = query.param("since", since).param("overlap", SYNC_OVERLAP_SECONDS);
+        if (since != 0) query = query.param("since", since).param("overlap", syncOverlapSeconds);
         if (stationId != null) query = query.param("station", stationId);
         List<KdsTicket> tickets = new ArrayList<>(query.query(KdsTicket.class).list());
-        boolean hasMore = tickets.size() > SYNC_PAGE;
-        if (hasMore) tickets = new ArrayList<>(tickets.subList(0, SYNC_PAGE));
+        boolean hasMore = tickets.size() > syncPageSize;
+        if (hasMore) tickets = new ArrayList<>(tickets.subList(0, syncPageSize));
 
         Map<UUID, List<KdsItem>> items = new LinkedHashMap<>();
         for (KdsTicket t : tickets) items.put(t.id(), new ArrayList<>());

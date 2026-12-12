@@ -34,9 +34,21 @@ public class PosOrderQueryService {
     private static final Set<String> VALID_TYPES = Set.of("DINE_IN", "TAKEAWAY", "DELIVERY", "STANDARD", "RETAIL", "ALL");
 
     private final JdbcClient db;
+    private final int defaultLimit;
+    private final int maxLimit;
 
     public PosOrderQueryService(JdbcClient db) {
+        this(db, DEFAULT_LIMIT, MAX_LIMIT);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PosOrderQueryService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.orders.default-limit:50}") int defaultLimit,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.orders.max-limit:200}") int maxLimit) {
         this.db = db;
+        this.defaultLimit = defaultLimit > 0 ? defaultLimit : DEFAULT_LIMIT;
+        this.maxLimit = maxLimit > 0 ? maxLimit : MAX_LIMIT;
     }
 
     public record LiveOrderPage(
@@ -424,11 +436,11 @@ public class PosOrderQueryService {
         return "ALL".equals(upper) ? null : upper;
     }
 
-    private static int clampLimit(Integer limit) {
+    private int clampLimit(Integer limit) {
         if (limit == null) {
-            return DEFAULT_LIMIT;
+            return defaultLimit;
         }
-        return Math.max(1, Math.min(limit, MAX_LIMIT));
+        return Math.max(1, Math.min(limit, maxLimit));
     }
 
     static String encodeCursor(OffsetDateTime createdAt, UUID id) {

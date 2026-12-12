@@ -45,7 +45,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class RailTransactions {
     private static final Logger log = LoggerFactory.getLogger(RailTransactions.class);
-    private static final int MAX_UNKNOWN_CHECKS = 8;
+    private static final int DEFAULT_MAX_UNKNOWN_CHECKS = 8;
     private static final ZoneId ACCRA_ZONE = ZoneId.of("Africa/Accra");
 
     private final JdbcClient db;
@@ -61,6 +61,12 @@ public class RailTransactions {
     private final KillSwitchService killSwitch;
     private com.elepay.common.ScheduledJobLock jobLock;
     private PayoutMerchantResolver payouts;
+    private int maxUnknownChecks = DEFAULT_MAX_UNKNOWN_CHECKS;
+
+    @Autowired(required = false)
+    void setMaxUnknownChecks(@Value("${elepay.rails.max-unknown-checks:8}") int maxUnknownChecks) {
+        if (maxUnknownChecks > 0) this.maxUnknownChecks = maxUnknownChecks;
+    }
 
     @Autowired(required = false)
     void setJobLock(com.elepay.common.ScheduledJobLock jobLock) {
@@ -371,7 +377,7 @@ public class RailTransactions {
                         UPDATE rail_transaction SET status = 'unknown', updated_at = now(),
                                next_check_at = now() + make_interval(secs => least(1800, 30 * power(2, least(check_attempts, 10))))
                         WHERE id = :id""").param("id", id).update();
-                if (!"submit".equals(source) && checkAttempts(id) >= MAX_UNKNOWN_CHECKS) {
+                if (!"submit".equals(source) && checkAttempts(id) >= maxUnknownChecks) {
                     ops.raise("rail_result_unknown", "high", "rail_tx:" + t.reference(), Map.of(
                             "rail", t.rail(), "direction", t.direction(), "amount", t.amount()));
                 }
@@ -398,7 +404,7 @@ public class RailTransactions {
                             UPDATE rail_transaction SET updated_at = now(),
                                    next_check_at = now() + make_interval(secs => least(1800, 30 * power(2, least(check_attempts, 10))))
                             WHERE id = :id""").param("id", id).update();
-                    if (!"submit".equals(source) && checkAttempts(id) >= MAX_UNKNOWN_CHECKS) {
+                    if (!"submit".equals(source) && checkAttempts(id) >= maxUnknownChecks) {
                         ops.raise("rail_result_unknown", "high", "rail_tx:" + t.reference(), Map.of(
                                 "rail", t.rail(), "direction", t.direction(), "amount", t.amount()));
                     }
@@ -437,7 +443,7 @@ public class RailTransactions {
                 .param("id", t.id()).update();
         // A rail that keeps refusing the same request (e.g. a WAF block or a permanent validation error
         // returned as HTTP 5xx) would otherwise be resent forever without anyone being told.
-        if (checkAttempts(t.id()) >= MAX_UNKNOWN_CHECKS) {
+        if (checkAttempts(t.id()) >= maxUnknownChecks) {
             ops.raise("rail_resubmission_loop", "high", "rail_tx:" + t.reference(), Map.of(
                     "rail", t.rail(), "direction", t.direction(), "amount", t.amount(),
                     "attempts", checkAttempts(t.id())));

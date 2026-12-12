@@ -13,6 +13,7 @@ import {
   colors,
   ElepayClient,
   formatMoney,
+  getMobileConfig,
   MerchantView,
   createAttemptKeys,
   parseMoney,
@@ -195,7 +196,7 @@ export function SalesScreen({ client, merchant }: Props) {
                       keyboardType="decimal-pad"
                       value={refundAmount}
                       onChangeText={setRefundAmount}
-                      placeholder={`Amount GH₵ (max ${((selected.amount - selected.refunded - selected.disputed) / 100).toFixed(2)})`}
+                      placeholder={`Amount ${getMobileConfig().currencySymbol.trim()} (max ${((selected.amount - selected.refunded - selected.disputed) / 100).toFixed(2)})`}
                       placeholderTextColor={colors.subtle}
                     />
                     <TextInput

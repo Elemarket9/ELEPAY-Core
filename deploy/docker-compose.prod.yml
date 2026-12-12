@@ -105,20 +105,27 @@ services:
       elepay-migrate:
         condition: service_completed_successfully
     environment:
-      # Real production profile. ProductionSafetyCheck fails closed unless elepay.environment=production
-      # (set in application-prod.properties) AND no sandbox/dev/test profile is active.
-      SPRING_PROFILES_ACTIVE: prod
-      ELEPAY_BIND_ADDRESS: 0.0.0.0
-      ELEPAY_DB_URL: jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}
+      # Real production profile (set ELEPAY_SPRING_PROFILES=prod,pos-saas for the non-custodial POS+KDS pilot).
+      # ProductionSafetyCheck fails closed unless elepay.environment=production AND no sandbox/dev/test profile is active.
+      SPRING_PROFILES_ACTIVE: ${ELEPAY_SPRING_PROFILES:-prod}
+      ELEPAY_BIND_ADDRESS: ${ELEPAY_BIND_ADDRESS:-0.0.0.0}
+      ELEPAY_DB_URL: ${ELEPAY_DB_URL:-jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}}
       # Least-privilege runtime role (finding 6.1). ProductionSafetyCheck refuses to boot as a superuser.
-      ELEPAY_DB_USER: elepay_app
+      ELEPAY_DB_USER: ${ELEPAY_DB_USER:-elepay_app}
       ELEPAY_DB_PASSWORD: ${ELEPAY_DB_PASSWORD:?set me}
       # Migrations are applied by elepay-migrate; the app only validates that the schema is current.
       ELEPAY_FLYWAY_MODE: validate
-      ELEPAY_REDIS_HOST: redis
-      ELEPAY_REDIS_PORT: "6379"
+      ELEPAY_REDIS_HOST: ${ELEPAY_REDIS_HOST:-redis}
+      ELEPAY_REDIS_PORT: ${ELEPAY_REDIS_PORT:-6379}
       ELEPAY_REDIS_PASSWORD: ${ELEPAY_REDIS_PASSWORD:?set me}
       ELEPAY_PUBLIC_BASE_URL: ${ELEPAY_PUBLIC_BASE_URL:?set me}
+      ELEPAY_CORS_ALLOWED_ORIGINS: ${ELEPAY_CORS_ALLOWED_ORIGINS:-}
+      # Custody mode (NON_CUSTODIAL by default until BoG PSP licence; see application-prod.properties).
+      ELEPAY_PAYMENT_CUSTODY_MODE: ${ELEPAY_PAYMENT_CUSTODY_MODE:-NON_CUSTODIAL}
+      ELEPAY_MERCHANTTOOLS_ENABLED: ${ELEPAY_MERCHANTTOOLS_ENABLED:-false}
+      ELEPAY_POS_ELEPAY_TENDERS_ENABLED: ${ELEPAY_POS_ELEPAY_TENDERS_ENABLED:-false}
+      ELEPAY_POS_RECORDED_TENDERS_ENABLED: ${ELEPAY_POS_RECORDED_TENDERS_ENABLED:-true}
+      ELEPAY_ENFORCE_REQUEST_SIGNING: ${ELEPAY_ENFORCE_REQUEST_SIGNING:-true}
       # OIDC resource-server config (required by ProductionSafetyCheck).
       ELEPAY_OIDC_ISSUER: ${ELEPAY_OIDC_ISSUER:?set me}
       ELEPAY_OIDC_AUDIENCE: ${ELEPAY_OIDC_AUDIENCE:?set me}
@@ -127,21 +134,40 @@ services:
       ELEPAY_INTEGRITY_MAC_KEY: ${ELEPAY_INTEGRITY_MAC_KEY:?set me}
       ELEPAY_INTEGRITY_ED25519_KEY: ${ELEPAY_INTEGRITY_ED25519_KEY:?set me}
       ELEPAY_INTEGRITY_MLDSA65_KEY: ${ELEPAY_INTEGRITY_MLDSA65_KEY:?set me}
-      # Required when ELEPAY_MERCHANTTOOLS_ENABLED=true; optional for pure payments-core prod boot.
+      ELEPAY_AUTH_JWT_SECRET: ${ELEPAY_AUTH_JWT_SECRET:-}
+      ELEPAY_SIGNING_SECRET: ${ELEPAY_SIGNING_SECRET:-}
+      # Required when ELEPAY_MERCHANTTOOLS_ENABLED=true and custodial; optional for non-custodial POS or payments-core boot.
       ELEPAY_POS_DUKPT_BDK: ${ELEPAY_POS_DUKPT_BDK:-}
       # The nginx edge's address as the app sees it, in CIDR form (single hosts as /32). Tomcat's
       # server.tomcat.remoteip.internal-proxies mirrors it (finding 6.3); set ELEPAY_TOMCAT_INTERNAL_PROXIES
       # in the environment only to override. With nginx running on this host, this is the gateway of the
       # edge_egress network, e.g. 172.30.240.1/32.
       ELEPAY_TRUSTED_PROXIES: ${ELEPAY_TRUSTED_PROXIES:?set me}
+      ELEPAY_TOMCAT_INTERNAL_PROXIES: ${ELEPAY_TOMCAT_INTERNAL_PROXIES:-${ELEPAY_TRUSTED_PROXIES:?set me}}
       # Optional security keys for ops_admin / finance_ops (docs/security-keys.md). Leave the RP ID empty to keep
       # the feature off; ELEPAY_ADMIN_SECURITY_KEY_REQUIRED=true makes keys mandatory for those roles.
       ELEPAY_SECURITY_KEY_RP_ID: ${ELEPAY_SECURITY_KEY_RP_ID:-}
       ELEPAY_SECURITY_KEY_ORIGINS: ${ELEPAY_SECURITY_KEY_ORIGINS:-}
       ELEPAY_ADMIN_SECURITY_KEY_REQUIRED: ${ELEPAY_ADMIN_SECURITY_KEY_REQUIRED:-false}
+      # Notifications (SMS, Email, FCM push) and incident alerts webhook.
+      ELEPAY_SMS_PROVIDER: ${ELEPAY_SMS_PROVIDER:-}
+      ELEPAY_SMS_API_URL: ${ELEPAY_SMS_API_URL:-}
+      ELEPAY_SMS_API_KEY: ${ELEPAY_SMS_API_KEY:-}
+      ELEPAY_SMS_API_SECRET: ${ELEPAY_SMS_API_SECRET:-}
+      ELEPAY_SMS_SENDER_ID: ${ELEPAY_SMS_SENDER_ID:-ELEPAY}
+      ELEPAY_EMAIL_PROVIDER: ${ELEPAY_EMAIL_PROVIDER:-}
+      ELEPAY_EMAIL_API_URL: ${ELEPAY_EMAIL_API_URL:-}
+      ELEPAY_EMAIL_API_KEY: ${ELEPAY_EMAIL_API_KEY:-}
+      ELEPAY_EMAIL_FROM: ${ELEPAY_EMAIL_FROM:-}
+      ELEPAY_FCM_ENABLED: ${ELEPAY_FCM_ENABLED:-false}
+      ELEPAY_FCM_PROJECT_ID: ${ELEPAY_FCM_PROJECT_ID:-}
+      ELEPAY_FCM_CLIENT_EMAIL: ${ELEPAY_FCM_CLIENT_EMAIL:-}
+      ELEPAY_FCM_PRIVATE_KEY: ${ELEPAY_FCM_PRIVATE_KEY:-}
+      ELEPAY_FCM_SERVICE_ACCOUNT_JSON: ${ELEPAY_FCM_SERVICE_ACCOUNT_JSON:-}
+      ELEPAY_ALERTS_WEBHOOK_URL: ${ELEPAY_ALERTS_WEBHOOK_URL:-}
       # Scoped partner egress allowlist (defaults to the application-prod.properties allowlist so unset
       # host env vars never wipe it to "" and block ProductionSafetyCheck).
-      ELEPAY_PARTNER_EGRESS_HOSTS: ${ELEPAY_PARTNER_EGRESS_HOSTS:-custodian.gcb.com.gh,custodian.ecobank.com.gh,custodian.stanbic.com.gh,proxy.momoapi.mtn.com,momoapi.momo.africa,api.telecelcash.com.gh,openapi.telecel.com.gh,api.airteltigomoney.com.gh,openapi.at.com.gh,gip.ghipss.com,api.ghipss.com,switch.ghipss.com}
+      ELEPAY_PARTNER_EGRESS_HOSTS: ${ELEPAY_PARTNER_EGRESS_HOSTS:-custodian.gcb.com.gh,custodian.ecobank.com.gh,custodian.stanbic.com.gh,proxy.momoapi.mtn.com,momoapi.momo.africa,api.telecelcash.com.gh,openapi.telecel.com.gh,api.airteltigomoney.com.gh,openapi.at.com.gh,gip.ghipss.com,api.ghipss.com,switch.ghipss.com,fcm.googleapis.com,oauth2.googleapis.com}
       # Read-write split toggle: unify ELEPAY_DB_READ_WRITE_SPLIT_ENABLED (application-prod.properties)
       # and ELEPAY_READ_WRITE_SPLIT_ENABLED (application.properties) so either env var works consistently.
       ELEPAY_DB_READ_WRITE_SPLIT_ENABLED: ${ELEPAY_DB_READ_WRITE_SPLIT_ENABLED:-${ELEPAY_READ_WRITE_SPLIT_ENABLED:-false}}

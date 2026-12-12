@@ -68,6 +68,23 @@ public class VerificationDelivery {
     public VerificationDelivery(
             RestClient.Builder restClientBuilder,
             Environment env,
+            String smsProvider,
+            String smsApiUrl,
+            String smsApiKey,
+            String smsApiSecret,
+            String smsSenderId,
+            String emailProvider,
+            String emailApiUrl,
+            String emailApiKey,
+            String emailFrom) {
+        this(restClientBuilder, env, smsProvider, smsApiUrl, smsApiKey, smsApiSecret, smsSenderId,
+                emailProvider, emailApiUrl, emailApiKey, emailFrom, 5_000L, 10_000L);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public VerificationDelivery(
+            RestClient.Builder restClientBuilder,
+            Environment env,
             @Value("${elepay.notifications.sms.provider:log}") String smsProvider,
             @Value("${elepay.notifications.sms.api-url:}") String smsApiUrl,
             @Value("${elepay.notifications.sms.api-key:}") String smsApiKey,
@@ -76,16 +93,18 @@ public class VerificationDelivery {
             @Value("${elepay.notifications.email.provider:log}") String emailProvider,
             @Value("${elepay.notifications.email.api-url:}") String emailApiUrl,
             @Value("${elepay.notifications.email.api-key:}") String emailApiKey,
-            @Value("${elepay.notifications.email.from:no-reply@elepay.gh}") String emailFrom) {
+            @Value("${elepay.notifications.email.from:no-reply@elepay.gh}") String emailFrom,
+            @Value("${elepay.notifications.http.connect-timeout-ms:5000}") long connectTimeoutMs,
+            @Value("${elepay.notifications.http.read-timeout-ms:10000}") long readTimeoutMs) {
         // HTTP/1.1: provider APIs don't need HTTP/2, and the JDK's cleartext h2c upgrade on a POST is
         // dropped by some servers and proxies (EOF on the first request), failing verification delivery.
         HttpClient jdkClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(5))
+                .connectTimeout(Duration.ofMillis(Math.max(100L, connectTimeoutMs)))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(jdkClient);
-        requestFactory.setReadTimeout(Duration.ofSeconds(10));
+        requestFactory.setReadTimeout(Duration.ofMillis(Math.max(100L, readTimeoutMs)));
         this.http = restClientBuilder.requestFactory(requestFactory).build();
         this.env = env;
         this.smsProvider = normalize(smsProvider, "log");
@@ -324,7 +343,7 @@ public class VerificationDelivery {
     }
 
     private boolean isProduction() {
-        return env != null && env.acceptsProfiles(Profiles.of("prod", "production"))
+        return env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
                 && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
     }
 

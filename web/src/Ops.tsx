@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, newKey } from "./api";
+import { config as appConfig } from "./config";
 import { SecurityKeysPanel } from "./SecurityKeysPanel";
 import { formatMoney, parseMoney } from "./money";
 import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
@@ -771,7 +772,7 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
     const amount = parseMoney(form.amount);
     const line = Number(form.line);
     if (!form.checkout.trim() || !amount || amount <= 0 || !Number.isInteger(line) || line < 0 || !form.reason.trim()) {
-      setError("Enter a checkout reference, non-negative allocation line, valid GH₵ amount, and reason.");
+      setError(`Enter a checkout reference, non-negative allocation line, valid ${appConfig.defaultCurrencySymbol} amount, and reason.`);
       return;
     }
     setSubmittingOpen(true);
@@ -829,7 +830,7 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
           <div className="grid-2">
             <label>Checkout Reference<input className="mono" value={form.checkout} onChange={(e) => setForm({ ...form, checkout: e.target.value })} placeholder="chk_..." required /></label>
             <label>Allocation Line #<input inputMode="numeric" value={form.line} onChange={(e) => setForm({ ...form, line: e.target.value })} required /></label>
-            <label>Disputed Amount (GH₵)<input className="mono" inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="50.00" required /></label>
+            <label>Disputed Amount ({appConfig.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="50.00" required /></label>
             <label>Bank / MTN Case Ref (optional)<input className="mono" value={form.caseReference} onChange={(e) => setForm({ ...form, caseReference: e.target.value })} placeholder="MML-CASE-001" /></label>
           </div>
           <label>Reason<input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Customer reported unauthorized debit or non-delivery" required /></label>
@@ -1515,9 +1516,9 @@ function PlatformRevenueSweepPanel({ canManageFinance, onSwept }: { canManageFin
   const load = async () => {
     try {
       const [p, a, s] = await Promise.all([
-        api<RevenueSweepPreview>("/v1/ops/revenue-sweeps/preview?currency=GHS"),
-        api<OperatingAccountRow[]>("/v1/ops/revenue-sweeps/operating-accounts?currency=GHS"),
-        api<RevenueSweepRow[]>("/v1/ops/revenue-sweeps?limit=20"),
+        api<RevenueSweepPreview>(`/v1/ops/revenue-sweeps/preview?currency=${encodeURIComponent(appConfig.defaultCurrency)}`),
+        api<OperatingAccountRow[]>(`/v1/ops/revenue-sweeps/operating-accounts?currency=${encodeURIComponent(appConfig.defaultCurrency)}`),
+        api<RevenueSweepRow[]>(`/v1/ops/revenue-sweeps?limit=${appConfig.opsRevenueSweepsLimit}`),
       ]);
       setPreview(p);
       setAccounts(a);
@@ -1540,7 +1541,7 @@ function PlatformRevenueSweepPanel({ canManageFinance, onSwept }: { canManageFin
       return;
     }
     if (!pesewas || pesewas <= 0) {
-      setErr("Enter a positive sweep amount in GH₵.");
+      setErr(`Enter a positive sweep amount in ${appConfig.defaultCurrencySymbol}.`);
       return;
     }
     setBusy(true);
@@ -1550,7 +1551,7 @@ function PlatformRevenueSweepPanel({ canManageFinance, onSwept }: { canManageFin
         body: {
           operatingAccountId: accountId,
           amountPesewas: pesewas,
-          currency: "GHS",
+          currency: appConfig.defaultCurrency,
           reason: reason.trim() || "ELEPAY earned revenue sweep",
         },
       });
@@ -1607,7 +1608,7 @@ function PlatformRevenueSweepPanel({ canManageFinance, onSwept }: { canManageFin
               </select>
             </label>
             <label>
-              Sweep Amount (GH₵)
+              Sweep Amount ({appConfig.defaultCurrencySymbol})
               <input className="mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
             </label>
           </div>
@@ -1671,11 +1672,11 @@ function CustodianConfigEditor({ config, onUpdated }: { config: TrustAccountConf
     const mRes = parseMoney(minReserve);
     const bBal = bankBalance.trim() ? parseMoney(bankBalance) : null;
     if (dCap === null || pCap === null || mRes === null || (bankBalance.trim() && bBal === null)) {
-      setErr("Enter valid GH₵ amounts for all cap/floor fields.");
+      setErr(`Enter valid ${appConfig.defaultCurrencySymbol} amounts for all cap/floor fields.`);
       return;
     }
     if (dCap <= 0 || pCap <= 0) {
-      setErr("Daily and per-payout caps must be greater than GH₵ 0.00 (use the Outflow Frozen toggle to halt payouts).");
+      setErr(`Daily and per-payout caps must be greater than ${appConfig.defaultCurrencySymbol} 0.00 (use the Outflow Frozen toggle to halt payouts).`);
       return;
     }
     if (pCap > dCap) {
@@ -1715,10 +1716,10 @@ function CustodianConfigEditor({ config, onUpdated }: { config: TrustAccountConf
       {open && (
         <form onSubmit={(e) => void save(e)} style={{ marginTop: "0.75rem", paddingTop: "0.75rem", borderTop: "1px solid var(--line)" }}>
           <div className="grid-2">
-            <label>Daily Outflow Cap (GH₵)<input className="mono" inputMode="decimal" value={dailyCap} onChange={(e) => setDailyCap(e.target.value)} required /></label>
-            <label>Per-Payout Cap (GH₵)<input className="mono" inputMode="decimal" value={perPayoutCap} onChange={(e) => setPerPayoutCap(e.target.value)} required /></label>
-            <label>Min Reserve Floor (GH₵)<input className="mono" inputMode="decimal" value={minReserve} onChange={(e) => setMinReserve(e.target.value)} required /></label>
-            <label>Reconciled Bank Balance (GH₵, optional)<input className="mono" inputMode="decimal" value={bankBalance} onChange={(e) => setBankBalance(e.target.value)} placeholder="Leave blank to keep" /></label>
+            <label>Daily Outflow Cap ({appConfig.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={dailyCap} onChange={(e) => setDailyCap(e.target.value)} required /></label>
+            <label>Per-Payout Cap ({appConfig.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={perPayoutCap} onChange={(e) => setPerPayoutCap(e.target.value)} required /></label>
+            <label>Min Reserve Floor ({appConfig.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={minReserve} onChange={(e) => setMinReserve(e.target.value)} required /></label>
+            <label>Reconciled Bank Balance ({appConfig.defaultCurrencySymbol}, optional)<input className="mono" inputMode="decimal" value={bankBalance} onChange={(e) => setBankBalance(e.target.value)} placeholder="Leave blank to keep" /></label>
           </div>
           <label className="choice" style={{ marginTop: "0.4rem" }}>
             <input type="checkbox" checked={outflowFrozen} onChange={(e) => setOutflowFrozen(e.target.checked)} />
@@ -1816,13 +1817,15 @@ function MtnCompliancePanel() {
     setBusy(true);
     setExportMsg(null);
     try {
-      const rows = await api<MmlTransactionRow[]>("/v1/ops/compliance/mml-transactions?days=30&limit=5000");
+      const rows = await api<MmlTransactionRow[]>(
+        `/v1/ops/compliance/mml-transactions?days=${appConfig.opsMmlExportDays}&limit=${appConfig.opsMmlExportLimit}`,
+      );
       const header = [
         "Transaction ID",
         "MTN Financial ID",
         "Transaction Date/Time",
         "Direction",
-        "Transaction Amount (GHS)",
+        `Transaction Amount (${appConfig.defaultCurrency})`,
         "Transaction Status",
         "Credit Customer Name",
         "Debit Customer Name",

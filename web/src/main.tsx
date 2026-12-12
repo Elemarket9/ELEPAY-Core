@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Checkout, StartFromLink } from "./Checkout";
 import { api } from "./api";
 import { completeSignIn, getToken, signOut } from "./auth";
+import { config } from "./config";
 import { LoginScreen } from "./LoginScreen";
 import {
   BrandMark,
@@ -162,7 +163,7 @@ function App() {
   }, [callbackDone]);
 
   useEffect(() => {
-    if (path === "/app/callback") {
+    if (path === config.oidcCallbackPath) {
       completeSignIn()
         .then((to) => {
           window.history.replaceState(null, "", to);
@@ -173,7 +174,7 @@ function App() {
         });
     }
   }, [path]);
-  if (path === "/app/callback" && callbackError) {
+  if (path === config.oidcCallbackPath && callbackError) {
     return (
       <div className="auth-shell">
         <div className="auth-card">
@@ -184,7 +185,7 @@ function App() {
       </div>
     );
   }
-  if (path === "/app/callback" && !callbackDone) {
+  if (path === config.oidcCallbackPath && !callbackDone) {
     return (
       <div className="auth-shell">
         <div className="auth-card">
@@ -208,8 +209,8 @@ function App() {
     <header className="app-header">
       <a href="/" className="brand">
         <BrandMark size={26} />
-        <span>ELEPAY</span>
-        <span className="brand-sub">GH</span>
+        <span>{config.brandName}</span>
+        <span className="brand-sub">{config.brandRegionTag}</span>
       </a>
       <nav aria-label="Primary">
         <a href="/app" className={navItemClass("/app")}>Wallet</a>

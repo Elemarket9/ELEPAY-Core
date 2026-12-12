@@ -85,6 +85,17 @@ public class GhipssInstantPayRail implements PaymentRail {
     private String ghQrSchemeId = EmvcoQr.REVERSE_DOMAIN;
     private String ghQrMerchantCity = EmvcoQr.DEFAULT_CITY;
     private String ghQrMcc = EmvcoQr.DEFAULT_MCC;
+    private long flatFeePesewas = FLAT_FEE_PESEWAS;
+    private Duration requestTimeout = Duration.ofSeconds(15);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRailTuning(
+            @Value("${elepay.rails.ghipss.flat-fee-pesewas:50}") long flatFeePesewas,
+            @Value("${elepay.rails.ghipss.request-timeout-seconds:15}") long requestTimeoutSeconds
+    ) {
+        if (flatFeePesewas >= 0) this.flatFeePesewas = flatFeePesewas;
+        if (requestTimeoutSeconds > 0) this.requestTimeout = Duration.ofSeconds(requestTimeoutSeconds);
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void configureInteroperability(
@@ -139,16 +150,29 @@ public class GhipssInstantPayRail implements PaymentRail {
             @Value("${elepay.rails.ghipss.institution-code:}") String institutionCode,
             @Value("${elepay.rails.ghipss.api-key:}") String apiKey,
             @Value("${elepay.rails.ghipss.signing-secret:}") String signingSecret,
-            @Value("${elepay.rails.ghipss.webhook-secret:}") String webhookSecret
+            @Value("${elepay.rails.ghipss.webhook-secret:}") String webhookSecret,
+            @Value("${elepay.rails.ghipss.connect-timeout-seconds:5}") long connectTimeoutSeconds
     ) {
         this(
                 json,
                 health,
                 (baseUrl == null || baseUrl.isBlank()) ? URI.create("https://gip.ghipss.com") : productionBase(baseUrl),
                 new Credentials(institutionCode, apiKey, signingSecret, webhookSecret),
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.max(1L, connectTimeoutSeconds)))
                         .followRedirects(HttpClient.Redirect.NEVER).build()
         );
+    }
+
+    public GhipssInstantPayRail(
+            ObjectMapper json,
+            NetworkHealthDetector health,
+            String baseUrl,
+            String institutionCode,
+            String apiKey,
+            String signingSecret,
+            String webhookSecret
+    ) {
+        this(json, health, baseUrl, institutionCode, apiKey, signingSecret, webhookSecret, 5L);
     }
 
     public GhipssInstantPayRail(
@@ -342,7 +366,7 @@ public class GhipssInstantPayRail implements PaymentRail {
                     null
             );
             String railRef = "GIP-QR-" + request.reference();
-            return new Result(Status.PENDING, railRef, request.amount(), request.currency(), FLAT_FEE_PESEWAS, qrPayload,
+            return new Result(Status.PENDING, railRef, request.amount(), request.currency(), flatFeePesewas, qrPayload,
                     "GhQR dynamic payment payload generated");
         }
 
@@ -466,19 +490,19 @@ public class GhipssInstantPayRail implements PaymentRail {
                 if ("00".equals(responseCode)) {
                     // Synchronous instant clearing confirmed
                     String txnId = root.path("gipTransactionId").asString(session);
-                    return new Result(Status.SUCCEEDED, txnId, amount, currency, FLAT_FEE_PESEWAS, null,
+                    return new Result(Status.SUCCEEDED, txnId, amount, currency, flatFeePesewas, null,
                             "GhIPSS Instant Pay interbank transfer settled");
                 }
                 if ("09".equals(responseCode) || "96".equals(responseCode) || responseCode.isBlank()) {
-                    return new Result(Status.PENDING, railRef, amount, currency, FLAT_FEE_PESEWAS, null,
+                    return new Result(Status.PENDING, railRef, amount, currency, flatFeePesewas, null,
                             "GhIPSS interbank clearing in progress");
                 }
-                return new Result(Status.FAILED, railRef, amount, currency, FLAT_FEE_PESEWAS, null,
+                return new Result(Status.FAILED, railRef, amount, currency, flatFeePesewas, null,
                         "GhIPSS transfer declined: code " + responseCode);
             }
 
             if (response.status() == 400 || response.status() == 422) {
-                return new Result(Status.FAILED, null, amount, currency, FLAT_FEE_PESEWAS, null,
+                return new Result(Status.FAILED, null, amount, currency, flatFeePesewas, null,
                         "GhIPSS switch rejected request: " + response.body());
             }
 
@@ -590,7 +614,7 @@ public class GhipssInstantPayRail implements PaymentRail {
             } catch (RuntimeException parseError) {
                 return Result.unknown("GhIPSS status query unavailable: invalid non-JSON response");
             }
-            return parseStatus(statusNode, reference);
+            return parseStatus(statusNode, reference, this.flatFeePesewas);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Result.unknown("GhIPSS status request interrupted");
@@ -604,6 +628,10 @@ public class GhipssInstantPayRail implements PaymentRail {
     }
 
     public static Result parseStatus(JsonNode node, String reference) {
+        return parseStatus(node, reference, FLAT_FEE_PESEWAS);
+    }
+
+    static Result parseStatus(JsonNode node, String reference, long feePesewas) {
         String ref = node.path("paymentReference").asString("");
         if (ref.isBlank()) ref = node.path("reference").asString("");
         if (!reference.equals(ref)) {
@@ -629,7 +657,7 @@ public class GhipssInstantPayRail implements PaymentRail {
             if (amount <= 0 || !"GHS".equals(currency) || financialId.isBlank()) {
                 return Result.unknown("GhIPSS success lacks financial evidence");
             }
-            return new Result(Status.SUCCEEDED, financialId, amount, currency, FLAT_FEE_PESEWAS, null,
+            return new Result(Status.SUCCEEDED, financialId, amount, currency, feePesewas, null,
                     "GhIPSS interbank clearing confirmed");
         } catch (RuntimeException e) {
             return Result.unknown("GhIPSS amount evidence malformed");
@@ -637,7 +665,7 @@ public class GhipssInstantPayRail implements PaymentRail {
     }
 
     private HttpRequest.Builder buildRequest(String path) {
-        return HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(15))
+        return HttpRequest.newBuilder(base.resolve(path)).timeout(requestTimeout)
                 .header("User-Agent", "ELEPAY-Core/1.0")
                 .header("Accept", "application/json");
     }
@@ -706,7 +734,7 @@ public class GhipssInstantPayRail implements PaymentRail {
                 default -> Status.PENDING;
             };
 
-            Result result = new Result(outcome, railRef, amount, currency, FLAT_FEE_PESEWAS, null, "GhIPSS callback processed");
+            Result result = new Result(outcome, railRef, amount, currency, flatFeePesewas, null, "GhIPSS callback processed");
             return new Callback("ghipss:" + reference + ":" + status, event, "payout", reference, railRef, result);
         } catch (InvalidCallbackException e) {
             throw e;

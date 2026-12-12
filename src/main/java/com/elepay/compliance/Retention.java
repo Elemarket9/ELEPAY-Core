@@ -62,12 +62,22 @@ public class Retention {
     private final List<RedactionResult> redactionAuditLog = new ArrayList<>();
 
     public Retention(JdbcClient db) {
+        this(db, 60, 60, 72, 12);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public Retention(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.transaction-months:60}") int transactionMonths,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.kyc-months:60}") int kycMonths,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.tax-months:72}") int taxMonths,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.operational-log-months:12}") int operationalLogMonths) {
         this.db = db;
         // Default statutory baselines
-        registerPolicy(new RetentionPolicy("AML_FINANCIAL_RECORDS", RecordCategory.TRANSACTION, 60, "Anti-Money Laundering Act, 2020 (Act 1044) & BoG Directives"));
-        registerPolicy(new RetentionPolicy("KYC_CUSTOMER_ID", RecordCategory.KYC_IDENTIFICATION, 60, "Payment Systems and Services Act (Act 987) § 38"));
-        registerPolicy(new RetentionPolicy("TAX_INVOICES", RecordCategory.TAX, 72, "Revenue Administration Act, 2016 (Act 915)"));
-        registerPolicy(new RetentionPolicy("SYS_OPERATIONAL_LOGS", RecordCategory.OPERATIONAL_LOG, 12, "Data Protection Act, 2012 (Act 843)"));
+        registerPolicy(new RetentionPolicy("AML_FINANCIAL_RECORDS", RecordCategory.TRANSACTION, transactionMonths > 0 ? transactionMonths : 60, "Anti-Money Laundering Act, 2020 (Act 1044) & BoG Directives"));
+        registerPolicy(new RetentionPolicy("KYC_CUSTOMER_ID", RecordCategory.KYC_IDENTIFICATION, kycMonths > 0 ? kycMonths : 60, "Payment Systems and Services Act (Act 987) § 38"));
+        registerPolicy(new RetentionPolicy("TAX_INVOICES", RecordCategory.TAX, taxMonths > 0 ? taxMonths : 72, "Revenue Administration Act, 2016 (Act 915)"));
+        registerPolicy(new RetentionPolicy("SYS_OPERATIONAL_LOGS", RecordCategory.OPERATIONAL_LOG, operationalLogMonths > 0 ? operationalLogMonths : 12, "Data Protection Act, 2012 (Act 843)"));
     }
 
     public void registerPolicy(RetentionPolicy policy) {

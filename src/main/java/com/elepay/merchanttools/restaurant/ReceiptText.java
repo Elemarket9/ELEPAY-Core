@@ -41,6 +41,12 @@ public final class ReceiptText {
     private ReceiptText() {}
 
     public static String render(Receipt r, int width) {
+        return render(r, width, "GHS", "THANK YOU!");
+    }
+
+    public static String render(Receipt r, int width, String currency, String footer) {
+        String curr = (currency == null || currency.isBlank()) ? "GHS" : currency.trim().toUpperCase(java.util.Locale.ROOT);
+        String foot = (footer == null || footer.isBlank()) ? "THANK YOU!" : footer.trim();
         List<String> out = new ArrayList<>();
         String rule = "=".repeat(width);
         String dash = "-".repeat(width);
@@ -77,31 +83,31 @@ public final class ReceiptText {
         if (r.lines() != null) {
             for (Line line : r.lines()) {
                 String left = qty(line.quantity()) + " x " + (line.name() == null ? "" : line.name().strip());
-                String right = "GHS " + money(line.totalPesewas());
+                String right = curr + " " + money(line.totalPesewas());
                 addSpread(out, left, right, width);
             }
         }
         out.add(dash);
 
-        addSpread(out, "Subtotal", "GHS " + money(r.subtotalPesewas()), width);
+        addSpread(out, "Subtotal", curr + " " + money(r.subtotalPesewas()), width);
         if (r.discountPesewas() > 0) {
-            addSpread(out, "Discount", "-GHS " + money(r.discountPesewas()), width);
+            addSpread(out, "Discount", "-" + curr + " " + money(r.discountPesewas()), width);
         }
         if (r.taxPesewas() > 0) {
-            addSpread(out, "Tax/VAT", "GHS " + money(r.taxPesewas()), width);
+            addSpread(out, "Tax/VAT", curr + " " + money(r.taxPesewas()), width);
         }
         if (r.tipPesewas() > 0) {
-            addSpread(out, "Tip", "GHS " + money(r.tipPesewas()), width);
+            addSpread(out, "Tip", curr + " " + money(r.tipPesewas()), width);
         }
         out.add(rule);
-        addSpread(out, "TOTAL", "GHS " + money(r.totalPesewas()), width);
+        addSpread(out, "TOTAL", curr + " " + money(r.totalPesewas()), width);
         out.add(rule);
 
         if (r.payments() != null && !r.payments().isEmpty()) {
             out.add("PAYMENTS:");
             for (Payment p : r.payments()) {
                 String label = p.tenderType() == null ? "PAYMENT" : p.tenderType().replace('_', ' ');
-                addSpread(out, " " + label, "GHS " + money(p.amountPesewas()), width);
+                addSpread(out, " " + label, curr + " " + money(p.amountPesewas()), width);
                 if (p.reference() != null && !p.reference().isBlank()) {
                     out.addAll(KitchenTicketText.wrap("Ref: " + p.reference().strip(), width - 2, "  ")
                             .stream().map(s -> "  " + s).toList());
@@ -109,11 +115,11 @@ public final class ReceiptText {
             }
         }
         if (r.changePesewas() > 0) {
-            addSpread(out, "CHANGE", "GHS " + money(r.changePesewas()), width);
+            addSpread(out, "CHANGE", curr + " " + money(r.changePesewas()), width);
         }
 
         out.add(dash);
-        out.add(center("THANK YOU!", width));
+        out.add(center(foot, width));
         out.add(rule);
         return String.join("\n", out) + "\n";
     }

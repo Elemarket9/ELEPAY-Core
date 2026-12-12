@@ -59,9 +59,21 @@ public class PepScreeningService {
     private final JdbcClient db;
     private final Map<UUID, PepEntry> pepRegistry = new ConcurrentHashMap<>();
     private final Map<UUID, PepScreeningCase> cases = new ConcurrentHashMap<>();
+    private final double jaroWinklerThreshold;
+    private final double soundexSecondaryThreshold;
 
     public PepScreeningService(JdbcClient db) {
+        this(db, 0.85, 0.70);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PepScreeningService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.pep.jaro-winkler-threshold:0.85}") double jaroWinklerThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.pep.soundex-secondary-threshold:0.70}") double soundexSecondaryThreshold) {
         this.db = db;
+        this.jaroWinklerThreshold = jaroWinklerThreshold;
+        this.soundexSecondaryThreshold = soundexSecondaryThreshold;
     }
 
     public void registerPep(PepEntry entry) {
@@ -127,10 +139,10 @@ public class PepScreeningService {
             }
 
             double jw = SanctionsScreeningService.computeJaroWinkler(normQuery, normPep);
-            if (jw >= 0.85 && jw > highestConfidence) {
+            if (jw >= jaroWinklerThreshold && jw > highestConfidence) {
                 bestMatch = entry;
                 highestConfidence = jw;
-            } else if (querySoundex.equals(entry.soundexCode()) && jw >= 0.70 && jw > highestConfidence) {
+            } else if (querySoundex.equals(entry.soundexCode()) && jw >= soundexSecondaryThreshold && jw > highestConfidence) {
                 bestMatch = entry;
                 highestConfidence = jw;
             }

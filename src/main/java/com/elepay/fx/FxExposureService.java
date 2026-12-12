@@ -5,6 +5,8 @@ import com.elepay.common.OpsQueue;
 import com.elepay.ledger.Ledger;
 import com.elepay.outbox.Outbox;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,12 +25,28 @@ public class FxExposureService {
     private final Ledger ledger;
     private final OpsQueue ops;
     private final Outbox outbox;
+    private final int breachTargetPct;
+    private final int warningHedgePct;
 
     public FxExposureService(JdbcClient db, Ledger ledger, OpsQueue ops, Outbox outbox) {
+        this(db, ledger, ops, outbox, 80, 20);
+    }
+
+    @Autowired
+    public FxExposureService(
+            JdbcClient db,
+            Ledger ledger,
+            OpsQueue ops,
+            Outbox outbox,
+            @Value("${elepay.fx.exposure.breach-target-pct:80}") int breachTargetPct,
+            @Value("${elepay.fx.exposure.warning-hedge-pct:20}") int warningHedgePct
+    ) {
         this.db = db;
         this.ledger = ledger;
         this.ops = ops;
         this.outbox = outbox;
+        this.breachTargetPct = (breachTargetPct > 0 && breachTargetPct <= 100) ? breachTargetPct : 80;
+        this.warningHedgePct = (warningHedgePct > 0 && warningHedgePct <= 100) ? warningHedgePct : 20;
     }
 
     public record ExposureLimit(String currency, long maxNetOpenPosition, int warningThresholdPct,
@@ -112,7 +130,9 @@ public class FxExposureService {
                 trigger = existingTrigger;
             } else {
                 String action = nofp > 0 ? "SELL_" + currency : "BUY_" + currency;
-                long hedgeAmount = breach ? (absNofp - (limit.maxNetOpenPosition() * 80 / 100)) : (absNofp * 20 / 100);
+                long hedgeAmount = breach
+                        ? (absNofp - (limit.maxNetOpenPosition() * breachTargetPct / 100))
+                        : (absNofp * warningHedgePct / 100);
 
                 UUID triggerId = UUID.randomUUID();
                 db.sql("""

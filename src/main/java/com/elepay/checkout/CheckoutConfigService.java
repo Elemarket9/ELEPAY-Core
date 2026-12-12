@@ -34,6 +34,29 @@ public class CheckoutConfigService {
     private final long defaultMomoFixed;
     private final int defaultCardBps;
     private final long defaultCardFixed;
+    private int defaultMaxAllocations = 50;
+    private long defaultMaxTotal = 5_000_000_00L;
+    private int defaultDeliveryConfirmDays = 14;
+    private int defaultSettlementDelayHours = 24;
+    private int defaultGhqrBps = 0;
+    private long defaultGhqrFixed = 0L;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCheckoutDefaults(
+            @Value("${elepay.checkout.max-allocations:50}") int defaultMaxAllocations,
+            @Value("${elepay.checkout.max-total-pesewas:500000000}") long defaultMaxTotal,
+            @Value("${elepay.checkout.default-delivery-confirm-days:14}") int defaultDeliveryConfirmDays,
+            @Value("${elepay.checkout.default-settlement-delay-hours:24}") int defaultSettlementDelayHours,
+            @Value("${elepay.fees.customer.ghqr-bps:0}") int defaultGhqrBps,
+            @Value("${elepay.fees.customer.ghqr-fixed:0}") long defaultGhqrFixed
+    ) {
+        if (defaultMaxAllocations > 0) this.defaultMaxAllocations = defaultMaxAllocations;
+        if (defaultMaxTotal > 0) this.defaultMaxTotal = defaultMaxTotal;
+        if (defaultDeliveryConfirmDays > 0) this.defaultDeliveryConfirmDays = defaultDeliveryConfirmDays;
+        if (defaultSettlementDelayHours > 0) this.defaultSettlementDelayHours = defaultSettlementDelayHours;
+        if (defaultGhqrBps >= 0) this.defaultGhqrBps = defaultGhqrBps;
+        if (defaultGhqrFixed >= 0) this.defaultGhqrFixed = defaultGhqrFixed;
+    }
 
     public CheckoutConfigService(
             JdbcClient db,
@@ -86,19 +109,19 @@ public class CheckoutConfigService {
     }
 
     public int maxAllocations() {
-        return getIntConfig(KEY_MAX_ALLOCATIONS, 50);
+        return getIntConfig(KEY_MAX_ALLOCATIONS, defaultMaxAllocations);
     }
 
     public long maxTotal() {
-        return getLongConfig(KEY_MAX_TOTAL, 5_000_000_00L);
+        return getLongConfig(KEY_MAX_TOTAL, defaultMaxTotal);
     }
 
     public int defaultDeliveryConfirmDays() {
-        return getIntConfig(KEY_DELIVERY_CONFIRM_DAYS, 14);
+        return getIntConfig(KEY_DELIVERY_CONFIRM_DAYS, defaultDeliveryConfirmDays);
     }
 
     public int defaultSettlementDelayHours() {
-        return getIntConfig(KEY_SETTLEMENT_DELAY_HOURS, 24);
+        return getIntConfig(KEY_SETTLEMENT_DELAY_HOURS, defaultSettlementDelayHours);
     }
 
     public long calculateCustomerFee(String method, long subtotal) {
@@ -120,8 +143,8 @@ public class CheckoutConfigService {
                 fixed = getLongConfig(KEY_FEE_CARD_FIXED, defaultCardFixed);
             }
             case "ghqr" -> {
-                bps = getIntConfig("checkout.fee.customer.ghqr_bps", 0);
-                fixed = getLongConfig("checkout.fee.customer.ghqr_fixed", 0L);
+                bps = getIntConfig("checkout.fee.customer.ghqr_bps", defaultGhqrBps);
+                fixed = getLongConfig("checkout.fee.customer.ghqr_fixed", defaultGhqrFixed);
             }
             default -> throw ApiException.badRequest("invalid_method", "Choose wallet, momo, card or ghqr");
         }

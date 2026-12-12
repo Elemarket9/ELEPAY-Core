@@ -54,29 +54,54 @@ public class EcgMeterTokenEngine {
 
     public static final String ECG_CLEARING_ACCOUNT = "system:clearing:ecg:GHS";
 
+    private long minRechargePesewas = 1000L;
+    private int streetLightLevyPct = 3;
+    private int electrificationLevyPct = 2;
+    private long rateLifelinePesewasPerKwh = 65L;
+    private long rateStandardPesewasPerKwh = 125L;
+    private long rateCommercialPesewasPerKwh = 180L;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTariffConfig(
+            @org.springframework.beans.factory.annotation.Value("${elepay.bills.ecg.min-recharge-pesewas:1000}") long minRechargePesewas,
+            @org.springframework.beans.factory.annotation.Value("${elepay.bills.ecg.street-light-levy-pct:3}") int streetLightLevyPct,
+            @org.springframework.beans.factory.annotation.Value("${elepay.bills.ecg.electrification-levy-pct:2}") int electrificationLevyPct,
+            @org.springframework.beans.factory.annotation.Value("${elepay.bills.ecg.rate.residential-lifeline-pesewas:65}") long rateLifeline,
+            @org.springframework.beans.factory.annotation.Value("${elepay.bills.ecg.rate.residential-standard-pesewas:125}") long rateStandard,
+            @org.springframework.beans.factory.annotation.Value("${elepay.bills.ecg.rate.commercial-pesewas:180}") long rateCommercial
+    ) {
+        if (minRechargePesewas > 0) this.minRechargePesewas = minRechargePesewas;
+        if (streetLightLevyPct >= 0) this.streetLightLevyPct = streetLightLevyPct;
+        if (electrificationLevyPct >= 0) this.electrificationLevyPct = electrificationLevyPct;
+        if (rateLifeline > 0) this.rateLifelinePesewasPerKwh = rateLifeline;
+        if (rateStandard > 0) this.rateStandardPesewasPerKwh = rateStandard;
+        if (rateCommercial > 0) this.rateCommercialPesewasPerKwh = rateCommercial;
+    }
+
     public EcgMeterTokenEngine(JdbcClient db, Ledger ledger) {
         this.db = db;
         this.ledger = ledger;
     }
 
     public TariffBreakdown calculateTariff(long grossAmountPesewas, CustomerCategory category) {
-        if (grossAmountPesewas < 1000) {
-            throw new IllegalArgumentException("Minimum recharge amount is 1,000 pesewas (10.00 GHS)");
+        if (grossAmountPesewas < minRechargePesewas) {
+            throw new IllegalArgumentException("Minimum recharge amount is " + minRechargePesewas + " pesewas");
         }
 
         CustomerCategory cat = (category != null) ? category : CustomerCategory.RESIDENTIAL_STANDARD;
 
-        // Street Light Levy = 3%, Electrification Scheme Levy = 2% -> Total Levies = 5%
-        long totalLevyPesewas = (grossAmountPesewas * 5) / 105;
-        long streetLightPesewas = (grossAmountPesewas * 3) / 105;
+        int totalLevyPct = streetLightLevyPct + electrificationLevyPct;
+        int divisor = 100 + totalLevyPct;
+        long totalLevyPesewas = (grossAmountPesewas * totalLevyPct) / divisor;
+        long streetLightPesewas = (grossAmountPesewas * streetLightLevyPct) / divisor;
         long electrificationPesewas = totalLevyPesewas - streetLightPesewas;
         long netEnergyCharge = grossAmountPesewas - totalLevyPesewas;
 
         // Effective tariff rate per kWh in pesewas
         long ratePesewasPerKwh = switch (cat) {
-            case RESIDENTIAL_LIFELINE -> 65L;   // 0.65 GHS / kWh
-            case RESIDENTIAL_STANDARD -> 125L;  // 1.25 GHS / kWh
-            case COMMERCIAL -> 180L;            // 1.80 GHS / kWh
+            case RESIDENTIAL_LIFELINE -> rateLifelinePesewasPerKwh;
+            case RESIDENTIAL_STANDARD -> rateStandardPesewasPerKwh;
+            case COMMERCIAL -> rateCommercialPesewasPerKwh;
         };
 
         BigDecimal unitsKwh = BigDecimal.valueOf(netEnergyCharge)

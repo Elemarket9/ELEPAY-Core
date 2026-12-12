@@ -34,6 +34,23 @@ public class PayoutVelocityService {
     private final OpsQueue ops;
     private final Audit audit;
     private final TransactionTemplate requiresNewTx;
+    private long defaultHourlyCeilingPesewas = 50_000_000_000L;
+    private long defaultDailyCeilingPesewas = 200_000_000_000L;
+    private long defaultMaxSinglePayoutPesewas = 10_000_000_000L;
+    private boolean defaultAutoFreeze = true;
+
+    @Autowired(required = false)
+    void setDefaultCeilings(
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-hourly-ceiling-pesewas:50000000000}") long hourly,
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-daily-ceiling-pesewas:200000000000}") long daily,
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-max-single-payout-pesewas:10000000000}") long maxSingle,
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-auto-freeze:true}") boolean autoFreeze
+    ) {
+        if (hourly > 0) this.defaultHourlyCeilingPesewas = hourly;
+        if (daily > 0) this.defaultDailyCeilingPesewas = daily;
+        if (maxSingle > 0) this.defaultMaxSinglePayoutPesewas = maxSingle;
+        this.defaultAutoFreeze = autoFreeze;
+    }
 
     @Autowired
     public PayoutVelocityService(
@@ -74,7 +91,8 @@ public class PayoutVelocityService {
                         rs.getBoolean(6)
                 ))
                 .optional()
-                .orElse(new SafetyConfig(false, null, 50_000_000_000L, 200_000_000_000L, 10_000_000_000L, true));
+                .orElseGet(() -> new SafetyConfig(false, null, defaultHourlyCeilingPesewas,
+                        defaultDailyCeilingPesewas, defaultMaxSinglePayoutPesewas, defaultAutoFreeze));
     }
 
     public static void validateCeilings(long hourlyCeilingPesewas, long dailyCeilingPesewas, long maxSinglePayoutPesewas) {

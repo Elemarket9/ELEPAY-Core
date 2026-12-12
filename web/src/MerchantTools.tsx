@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, newKey } from "./api";
+import { config } from "./config";
 import { formatMoney, parseMoney } from "./money";
 import {
   buildPosOrderPayload,
@@ -157,8 +158,8 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
           <div className="grid-2">
             <label>Product name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={128} /></label>
             <label>Category<input list="inv-categories" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="e.g. Drinks" /></label>
-            <label>Selling price (GH₵)<input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></label>
-            <label>Cost price (GH₵)<input inputMode="decimal" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></label>
+            <label>Selling price ({config.defaultCurrencySymbol})<input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></label>
+            <label>Cost price ({config.defaultCurrencySymbol})<input inputMode="decimal" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></label>
             <label>Opening stock<input inputMode="decimal" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} placeholder="0" /></label>
             <label>Warn me when stock is at or below<input inputMode="decimal" value={form.reorder} onChange={(e) => setForm({ ...form, reorder: e.target.value })} placeholder="0" /></label>
             <label>SKU (optional)<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} maxLength={64} /></label>
@@ -228,7 +229,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const [discountReason, setDiscountReason] = useState("");
   const [discountManagerBadge, setDiscountManagerBadge] = useState("");
   const [discountManagerPin, setDiscountManagerPin] = useState("");
-  const [taxPercent, setTaxPercent] = useState(() => { try { return localStorage.getItem(TAX_KEY(merchant.id)) ?? "0"; } catch { return "0"; } });
+  const [taxPercent, setTaxPercent] = useState(() => { try { return localStorage.getItem(TAX_KEY(merchant.id)) ?? config.defaultTaxPercent; } catch { return config.defaultTaxPercent; } });
 
   const [order, setOrder] = useState<PosOrder | null>(null);
   const [orderKey, setOrderKey] = useState<string>(() => newKey());
@@ -853,7 +854,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
           )}
 
           <div className="grid-2">
-            <label style={{ margin: 0 }}>Discount (GH₵)<input className="mono" inputMode="decimal" value={discount} disabled={!!order} onChange={(e) => setDiscount(e.target.value)} placeholder="0.00" /></label>
+            <label style={{ margin: 0 }}>Discount ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={discount} disabled={!!order} onChange={(e) => setDiscount(e.target.value)} placeholder="0.00" /></label>
             <label style={{ margin: 0 }}>Tax %<input className="mono" inputMode="decimal" value={taxPercent} disabled={!!order} onChange={(e) => setTaxPercent(e.target.value)} /></label>
           </div>
 
@@ -1245,7 +1246,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
   const [quotes, reloadQuotes, qError] = useLoad<Quote[]>(`/v1/invoicing/quotes/merchant/${merchantId}`, []);
   const [creating, setCreating] = useState<"invoice" | "quote" | null>(null);
   const [customer, setCustomer] = useState({ name: "", phone: "", email: "", due: "" });
-  const [lines, setLines] = useState<DocLine[]>([{ description: "", quantity: "1", price: "", tax: "0" }]);
+  const [lines, setLines] = useState<DocLine[]>([{ description: "", quantity: "1", price: "", tax: config.defaultTaxPercent }]);
   const [payment, setPayment] = useState<{ invoice: Invoice; amount: string; method: "CASH" | "BANK" | "MOMO" } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1265,7 +1266,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
     try {
       await api(creating === "invoice" ? "/v1/invoicing/invoices" : "/v1/invoicing/quotes", { body: { merchantId, customerName: customer.name,
         customerPhone: customer.phone || null, customerEmail: customer.email || null, customerTin: null, issueDate: null, dueDate: customer.due || null, items, notes: null } });
-      setCreating(null); setCustomer({ name: "", phone: "", email: "", due: "" }); setLines([{ description: "", quantity: "1", price: "", tax: "0" }]);
+      setCreating(null); setCustomer({ name: "", phone: "", email: "", due: "" }); setLines([{ description: "", quantity: "1", price: "", tax: config.defaultTaxPercent }]);
       await Promise.all([reloadInvoices(), reloadQuotes()]);
     } catch (err) { setError(message(err)); } finally { setBusy(false); }
   }
@@ -1322,13 +1323,13 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
             <div key={i} className="doc-line">
               <input aria-label="Description" placeholder="Description" value={l.description} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, description: e.target.value } : x))} />
               <input aria-label="Quantity" inputMode="decimal" value={l.quantity} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, quantity: e.target.value } : x))} />
-              <input aria-label="Unit price GH₵" placeholder="Price" inputMode="decimal" value={l.price} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, price: e.target.value } : x))} />
+              <input aria-label={`Unit price ${config.defaultCurrencySymbol}`} placeholder="Price" inputMode="decimal" value={l.price} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, price: e.target.value } : x))} />
               <input aria-label="Tax %" inputMode="decimal" value={l.tax} onChange={(e) => setLines(lines.map((x, j) => j === i ? { ...x, tax: e.target.value } : x))} />
               {lines.length > 1 && <button type="button" className="secondary small" onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button>}
             </div>
           ))}
-          <p className="small muted">Columns: description · quantity · unit price (GH₵) · tax %</p>
-          <button type="button" className="secondary" onClick={() => setLines([...lines, { description: "", quantity: "1", price: "", tax: "0" }])}>Add line</button>
+          <p className="small muted">Columns: description · quantity · unit price ({config.defaultCurrencySymbol}) · tax %</p>
+          <button type="button" className="secondary" onClick={() => setLines([...lines, { description: "", quantity: "1", price: "", tax: config.defaultTaxPercent }])}>Add line</button>
           <button type="submit" disabled={busy}>Save</button>
           <button type="button" className="secondary" onClick={() => setCreating(null)}>Cancel</button>
         </form>
@@ -1350,7 +1351,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
         <form className="panel" onSubmit={recordPayment} style={{ marginTop: "1rem" }}>
           <h4>Payment received for {payment.invoice.invoiceNumber}</h4>
           <p className="small muted">Record money you already received. ELEPAY does not collect invoice payments for you yet.</p>
-          <label>Amount (GH₵)<input inputMode="decimal" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
+          <label>Amount ({config.defaultCurrencySymbol})<input inputMode="decimal" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
           <label>Received by<select value={payment.method} onChange={(e) => setPayment({ ...payment, method: e.target.value as "CASH" | "BANK" | "MOMO" })}>
             <option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="MOMO">Mobile money</option></select></label>
           <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save payment"}</button>
@@ -1464,7 +1465,7 @@ export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
       {action && (
         <form className="panel" onSubmit={act} style={{ marginTop: "1rem" }}>
           <h4>{action.kind === "purchase" ? `Purchase by ${action.customer.fullName}` : `Redeem points for ${action.customer.fullName} (${action.customer.pointsBalance} available)`}</h4>
-          <label>{action.kind === "purchase" ? "Amount spent (GH₵)" : "Points"}<input inputMode="decimal" value={action.value} onChange={(e) => setAction({ ...action, value: e.target.value })} required /></label>
+          <label>{action.kind === "purchase" ? `Amount spent (${config.defaultCurrencySymbol})` : "Points"}<input inputMode="decimal" value={action.value} onChange={(e) => setAction({ ...action, value: e.target.value })} required /></label>
           <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
           <button type="button" className="secondary" disabled={busy} onClick={() => { actionKeyRef.current = null; setAction(null); }}>Cancel</button>
         </form>
@@ -1576,8 +1577,8 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
         <form className="panel" onSubmit={addEmployee}>
           <div className="grid-2">
             <label>Full name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></label>
-            <label>Monthly basic salary (GH₵)<input inputMode="decimal" value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} required /></label>
-            <label>Allowances (GH₵)<input inputMode="decimal" value={form.allowances} onChange={(e) => setForm({ ...form, allowances: e.target.value })} /></label>
+            <label>Monthly basic salary ({config.defaultCurrencySymbol})<input inputMode="decimal" value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} required /></label>
+            <label>Allowances ({config.defaultCurrencySymbol})<input inputMode="decimal" value={form.allowances} onChange={(e) => setForm({ ...form, allowances: e.target.value })} /></label>
             <label>Phone<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
             <label>SSNIT number<input value={form.ssnit} onChange={(e) => setForm({ ...form, ssnit: e.target.value })} /></label>
             <label>TIN / Ghana Card<input value={form.tin} onChange={(e) => setForm({ ...form, tin: e.target.value })} /></label>

@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
-import { ApiError, ElepayClient, MerchantView, formatMoney, newKey } from "@elepay/mobile-core";
+import { ApiError, ElepayClient, MerchantView, defaultServerUrl, formatMoney, getMobileConfig, newKey, serverUrlProblem } from "@elepay/mobile-core";
 import {
   WAITER_COURSES,
   WaiterCourse,
@@ -75,7 +75,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
         ready.current = now;
         if (newlyReady.length) setNotice("Food ready: " + newlyReady.map(x=>"Table "+x.tableNumber).join(", "));
       } catch(e) { if (alive) setError(message(e)); }
-      finally { if (alive) timer=setTimeout(()=>void refresh(),5000); }
+      finally { if (alive) timer=setTimeout(()=>void refresh(),getMobileConfig().waiterPollIntervalMs); }
     }
     void refresh();
     return ()=>{alive=false;clearTimeout(timer);};
@@ -202,7 +202,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
 }
 
 function Root() {
-  const [url,setUrl]=useState("");
+  const [url,setUrl]=useState(()=>defaultServerUrl(Platform.OS, __DEV__));
   const [authMode,setAuthMode]=useState<"login"|"token">("login");
   const [identifier,setIdentifier]=useState("");
   const [password,setPassword]=useState("");
@@ -231,7 +231,8 @@ function Root() {
     if(busy)return;setBusy(true);setError("");setNotice("");
     try{
       const endpoint=url.trim().replace(/\/+$/,"");
-      if(!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(endpoint))throw new Error("Enter an HTTPS server origin.");
+      const urlProblem = serverUrlProblem(endpoint, __DEV__);
+      if(urlProblem)throw new Error(urlProblem);
       const c=new ElepayClient(endpoint);
       if(challengeId){
         if(emailCode.trim().length!==6||smsCode.trim().length!==6)throw new Error("Enter both the 6-digit email code and 6-digit SMS code.");
@@ -258,7 +259,7 @@ function Root() {
   if(client&&merchant)return <Waiter key={merchant.id} client={client} merchant={merchant} logout={()=>void logout()}/>;
   return <SafeAreaView style={s.root}><ScrollView contentContainerStyle={s.content}><Text style={s.title}>ELEPAY Waiter</Text>{!!notice&&<Text style={s.notice}>{notice}</Text>}{!!error&&<Text style={s.error}>{error}</Text>}
     {client?<>{merchants.map(m=><Button key={m.id} label={m.tradingName} onPress={()=>setMerchant(m)}/>)}<Button label="Sign out" onPress={()=>void logout()}/></>:<>
-      <TextInput style={s.input} accessibilityLabel="Server URL" autoCapitalize="none" autoCorrect={false} editable={!challengeId} placeholder="https://your-elepay-server" value={url} onChangeText={setUrl}/>
+      <TextInput style={s.input} accessibilityLabel="Server URL" autoCapitalize="none" autoCorrect={false} editable={!challengeId} placeholder={getMobileConfig().apiUrl || "https://api.example.com"} value={url} onChangeText={setUrl}/>
       {!challengeId&&<View style={s.row}><Button label={authMode==="login"?"Email & SMS Login ✓":"Email & SMS Login"} onPress={()=>{setAuthMode("login");setError("");}}/><Button label={authMode==="token"?"Staff Token ✓":"Staff Token"} onPress={()=>{setAuthMode("token");setError("");}}/></View>}
       {challengeId?<>
         <Text>Enter the 6-digit codes sent to {maskedEmail??"email"} and {maskedPhone??"SMS"}.</Text>

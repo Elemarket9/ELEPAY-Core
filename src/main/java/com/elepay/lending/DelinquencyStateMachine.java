@@ -15,11 +15,25 @@ public class DelinquencyStateMachine {
     private final JdbcClient db;
     private final LoanContractService contractService;
     private final LoanProductService productService;
+    private final int graceDays;
+    private final int defaultDays;
 
     public DelinquencyStateMachine(JdbcClient db, LoanContractService contractService, LoanProductService productService) {
+        this(db, contractService, productService, 7, 90);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DelinquencyStateMachine(
+            JdbcClient db,
+            LoanContractService contractService,
+            LoanProductService productService,
+            @org.springframework.beans.factory.annotation.Value("${elepay.lending.delinquency.grace-days:7}") int graceDays,
+            @org.springframework.beans.factory.annotation.Value("${elepay.lending.delinquency.default-days:90}") int defaultDays) {
         this.db = db;
         this.contractService = contractService;
         this.productService = productService;
+        this.graceDays = graceDays >= 0 ? graceDays : 7;
+        this.defaultDays = defaultDays > 0 ? defaultDays : 90;
     }
 
     public record DelinquencyAssessment(
@@ -75,9 +89,9 @@ public class DelinquencyStateMachine {
         String newState;
         if (maxDpd == 0) {
             newState = "PERFORMING";
-        } else if (maxDpd <= 7) {
+        } else if (maxDpd <= graceDays) {
             newState = "GRACE";
-        } else if (maxDpd <= 90) {
+        } else if (maxDpd <= defaultDays) {
             newState = "OVERDUE";
         } else {
             newState = "DEFAULT";
@@ -85,7 +99,7 @@ public class DelinquencyStateMachine {
 
         // Apply penalty fee idempotently once per (contractId, asOfDate)
         long accruedPenalty = 0L;
-        if (maxDpd > 7 && overduePrincipal > 0) {
+        if (maxDpd > graceDays && overduePrincipal > 0) {
             String penaltyRef = "TXN-PEN-" + contractId.toString().substring(0, 8) + "-" + asOfDate;
             boolean alreadyAccrued = Boolean.TRUE.equals(db.sql("""
                     SELECT EXISTS (

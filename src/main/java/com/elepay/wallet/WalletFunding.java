@@ -47,6 +47,24 @@ class WalletFunding {
     @org.springframework.beans.factory.annotation.Value("${elepay.wallet.topup-own-msisdn-only:true}")
     private boolean ownMsisdnOnly = true;
 
+    @org.springframework.beans.factory.annotation.Value("${elepay.wallet.topup.max-pesewas:100000000}")
+    private long maxTopupPesewas = 1_000_000_00L;
+
+    private Set<String> momoNetworks = NETWORKS;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMomoNetworks(@org.springframework.beans.factory.annotation.Value("${elepay.wallet.momo-networks:mtn,telecel,airteltigo}") String csv) {
+        if (csv != null && !csv.isBlank()) {
+            Set<String> parsed = java.util.Arrays.stream(csv.split(","))
+                    .map(s -> s.trim().toLowerCase(java.util.Locale.ROOT))
+                    .filter(s -> !s.isEmpty())
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            if (!parsed.isEmpty()) {
+                this.momoNetworks = parsed;
+            }
+        }
+    }
+
     WalletFunding(JdbcClient db, Wallets wallets, RailTransactions rails, Idempotency idempotency, Ledger ledger,
                   Outbox outbox, PlatformTransactionManager tm, EmtechCapture regulatory, TransferLimits limits,
                   OpsQueue ops) {
@@ -73,11 +91,14 @@ class WalletFunding {
                            @RequestHeader(value = "X-Elepay-Channel", required = false) String channel,
                            HttpServletRequest http,
                            @Valid @RequestBody TopUp request) {
+        if (maxTopupPesewas > 0 && request.amount() > maxTopupPesewas) {
+            throw ApiException.badRequest("amount_too_large", "Top-up amount exceeds configured limit");
+        }
         UUID customer = wallets.customer(com.elepay.identity.Actor.current());
         String msisdn = null;
         if (request.method().equals("momo")) {
             msisdn = References.msisdn(request.phone());
-            if (!NETWORKS.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+            if (request.network() == null || !momoNetworks.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
         }
         String phone = msisdn;
         if (ownMsisdnOnly && msisdn != null) {

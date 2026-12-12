@@ -29,13 +29,21 @@ class MerchantStatements {
     private final Ledger ledger;
     private final Iso20022MessageFactory iso;
     private final String bankBic;
+    private final int maxDays;
 
+    MerchantStatements(MerchantAccess access, Ledger ledger, Iso20022MessageFactory iso, String bankBic) {
+        this(access, ledger, iso, bankBic, MAX_DAYS);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     MerchantStatements(MerchantAccess access, Ledger ledger, Iso20022MessageFactory iso,
-                       @org.springframework.beans.factory.annotation.Value("${elepay.iso20022.bic:ELEPGHAC}") String bankBic) {
+                       @org.springframework.beans.factory.annotation.Value("${elepay.iso20022.bic:ELEPGHAC}") String bankBic,
+                       @org.springframework.beans.factory.annotation.Value("${elepay.merchant.statements.max-days:93}") int maxDays) {
         this.access = access;
         this.ledger = ledger;
         this.iso = iso;
         this.bankBic = bankBic;
+        this.maxDays = maxDays > 0 ? maxDays : MAX_DAYS;
     }
 
     /** ISO 20022 camt.053 for the days {@code from} to {@code to} inclusive (UTC, which is Ghana time). */
@@ -44,8 +52,8 @@ class MerchantStatements {
                                           @RequestParam LocalDate from, @RequestParam LocalDate to) {
         access.require(merchantId, MerchantAccess.Permission.FINANCE_VIEW);
         if (to.isBefore(from)) throw ApiException.badRequest("invalid_period", "'to' must not be before 'from'");
-        if (from.plusDays(MAX_DAYS).isBefore(to)) {
-            throw ApiException.badRequest("period_too_long", "A statement covers at most " + MAX_DAYS + " days");
+        if (from.plusDays(maxDays).isBefore(to)) {
+            throw ApiException.badRequest("period_too_long", "A statement covers at most " + maxDays + " days");
         }
         Instant start = from.atStartOfDay(ZoneOffset.UTC).toInstant();
         Instant end = to.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
