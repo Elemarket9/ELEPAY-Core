@@ -2,87 +2,60 @@ package com.elepay.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
-import com.elepay.common.SanctionsScreener;
-import com.elepay.identity.KillSwitchService;
-import com.elepay.payout.Payouts;
-import com.elepay.risk.RiskEngineService;
-import com.elepay.wallet.Wallets;
+import com.elepay.common.MoneyControlsReport;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 class CriticalControlsCheckTest {
 
-    private static Wallets wallets(String... missing) {
-        Wallets w = mock(Wallets.class);
-        when(w.missingCriticalControls()).thenReturn(List.of(missing));
-        return w;
-    }
-
-    private static Payouts payouts(String... missing) {
-        Payouts p = mock(Payouts.class);
-        when(p.missingCriticalControls()).thenReturn(List.of(missing));
-        return p;
+    private static MoneyControlsReport report(String name, String... missing) {
+        return new MoneyControlsReport() {
+            @Override public String moneyComponentName() { return name; }
+            @Override public List<String> missingMoneyControls() { return List.of(missing); }
+        };
     }
 
     @Test
     void aFullyWiredApplicationStarts() {
-        assertThat(CriticalControlsCheck.problems(true, true, true, wallets(), payouts())).isEmpty();
+        assertThat(CriticalControlsCheck.problems(List.of(report("Wallets"), report("Payouts")))).isEmpty();
     }
 
     @Test
-    void eachMissingControlBeanIsReported() {
-        assertThat(CriticalControlsCheck.problems(false, false, false, null, null))
+    void aMissingControlIsReported() {
+        assertThat(CriticalControlsCheck.problems(List.of(
+                report("Wallets", "RiskEngineService"),
+                report("Payouts", "KillSwitchService", "SanctionsScreener"))))
                 .hasSize(3)
-                .anyMatch(p -> p.contains("KillSwitchService"))
-                .anyMatch(p -> p.contains("RiskEngineService"))
-                .anyMatch(p -> p.contains("SanctionsScreener"));
+                .anyMatch(p -> p.startsWith("Wallets was built without RiskEngineService"))
+                .anyMatch(p -> p.startsWith("Payouts was built without KillSwitchService"))
+                .anyMatch(p -> p.startsWith("Payouts was built without SanctionsScreener"));
     }
 
     @Test
-    void aControlThatExistsButWasNotInjectedIsReported() {
-        assertThat(CriticalControlsCheck.problems(true, true, true,
-                wallets("RiskEngineService"), payouts("SanctionsScreener")))
-                .containsExactly("Wallets was built without RiskEngineService",
-                        "Payouts was built without SanctionsScreener");
+    void aMissingMoneyComponentIsReported() {
+        assertThat(CriticalControlsCheck.problems(List.of(report("Wallets"))))
+                .containsExactly("Payouts is not in the application context, so its controls cannot be verified");
     }
 
     @Test
-    void bootFailsWhenControlsAreAbsent() {
-        StaticListableBeanFactory empty = new StaticListableBeanFactory();
-        var check = new CriticalControlsCheck(
-                empty.getBeanProvider(KillSwitchService.class),
-                empty.getBeanProvider(RiskEngineService.class),
-                empty.getBeanProvider(SanctionsScreener.class),
-                empty.getBeanProvider(Wallets.class),
-                empty.getBeanProvider(Payouts.class));
+    void bootFailsWhenNothingReports() {
+        var check = new CriticalControlsCheck(new StaticListableBeanFactory().getBeanProvider(MoneyControlsReport.class));
         assertThatThrownBy(check::afterSingletonsInstantiated)
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("KillSwitchService")
-                .hasMessageContaining("SanctionsScreener");
+                .hasMessageContaining("Wallets")
+                .hasMessageContaining("Payouts");
     }
 
     @Test
-    void twoSanctionsScreenersCountAsMissing() {
-        StaticListableBeanFactory beans = new StaticListableBeanFactory();
-        beans.addBean("killSwitch", mock(KillSwitchService.class));
-        beans.addBean("risk", mock(RiskEngineService.class));
-        beans.addBean("screenerA", mock(SanctionsScreener.class));
-        beans.addBean("screenerB", mock(SanctionsScreener.class));
-        ObjectProvider<Wallets> noWallets = beans.getBeanProvider(Wallets.class);
-        var check = new CriticalControlsCheck(
-                beans.getBeanProvider(KillSwitchService.class),
-                beans.getBeanProvider(RiskEngineService.class),
-                beans.getBeanProvider(SanctionsScreener.class),
-                noWallets,
-                beans.getBeanProvider(Payouts.class));
+    void bootFailsWhenABeanReportsAMissingControl() {
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("wallets", report("Wallets"));
+        beans.addBean("payouts", report("Payouts", "SanctionsScreener"));
+        var check = new CriticalControlsCheck(beans.getBeanProvider(MoneyControlsReport.class));
         assertThatThrownBy(check::afterSingletonsInstantiated)
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("SanctionsScreener")
-                .hasMessageNotContaining("KillSwitchService");
+                .hasMessageContaining("Payouts was built without SanctionsScreener");
     }
 }

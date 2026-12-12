@@ -31,7 +31,7 @@ import tools.jackson.databind.ObjectMapper;
  * be created once, so a recipient is never paid twice for the same item.
  */
 @Service
-public class Payouts implements PayoutMerchantResolver {
+public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyControlsReport {
     private static final Set<String> MOMO = Set.of("mtn", "telecel", "airteltigo");
     public static final int MAX_BATCH = 500;
 
@@ -88,10 +88,16 @@ public class Payouts implements PayoutMerchantResolver {
 
     /**
      * Names of the money-movement controls this bean was built without. Empty in a correctly wired application;
-     * {@link com.elepay.security.CriticalControlsCheck} refuses to start production otherwise, because payouts
+     * the production boot check refuses to start otherwise, because payouts
      * skip a control whose bean is absent.
      */
-    public java.util.List<String> missingCriticalControls() {
+    @Override
+    public String moneyComponentName() {
+        return "Payouts";
+    }
+
+    @Override
+    public java.util.List<String> missingMoneyControls() {
         java.util.List<String> missing = new java.util.ArrayList<>();
         if (killSwitchService == null) missing.add("KillSwitchService");
         if (riskEngine == null) missing.add("RiskEngineService");
