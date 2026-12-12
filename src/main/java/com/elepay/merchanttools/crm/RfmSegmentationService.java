@@ -39,11 +39,16 @@ public class RfmSegmentationService {
      * Calculates RFM scores (1 to 5) and determines the customer behavioral segment.
      */
     public RfmScores calculateRfm(OffsetDateTime lastPurchaseAt, int transactionCount, long totalSpendPesewas) {
+        return calculateRfmAt(lastPurchaseAt, transactionCount, totalSpendPesewas, OffsetDateTime.now());
+    }
+
+    static RfmScores calculateRfmAt(OffsetDateTime lastPurchaseAt, int transactionCount,
+                                    long totalSpendPesewas, OffsetDateTime now) {
         int rScore;
         if (lastPurchaseAt == null) {
             rScore = 1;
         } else {
-            long daysAgo = Duration.between(lastPurchaseAt, OffsetDateTime.now()).toDays();
+            long daysAgo = Duration.between(lastPurchaseAt, now).toDays();
             if (daysAgo <= 7) rScore = 5;
             else if (daysAgo <= 30) rScore = 4;
             else if (daysAgo <= 60) rScore = 3;

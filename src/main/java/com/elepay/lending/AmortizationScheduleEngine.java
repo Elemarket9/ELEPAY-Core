@@ -52,8 +52,11 @@ public class AmortizationScheduleEngine {
         if (principalPesewas <= 0) {
             throw new IllegalArgumentException("Principal must be positive integer pesewas");
         }
-        if (tenorMonths <= 0) {
-            throw new IllegalArgumentException("Tenor must be at least 1 month");
+        if (tenorMonths <= 0 || tenorMonths > 600) {
+            throw new IllegalArgumentException("Tenor must be between 1 and 600 months");
+        }
+        if (annualInterestRateBps < 0 || annualInterestRateBps > 100_000) {
+            throw new IllegalArgumentException("Annual interest rate outside supported calculation bounds");
         }
         if (startDate == null) {
             startDate = LocalDate.now();
@@ -106,14 +109,14 @@ public class AmortizationScheduleEngine {
                 // Final installment absorbs all remaining principal
                 principalPesewasForInstallment = remaining;
             } else {
-                principalPesewasForInstallment = Math.min(remaining, emiPesewas - interestPesewas);
+                principalPesewasForInstallment = Math.min(remaining, Math.max(0L, Math.subtractExact(emiPesewas, interestPesewas)));
             }
 
-            remaining -= principalPesewasForInstallment;
-            long totalDue = principalPesewasForInstallment + interestPesewas;
+            remaining = Math.subtractExact(remaining, principalPesewasForInstallment);
+            long totalDue = Math.addExact(principalPesewasForInstallment, interestPesewas);
 
-            cumulativePrincipal += principalPesewasForInstallment;
-            cumulativeInterest += interestPesewas;
+            cumulativePrincipal = Math.addExact(cumulativePrincipal, principalPesewasForInstallment);
+            cumulativeInterest = Math.addExact(cumulativeInterest, interestPesewas);
 
             items.add(new InstallmentPlanItem(i, dueDate, principalPesewasForInstallment, interestPesewas, totalDue, remaining));
         }
@@ -125,7 +128,7 @@ public class AmortizationScheduleEngine {
                 n,
                 startDate,
                 cumulativeInterest,
-                cumulativePrincipal + cumulativeInterest,
+                Math.addExact(cumulativePrincipal, cumulativeInterest),
                 items
         );
     }
@@ -148,11 +151,11 @@ public class AmortizationScheduleEngine {
             long interestPesewas = BigDecimal.valueOf(remaining).multiply(r).setScale(0, RoundingMode.HALF_UP).longValueExact();
             long principalForInstallment = (i == n) ? remaining : fixedPrincipal;
 
-            remaining -= principalForInstallment;
-            long totalDue = principalForInstallment + interestPesewas;
+            remaining = Math.subtractExact(remaining, principalForInstallment);
+            long totalDue = Math.addExact(principalForInstallment, interestPesewas);
 
-            cumulativePrincipal += principalForInstallment;
-            cumulativeInterest += interestPesewas;
+            cumulativePrincipal = Math.addExact(cumulativePrincipal, principalForInstallment);
+            cumulativeInterest = Math.addExact(cumulativeInterest, interestPesewas);
 
             items.add(new InstallmentPlanItem(i, dueDate, principalForInstallment, interestPesewas, totalDue, remaining));
         }
@@ -164,7 +167,7 @@ public class AmortizationScheduleEngine {
                 n,
                 startDate,
                 cumulativeInterest,
-                cumulativePrincipal + cumulativeInterest,
+                Math.addExact(cumulativePrincipal, cumulativeInterest),
                 items
         );
     }
@@ -184,9 +187,9 @@ public class AmortizationScheduleEngine {
             long interestPesewas = BigDecimal.valueOf(principalPesewas).multiply(r).setScale(0, RoundingMode.HALF_UP).longValueExact();
             long principalForInstallment = (i == n) ? principalPesewas : 0L;
             long remaining = (i == n) ? 0L : principalPesewas;
-            long totalDue = principalForInstallment + interestPesewas;
+            long totalDue = Math.addExact(principalForInstallment, interestPesewas);
 
-            cumulativeInterest += interestPesewas;
+            cumulativeInterest = Math.addExact(cumulativeInterest, interestPesewas);
 
             items.add(new InstallmentPlanItem(i, dueDate, principalForInstallment, interestPesewas, totalDue, remaining));
         }
@@ -198,7 +201,7 @@ public class AmortizationScheduleEngine {
                 n,
                 startDate,
                 cumulativeInterest,
-                principalPesewas + cumulativeInterest,
+                Math.addExact(principalPesewas, cumulativeInterest),
                 items
         );
     }

@@ -29,6 +29,8 @@ public class CrmLoyaltyAndCampaignTest extends PostgresTestBase {
 
     @Autowired
     private MarketingCampaignService campaignService;
+    @Autowired
+    private org.springframework.jdbc.core.simple.JdbcClient dbForRfm;
 
     @Test
     @DisplayName("Domain 7: RFM Customer Behavioral Segmentation Engine")
@@ -206,6 +208,22 @@ public class CrmLoyaltyAndCampaignTest extends PostgresTestBase {
         assertThatThrownBy(() -> storeCreditService.deductCredit(merchantId, customerId, 50_000L, "ORD-999", "Over spend"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Insufficient store credit");
+    }
+
+    @Test
+    void customerListAndCampaignUseCurrentRecency() {
+        UUID merchantId = UUID.randomUUID();
+        var customer = campaignService.registerCustomer(merchantId, "AGING-1", "Test Customer",
+                "+233240009999", null, null);
+        rfmService.recordCustomerPurchase(customer.id(), 10_000L);
+        assertThat(campaignService.listCustomers(merchantId).getFirst().rfmSegment()).isEqualTo("NEW_CUSTOMERS");
+        // Time-sensitive segment changes even without another purchase.
+        dbForRfm.sql("UPDATE crm_customer SET last_purchase_at = now() - interval '181 days' WHERE id = ?")
+                .param(customer.id()).update();
+        assertThat(campaignService.listCustomers(merchantId).getFirst().rfmSegment()).isEqualTo("HIBERNATING");
+        var campaign = campaignService.createCampaign(merchantId, "Reengagement",
+                MarketingCampaignService.CampaignChannel.SMS, "HIBERNATING", "Hello {{customer_name}}");
+        assertThat(campaignService.dispatchCampaign(merchantId, campaign.id()).totalTargeted()).isEqualTo(1);
     }
 
     @Test
