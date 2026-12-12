@@ -318,11 +318,15 @@ public class InvoiceAndQuoteService {
         var revAcc = glService.getAccountByCode(cmd.merchantId(), "4010");
         var vatAcc = glService.getAccountByCode(cmd.merchantId(), "2020");
 
-        if (arAcc.isPresent() && revAcc.isPresent() && grandTotal > 0) {
+        if (grandTotal > 0) {
+            if (arAcc.isEmpty() || revAcc.isEmpty() || (totalTax > 0 && vatAcc.isEmpty())) {
+                throw ApiException.conflict("accounting_accounts_missing",
+                        "Initialize required receivables, revenue and tax accounts before issuing invoices");
+            }
             List<MerchantGeneralLedgerService.JournalLineCommand> glLines = new ArrayList<>();
             glLines.add(new MerchantGeneralLedgerService.JournalLineCommand(arAcc.get().id(), grandTotal, 0L, "Invoice AR: " + resolvedNumber));
 
-            if (totalTax > 0 && vatAcc.isPresent()) {
+            if (totalTax > 0) {
                 if (netRevenue > 0) {
                     glLines.add(new MerchantGeneralLedgerService.JournalLineCommand(revAcc.get().id(), 0L, netRevenue, "Sales Revenue: " + resolvedNumber));
                 }
@@ -492,7 +496,11 @@ public class InvoiceAndQuoteService {
         var cashAcc = glService.getAccountByCode(merchantId, cashCode);
         var arAcc = glService.getAccountByCode(merchantId, "1040");
 
-        if (cashAcc.isPresent() && arAcc.isPresent()) {
+        if (cashAcc.isEmpty() || arAcc.isEmpty()) {
+            throw ApiException.conflict("accounting_accounts_missing",
+                    "Required payment and receivables accounts must exist before recording a payment");
+        }
+        {
             glService.postJournalEntry(new MerchantGeneralLedgerService.PostJournalEntryCommand(
                     merchantId,
                     "PAY-GL-" + inv.invoiceNumber() + "-" + UUID.randomUUID().toString().substring(0, 8),

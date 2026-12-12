@@ -9,6 +9,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class Mt940StatementParserHardeningTest {
 
     @Test
+    void rejectsInvalidCalendarDate() {
+        Mt940StatementParser parser = new Mt940StatementParser(null, null);
+        assertThatThrownBy(() -> parser.parse("""
+                :20:REFDATE
+                :25:1010203040
+                :28C:00001/001
+                :60F:C260230GHS1000,00
+                :62F:C260301GHS1000,00
+                """)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
     void rejectsClosingBalanceCurrencyMismatch() {
         Mt940StatementParser parser = new Mt940StatementParser(null, null);
         String mt940 = """
