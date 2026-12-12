@@ -136,7 +136,7 @@ public class PosDailyReportService {
             int voidedOrderCount
     ) {}
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public DailyReport generateDailyReport(UUID merchantId, UUID branchId, LocalDate requestedDate) {
         if (merchantId == null) {
             throw ApiException.badRequest("merchant_required", "Merchant is required");
@@ -476,8 +476,8 @@ public class PosDailyReportService {
                 LEFT JOIN pos_cashier c ON c.id = s.cashier_id
                 WHERE s.merchant_id = :merchantId
                 """ + branchClause + """
-                  AND s.shift_start >= :dayStart
                   AND s.shift_start < :dayEnd
+                  AND (s.shift_end IS NULL OR s.shift_end >= :dayStart)
                 ORDER BY s.shift_start ASC
                 """)
                 .param("merchantId", merchantId)
@@ -506,17 +506,22 @@ public class PosDailyReportService {
         int openCount = 0;
         int closedCount = 0;
         for (ShiftCashRow s : shifts) {
-            totalExpected += s.expectedCashPesewas();
-            if (s.countedCashPesewas() != null) {
-                totalCounted += s.countedCashPesewas();
-            }
-            if (s.variancePesewas() != null) {
-                totalVariance += s.variancePesewas();
-            }
-            if ("OPEN".equals(s.status())) {
-                openCount++;
-            } else {
+            // Shift rows represent whole-shift snapshots, not daily movements. Attribute
+            // a closed shift's totals to its closing day; retain provisional totals for
+            // open shifts started that day. Do not sum the same closed shift on two days.
+            boolean closedOnDay = s.shiftEnd() != null && !s.shiftEnd().isBefore(dayStart)
+                    && s.shiftEnd().isBefore(dayEnd);
+            boolean openAtDayEnd = s.shiftEnd() == null || !s.shiftEnd().isBefore(dayEnd);
+            if (closedOnDay) {
+                totalExpected = Math.addExact(totalExpected, s.expectedCashPesewas());
+                if (s.countedCashPesewas() != null) totalCounted = Math.addExact(totalCounted, s.countedCashPesewas());
+                if (s.variancePesewas() != null) totalVariance = Math.addExact(totalVariance, s.variancePesewas());
                 closedCount++;
+            } else if (openAtDayEnd) {
+                openCount++;
+                if (s.shiftEnd() == null && !s.shiftStart().isBefore(dayStart)) {
+                    totalExpected = Math.addExact(totalExpected, s.expectedCashPesewas());
+                }
             }
         }
         return new ShiftCashSummary(totalExpected, totalCounted, totalVariance, openCount, closedCount, shifts);
