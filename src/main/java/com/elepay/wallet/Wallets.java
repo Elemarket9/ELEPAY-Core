@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/v1")
-public class Wallets {
+public class Wallets implements com.elepay.common.MoneyControlsReport {
     private static final List<String> BUCKETS = List.of("available", "pending", "reserved");
     private final org.springframework.context.ApplicationEventPublisher events;
     private final JdbcClient db;
@@ -62,6 +62,24 @@ public class Wallets {
         this.outbox = outbox;
         this.regulatory = regulatory;
         this.killSwitch = killSwitch;
+    }
+
+    /**
+     * Names of the money-movement controls this bean was built without. Empty in a correctly wired application;
+     * the production boot check refuses to start otherwise, because the
+     * transfer path skips a control whose bean is absent.
+     */
+    @Override
+    public String moneyComponentName() {
+        return "Wallets";
+    }
+
+    @Override
+    public java.util.List<String> missingMoneyControls() {
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        if (killSwitch == null) missing.add("KillSwitchService");
+        if (riskEngine == null) missing.add("RiskEngineService");
+        return missing;
     }
 
     public record Enrollment(@NotBlank @Size(max = 255) String subject,

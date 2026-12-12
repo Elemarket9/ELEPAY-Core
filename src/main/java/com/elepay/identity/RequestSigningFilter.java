@@ -50,6 +50,13 @@ public class RequestSigningFilter extends OncePerRequestFilter {
     private final boolean enforceSigning;
     @Value("${elepay.security.request-signing.require-v2:false}")
     private boolean requireV2;
+    /**
+     * Largest body this filter will buffer to verify a signature. Shares the edge cap so the two cannot drift;
+     * {@link EdgeProtectionFilter} normally rejects larger bodies first, and this bound keeps the filter safe on
+     * its own if the edge filter is disabled or reordered.
+     */
+    @Value("${elepay.edge.max-body-bytes:1048576}")
+    private long maxBodyBytes = 1_048_576L;
     private final DistributedNonceStore nonceStore;
     private final ApiKeys apiKeys;
 
@@ -67,6 +74,11 @@ public class RequestSigningFilter extends OncePerRequestFilter {
         this.enforceSigning = enforceSigning;
         this.nonceStore = nonceStore;
         this.apiKeys = apiKeys;
+    }
+
+    /** Test hook; production takes the value from {@code elepay.edge.max-body-bytes}. */
+    void setMaxBodyBytes(long maxBodyBytes) {
+        this.maxBodyBytes = maxBodyBytes;
     }
 
     @Override
@@ -146,7 +158,17 @@ public class RequestSigningFilter extends OncePerRequestFilter {
         }
 
         // 4. Cache Body and Validate HMAC-SHA256 Signature
-        CachedBodyRequestWrapper wrappedRequest = new CachedBodyRequestWrapper(request);
+        if (request.getContentLengthLong() > maxBodyBytes) {
+            sendJsonError(response, 413, "payload_too_large", "Request body is too large");
+            return;
+        }
+        CachedBodyRequestWrapper wrappedRequest;
+        try {
+            wrappedRequest = new CachedBodyRequestWrapper(request, maxBodyBytes);
+        } catch (BodyTooLargeException e) {
+            sendJsonError(response, 413, "payload_too_large", "Request body is too large");
+            return;
+        }
         String body = wrappedRequest.getBodyString();
 
         String canonicalPayload = timestampHeader.trim() + "\n" + method + "\n" + path + "\n" + body;
@@ -254,13 +276,29 @@ public class RequestSigningFilter extends OncePerRequestFilter {
         }
     }
 
+    private static final class BodyTooLargeException extends IOException {
+        BodyTooLargeException() {
+            super("Request body exceeds the signing filter limit");
+        }
+    }
+
     private static class CachedBodyRequestWrapper extends HttpServletRequestWrapper {
         private final byte[] cachedBody;
 
-        public CachedBodyRequestWrapper(HttpServletRequest request) throws IOException {
+        /** Reads at most {@code maxBytes}; a longer body (including a chunked one with no Content-Length) is refused. */
+        CachedBodyRequestWrapper(HttpServletRequest request, long maxBytes) throws IOException {
             super(request);
             InputStream is = request.getInputStream();
-            this.cachedBody = is != null ? is.readAllBytes() : new byte[0];
+            if (is == null) {
+                this.cachedBody = new byte[0];
+                return;
+            }
+            int limit = (int) Math.min(Integer.MAX_VALUE - 16L, Math.max(0L, maxBytes));
+            byte[] read = is.readNBytes(limit + 1);
+            if (read.length > limit) {
+                throw new BodyTooLargeException();
+            }
+            this.cachedBody = read;
         }
 
         public String getBodyString() {

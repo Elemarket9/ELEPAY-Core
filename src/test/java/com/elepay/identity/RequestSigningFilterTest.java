@@ -293,4 +293,56 @@ class RequestSigningFilterTest {
         assertThat(res.getStatus()).isEqualTo(503);
         assertThat(chain.getRequest()).isNull();
     }
+
+    private MockHttpServletRequest signed(MockHttpServletRequest request, String body) {
+        request.setContent(body.getBytes());
+        String timestamp = String.valueOf(Instant.now().getEpochSecond());
+        request.addHeader(RequestSigningFilter.HEADER_SIGNATURE,
+                RequestSigningFilter.computeSignature(globalSecret, timestamp, "POST", "/v1/checkout/orders", body));
+        request.addHeader(RequestSigningFilter.HEADER_TIMESTAMP, timestamp);
+        request.addHeader(RequestSigningFilter.HEADER_NONCE, "nonce-" + UUID.randomUUID());
+        return request;
+    }
+
+    @Test
+    @DisplayName("A body larger than the cap is refused with 413 before it is buffered")
+    void declaredOversizedBodyIsRefused() throws ServletException, IOException {
+        filter.setMaxBodyBytes(16);
+        var request = signed(new MockHttpServletRequest("POST", "/v1/checkout/orders"), "{\"amount\":100000000000}");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        assertThat(response.getStatus()).isEqualTo(413);
+        assertThat(response.getContentAsString()).contains("payload_too_large");
+        assertThat(chain.getRequest()).isNull();
+    }
+
+    @Test
+    @DisplayName("A chunked body with no Content-Length is still capped while it is read")
+    void chunkedOversizedBodyIsRefused() throws ServletException, IOException {
+        filter.setMaxBodyBytes(16);
+        var chunked = new MockHttpServletRequest("POST", "/v1/checkout/orders") {
+            @Override public long getContentLengthLong() { return -1; }
+            @Override public int getContentLength() { return -1; }
+        };
+        var request = signed(chunked, "{\"amount\":100000000000}");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        assertThat(response.getStatus()).isEqualTo(413);
+        assertThat(chain.getRequest()).isNull();
+    }
+
+    @Test
+    @DisplayName("A body exactly at the cap is still verified and passed on")
+    void bodyAtTheCapPasses() throws ServletException, IOException {
+        String body = "{\"amount\":1000}";
+        filter.setMaxBodyBytes(body.getBytes().length);
+        var request = signed(new MockHttpServletRequest("POST", "/v1/checkout/orders"), body);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(chain.getRequest()).isNotNull();
+    }
 }
