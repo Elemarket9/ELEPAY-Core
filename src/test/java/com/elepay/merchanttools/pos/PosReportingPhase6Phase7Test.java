@@ -249,12 +249,12 @@ class PosReportingPhase6Phase7Test extends PostgresTestBase {
         var cashier = cashierService.registerCashier(
                 merchantId, "Kwame Cashier", "1234", "BG-" + UUID.randomUUID().toString().substring(0, 6));
 
-        // Open and close a shift on Branch A (opening 10,000 + 5,000 cash = 15,000 expected; counted 14,700 => -300 variance)
+        // Overnight shift on Branch A closes during the report day (expected 15,000; counted 14,700).
         var shiftA = cashierService.openShift(terminalA.id(), cashier.id(), merchantId, 10_000L, "Morning");
         cashierService.recordCashTender(shiftA.id(), 5_000L);
         cashierService.closeShift(shiftA.id(), 14_700L, "Shortage");
         db.sql("UPDATE pos_shift SET shift_start = :ts, shift_end = :endTs WHERE id = :id")
-                .param("ts", middayAccra.minusHours(4))
+                .param("ts", middayAccra.minusHours(16))
                 .param("endTs", middayAccra.plusHours(4))
                 .param("id", shiftA.id())
                 .update();

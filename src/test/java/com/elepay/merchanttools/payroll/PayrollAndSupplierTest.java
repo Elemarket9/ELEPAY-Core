@@ -66,6 +66,18 @@ public class PayrollAndSupplierTest extends PostgresTestBase {
     }
 
     @Test
+    void payrollArithmeticPreservesMoneyAndRejectsInvalidDeductions() {
+        var large = calculator.calculate(Long.MAX_VALUE / 4, 0, 500, 0, 0, 0);
+        assertThat(large.netPayPesewas()).isGreaterThanOrEqualTo(0L);
+        assertThat(Math.addExact(large.netPayPesewas(), large.totalEmployeeDeductionsPesewas()))
+                .isEqualTo(large.grossSalaryPesewas());
+        assertThatThrownBy(() -> calculator.calculate(Long.MAX_VALUE, 1, 0, 0, 0, 0))
+                .isInstanceOf(ArithmeticException.class);
+        assertThatThrownBy(() -> calculator.calculate(40_000, 0, 10_000, 0, 0, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("Domain 6: Employee Master, Monthly Payroll Run, Maker-Checker & Batch Execution to MoMo")
     void testPayrollRunLifecycle() {
         UUID merchantId = UUID.randomUUID();

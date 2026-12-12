@@ -110,10 +110,14 @@ public class PurchaseOrderService {
             throw new IllegalArgumentException("Purchase order must include at least one item");
         }
         long totalCostPesewas = 0;
+        java.util.Set<UUID> variants = new java.util.HashSet<>();
         for (PoItemInput item : items) {
             if (item == null || item.quantityOrdered() == null || item.quantityOrdered().compareTo(BigDecimal.ZERO) <= 0
                     || item.unitCostPesewas() < 0) {
                 throw new IllegalArgumentException("PO item quantity must be positive and unit cost non-negative");
+            }
+            if (item.variantId() == null || !variants.add(item.variantId())) {
+                throw new IllegalArgumentException("Each purchase order variant must appear exactly once");
             }
             try {
                 long lineCost = item.quantityOrdered()
@@ -218,13 +222,23 @@ public class PurchaseOrderService {
         }
 
         List<PoItem> items = listPoItems(poId);
+        java.util.Set<UUID> variants = new java.util.HashSet<>();
+        for (PoItem item : items) {
+            if (!variants.add(item.variantId())) {
+                throw new IllegalStateException("Purchase order contains ambiguous duplicate variant lines");
+            }
+        }
+        if (receivedQuantities != null && !variants.containsAll(receivedQuantities.keySet())) {
+            throw new IllegalArgumentException("Receipt contains variants not on the purchase order");
+        }
         boolean allComplete = true;
 
         for (PoItem item : items) {
             BigDecimal alreadyReceived = item.quantityReceived() == null ? BigDecimal.ZERO : item.quantityReceived();
-            BigDecimal newlyReceived = receivedQuantities != null && receivedQuantities.containsKey(item.variantId())
-                    ? receivedQuantities.get(item.variantId())
-                    : item.quantityOrdered().subtract(alreadyReceived);
+            // No map means receive all outstanding quantities; an explicit map is a partial receipt.
+            BigDecimal newlyReceived = receivedQuantities == null
+                    ? item.quantityOrdered().subtract(alreadyReceived)
+                    : receivedQuantities.getOrDefault(item.variantId(), BigDecimal.ZERO);
 
             if (newlyReceived == null || newlyReceived.compareTo(BigDecimal.ZERO) < 0) {
                 throw new IllegalArgumentException("Received quantity cannot be negative");
