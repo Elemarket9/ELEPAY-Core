@@ -476,16 +476,16 @@ public class MerchantGeneralLedgerService {
 
         for (GlAccount acc : accounts) {
             if (acc.category() == GlAccountCategory.REVENUE) {
-                revenue += acc.balancePesewas();
+                revenue = Math.addExact(revenue, reportBalance(acc));
             } else if (acc.category() == GlAccountCategory.COGS) {
-                cogs += acc.balancePesewas();
+                cogs = Math.addExact(cogs, reportBalance(acc));
             } else if (acc.category() == GlAccountCategory.EXPENSE) {
-                expenses += acc.balancePesewas();
+                expenses = Math.addExact(expenses, reportBalance(acc));
             }
         }
 
-        long grossProfit = revenue - cogs;
-        long netProfit = grossProfit - expenses;
+        long grossProfit = Math.subtractExact(revenue, cogs);
+        long netProfit = Math.subtractExact(grossProfit, expenses);
 
         return new ProfitAndLossReport(merchantId, effectiveFrom, effectiveTo, revenue, cogs, grossProfit, expenses, netProfit);
     }
@@ -493,6 +493,15 @@ public class MerchantGeneralLedgerService {
     /**
      * Generates automated Balance Sheet as of a specified date.
      */
+    private static long reportBalance(GlAccount acc) {
+        NormalBalance categoryNormal = switch (acc.category()) {
+            case ASSET, COGS, EXPENSE -> NormalBalance.DEBIT;
+            case LIABILITY, EQUITY, REVENUE -> NormalBalance.CREDIT;
+        };
+        return acc.normalBalance() == categoryNormal ? acc.balancePesewas()
+                : Math.negateExact(acc.balancePesewas());
+    }
+
     public BalanceSheetReport generateBalanceSheet(UUID merchantId, LocalDate asOfDate) {
         LocalDate effectiveAsOf = asOfDate != null ? asOfDate : LocalDate.now();
         List<GlAccount> accounts = listAccountsAsOf(merchantId, effectiveAsOf);
@@ -506,19 +515,19 @@ public class MerchantGeneralLedgerService {
 
         for (GlAccount acc : accounts) {
             switch (acc.category()) {
-                case ASSET -> assets += acc.balancePesewas();
-                case LIABILITY -> liabilities += acc.balancePesewas();
-                case EQUITY -> equity += acc.balancePesewas();
-                case REVENUE -> revenue += acc.balancePesewas();
-                case COGS -> cogs += acc.balancePesewas();
-                case EXPENSE -> expenses += acc.balancePesewas();
+                case ASSET -> assets = Math.addExact(assets, reportBalance(acc));
+                case LIABILITY -> liabilities = Math.addExact(liabilities, reportBalance(acc));
+                case EQUITY -> equity = Math.addExact(equity, reportBalance(acc));
+                case REVENUE -> revenue = Math.addExact(revenue, reportBalance(acc));
+                case COGS -> cogs = Math.addExact(cogs, reportBalance(acc));
+                case EXPENSE -> expenses = Math.addExact(expenses, reportBalance(acc));
             }
         }
 
-        long netIncome = revenue - cogs - expenses;
-        long totalEquityAndNetIncome = equity + netIncome;
+        long netIncome = Math.subtractExact(Math.subtractExact(revenue, cogs), expenses);
+        long totalEquityAndNetIncome = Math.addExact(equity, netIncome);
 
-        boolean isBalanced = (assets == liabilities + totalEquityAndNetIncome);
+        boolean isBalanced = (assets == Math.addExact(liabilities, totalEquityAndNetIncome));
 
         return new BalanceSheetReport(merchantId, effectiveAsOf, assets, liabilities, equity, netIncome, isBalanced);
     }
