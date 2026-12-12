@@ -160,15 +160,25 @@ class CheckoutRefundService {
     @Transactional
     void onRefundRail(RailEvents.Succeeded event) {
         if (!event.purpose().equals("refund")) return;
-        var refundOpt = db.sql("SELECT reference, amount, status, rail_tx FROM refund WHERE id = :id FOR UPDATE")
+        record CompletingRefund(String reference, long amount, String status, UUID railTx,
+                                String checkout, int line, UUID merchant, UUID collector) {}
+        var refundOpt = db.sql("""
+                SELECT r.reference, r.amount, r.status, r.rail_tx, c.reference, r.line, a.merchant_id, c.collector_id
+                FROM refund r
+                JOIN checkout c ON c.id = r.checkout_id
+                JOIN checkout_allocation a ON a.checkout_id = r.checkout_id AND a.line = r.line
+                WHERE r.id = :id FOR UPDATE OF r""")
                 .param("id", event.purposeId())
-                .query((rs, i) -> new Object[]{rs.getString(1), rs.getLong(2), rs.getString(3), rs.getObject(4, UUID.class)})
+                .query((rs, i) -> new CompletingRefund(rs.getString(1), rs.getLong(2), rs.getString(3),
+                        rs.getObject(4, UUID.class), rs.getString(5), rs.getInt(6),
+                        rs.getObject(7, UUID.class), rs.getObject(8, UUID.class)))
                 .optional();
         if (refundOpt.isEmpty()) return;
-        String reference = (String) refundOpt.get()[0];
-        long amount = (long) refundOpt.get()[1];
-        String status = (String) refundOpt.get()[2];
-        UUID currentRailTx = (UUID) refundOpt.get()[3];
+        var refund = refundOpt.get();
+        String reference = refund.reference();
+        long amount = refund.amount();
+        String status = refund.status();
+        UUID currentRailTx = refund.railTx();
         if (currentRailTx != null && !currentRailTx.equals(event.railTxId())) {
             ops.raise("refund_stale_rail_event", "high", "refund:" + reference, Map.of(
                     "event", "succeeded", "eventRailTx", event.railTxId().toString(),
@@ -181,6 +191,9 @@ class CheckoutRefundService {
                 List.of(Leg.debit(Ledger.REFUNDS_IN_FLIGHT, amount), Leg.credit(clearing, amount))));
         db.sql("UPDATE refund SET status = 'completed', completion_tx = :tx WHERE id = :id")
                 .param("tx", posted.transactionId()).param("id", event.purposeId()).update();
+        outbox.publish("refund", reference, "refund.completed", Map.of(
+                "refund", reference, "checkout", refund.checkout(), "line", refund.line(), "amount", amount),
+                CheckoutStore.setOf(refund.merchant(), refund.collector()));
         regulatory.refund(event.purposeId());
     }
 

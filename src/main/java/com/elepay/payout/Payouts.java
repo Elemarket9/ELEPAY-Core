@@ -443,6 +443,19 @@ public class Payouts implements PayoutMerchantResolver {
                 .param("t", ownerType).param("o", owner).param("l", Math.max(1, Math.min(limit, 500))).query(this::map).list();
     }
 
+    public Optional<Payout> forOwnerByReference(String ownerType, UUID owner, String reference) {
+        return db.sql(SELECT + " WHERE owner_type = :t AND owner_id = :o AND reference = :r")
+                .param("t", ownerType).param("o", owner).param("r", reference).query(this::map).optional();
+    }
+
+    public List<Payout> withdrawalsForOwner(String ownerType, UUID owner) {
+        return db.sql(SELECT + " " + """
+                 WHERE owner_type = :t AND owner_id = :o
+                   AND (starts_with(client_reference, 'withdrawal-') OR starts_with(client_reference, 'auto-withdrawal-'))
+                 ORDER BY created_at DESC, reference DESC LIMIT 500""")
+                .param("t", ownerType).param("o", owner).query(this::map).list();
+    }
+
     private List<Payout> list(String where, Object value, int limit) {
         return db.sql(SELECT + " WHERE " + where + " ORDER BY created_at, reference LIMIT :l")
                 .param("x", value).param("l", limit).query(this::map).list();

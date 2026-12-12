@@ -10,7 +10,6 @@ import com.elepay.common.Idempotency;
 import com.elepay.common.References;
 import com.elepay.ledger.Ledger;
 import com.elepay.ledger.Ledger.Leg;
-import com.elepay.merchant.MerchantAccess;
 import com.elepay.outbox.Outbox;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -26,17 +25,15 @@ import org.springframework.transaction.annotation.Transactional;
 class CheckoutReserveService {
     private final JdbcClient db;
     private final Ledger ledger;
-    private final MerchantAccess merchants;
     private final Outbox outbox;
     private final Audit audit;
     private final CheckoutConfigService config;
     private final CheckoutStore store;
 
-    CheckoutReserveService(JdbcClient db, Ledger ledger, MerchantAccess merchants, Outbox outbox,
+    CheckoutReserveService(JdbcClient db, Ledger ledger, Outbox outbox,
                            Audit audit, CheckoutConfigService config, CheckoutStore store) {
         this.db = db;
         this.ledger = ledger;
-        this.merchants = merchants;
         this.outbox = outbox;
         this.audit = audit;
         this.config = config;
@@ -94,46 +91,31 @@ class CheckoutReserveService {
     @Transactional
     List<SettlementBatch> settleDue(boolean force, UUID onlyMerchant, UUID onlyCheckout) {
         record Due(UUID checkout, int line, UUID merchant, UUID collector, long pending, long platform, long fee, String currency) {}
-        record Candidate(UUID checkout, int line, UUID merchant, UUID collector, long pending, long platform, long fee,
-                         boolean held, OffsetDateTime deliveredAt, OffsetDateTime paidAt, OffsetDateTime deadline,
-                         OffsetDateTime now, String currency) {}
-        List<Candidate> candidates = db.sql("""
+        // Determine eligibility before taking the batch limit; not-yet-due rows must not
+        // prevent the worker from finding other merchants' due allocations.
+        List<Due> due = db.sql("""
                 SELECT a.checkout_id, a.line, a.merchant_id, c.collector_id, a.pending_amount, a.platform_pending,
-                       a.fee_deferred, a.hold_until_delivered, a.delivered_at, c.paid_at, c.delivery_deadline, now(),
-                       c.currency
+                       a.fee_deferred, c.currency
                 FROM checkout_allocation a JOIN checkout c ON c.id = a.checkout_id
+                LEFT JOIN merchant m ON m.id = a.merchant_id
+                CROSS JOIN LATERAL (
+                    SELECT (CASE WHEN a.hold_until_delivered THEN a.delivered_at ELSE c.paid_at END)
+                           + make_interval(hours => COALESCE(m.settlement_delay_hours, :defaultHours)) AS due_at
+                ) eligibility
                 WHERE c.status = 'paid' AND (a.pending_amount > 0 OR a.platform_pending > 0 OR a.fee_deferred > 0)
                   AND (NOT a.hold_until_delivered OR a.delivered_at IS NOT NULL)
                   AND (CAST(:merchant AS uuid) IS NULL OR a.merchant_id = CAST(:merchant AS uuid))
                   AND (CAST(:checkout AS uuid) IS NULL OR a.checkout_id = CAST(:checkout AS uuid))
-                ORDER BY a.merchant_id, a.checkout_id, a.line
+                  AND (:force OR eligibility.due_at <= now())
+                ORDER BY a.merchant_id, eligibility.due_at, a.checkout_id, a.line
                 LIMIT 500
                 FOR UPDATE OF a SKIP LOCKED""")
-                .param("merchant", onlyMerchant).param("checkout", onlyCheckout)
-                .query((rs, i) -> new Candidate(rs.getObject(1, UUID.class), rs.getInt(2), rs.getObject(3, UUID.class),
-                        rs.getObject(4, UUID.class), rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getBoolean(8),
-                        rs.getObject(9, OffsetDateTime.class), rs.getObject(10, OffsetDateTime.class),
-                        rs.getObject(11, OffsetDateTime.class), rs.getObject(12, OffsetDateTime.class),
-                        rs.getString(13) != null ? rs.getString(13).trim() : Ledger.GHS))
+                .param("merchant", onlyMerchant).param("checkout", onlyCheckout).param("force", force)
+                .param("defaultHours", config.defaultSettlementDelayHours())
+                .query((rs, i) -> new Due(rs.getObject(1, UUID.class), rs.getInt(2), rs.getObject(3, UUID.class),
+                        rs.getObject(4, UUID.class), rs.getLong(5), rs.getLong(6), rs.getLong(7),
+                        rs.getString(8) != null ? rs.getString(8).trim() : Ledger.GHS))
                 .list();
-        // Each seller's settlement delay comes from the merchant module.
-        Map<UUID, Integer> delays = new HashMap<>();
-        List<Due> due = new ArrayList<>();
-        for (Candidate x : candidates) {
-            int hours = delays.computeIfAbsent(x.merchant(),
-                    m -> merchants.find(m).map(MerchantAccess.Merchant::settlementDelayHours)
-                            .orElseGet(config::defaultSettlementDelayHours));
-            boolean isDue;
-            if (x.held()) {
-                boolean delivered = x.deliveredAt() != null && (force || !x.deliveredAt().plusHours(hours).isAfter(x.now()));
-                isDue = delivered;
-            } else {
-                isDue = force || !x.paidAt().plusHours(hours).isAfter(x.now());
-            }
-            if (isDue) {
-                due.add(new Due(x.checkout(), x.line(), x.merchant(), x.collector(), x.pending(), x.platform(), x.fee(), x.currency()));
-            }
-        }
         if (due.isEmpty()) return List.of();
         // Seller nets go to the seller's batch, marketplace shares to the marketplace's batch, grouped by currency.
         record BatchKey(UUID merchant, String currency) {}

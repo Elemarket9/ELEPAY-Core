@@ -43,6 +43,47 @@ class ReconciliationServiceTest extends PostgresTestBase {
     }
 
     @Test
+    void exactMatchUsesTheSameCurrencyNormalizationAsImport() {
+        String reference = seedExactRailMatch();
+        var response = api.call("POST", "/v1/ops/reconciliation/statements", opsToken, null, Map.of(
+                "rail", "mtn", "filename", reference + ".csv",
+                "lines", List.of(Map.of("externalReference", reference, "currency", " ghs ", "amountPesewas", 5000, "feePesewas", 0))));
+        assertThat(response.status()).as("%s", response.body()).isEqualTo(200);
+        assertThat(response.body().get("matchedExact").asInt()).isEqualTo(1);
+        assertThat(response.body().get("unmatched").asInt()).isZero();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {2, 101})
+    void duplicateExactMatchesRollBackTheWholeStatement(int lineCount) {
+        String ref = seedExactRailMatch();
+        var lines = new java.util.ArrayList<>(List.of(
+                Map.of("externalReference", ref, "currency", "GHS", "amountPesewas", 5000, "feePesewas", 0),
+                Map.of("externalReference", ref + "-external", "currency", "GHS", "amountPesewas", 5000, "feePesewas", 0)));
+        for (int i = 2; i < lineCount; i++) {
+            lines.add(Map.of("externalReference", ref + "-unmatched-" + i, "currency", "GHS", "amountPesewas", 5000, "feePesewas", 0));
+        }
+        String filename = ref + ".csv";
+        var response = api.call("POST", "/v1/ops/reconciliation/statements", opsToken, null, Map.of(
+                "rail", "mtn", "filename", filename, "lines", lines));
+        assertThat(response.status()).as("%s", response.body()).isEqualTo(409);
+        assertThat(response.body().get("code").asString()).isEqualTo("duplicate_statement_match");
+        assertThat(db.sql("SELECT count(*) FROM statement_upload WHERE filename = :f")
+                .param("f", filename).query(Long.class).single()).isZero();
+    }
+
+    private String seedExactRailMatch() {
+        String ref = "test-recon-" + UUID.randomUUID();
+        db.sql("""
+                INSERT INTO rail_transaction (id, rail, direction, reference, rail_reference, purpose, purpose_id,
+                                              currency, amount, status)
+                VALUES (:id, 'mtn', 'charge', :ref, :external, 'settlement', :pid, 'GHS', 5000, 'succeeded')
+                """).param("id", UUID.randomUUID()).param("ref", ref).param("external", ref + "-external")
+                .param("pid", UUID.randomUUID()).update();
+        return ref;
+    }
+
+    @Test
     @DisplayName("Algorithm 052: Fuzzy Statement Matching requires refMatch AND amountMatch AND timeMatch")
     void testFuzzyStatementMatchingBooleanLogic() {
         UUID txId = UUID.randomUUID();

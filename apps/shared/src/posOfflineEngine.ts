@@ -82,7 +82,6 @@ export interface PosOfflineState {
 }
 
 const MAX_HISTORY = 50;
-const MAX_FAILED = 50;
 
 export function emptyPosOfflineState(): PosOfflineState {
   return {
@@ -302,7 +301,7 @@ export function posSettleOfflineOrder(
   }
 
   if (result === null) {
-    const failed = [...state.failed, target].slice(-MAX_FAILED);
+    const failed = [...state.failed, target];
     return {
       ...state,
       queue,
@@ -353,6 +352,7 @@ export async function replayOfflineQueue(
   sendFn: (payload: OfflineOrderPayload) => Promise<PosOfflineSyncResult>,
   onStateChange?: (next: PosOfflineState) => void,
   nowFn: () => number = () => Date.now(),
+  commit?: (apply: (latest: PosOfflineState) => PosOfflineState) => Promise<void>,
 ): Promise<{
   state: PosOfflineState;
   synced: number;
@@ -366,24 +366,33 @@ export async function replayOfflineQueue(
   while (current.queue.length > 0) {
     const entry = current.queue[0];
     const key = entry.payload.idempotencyKey;
+    let result: PosOfflineSyncResult | null = null;
+    let failedMessage: string | null = null;
+    let stoppedByError: unknown | null = null;
     try {
-      const result = await sendFn(entry.payload);
-      current = posSettleOfflineOrder(current, key, result, nowFn());
-      synced += 1;
-      onStateChange?.(current);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (isPermanentSyncRejection(err)) {
-        current = posMarkQueueAttemptError(current, key, message);
-        current = posSettleOfflineOrder(current, key, null, nowFn());
-        failed += 1;
-        onStateChange?.(current);
-      } else {
-        current = posMarkQueueAttemptError(current, key, message);
-        onStateChange?.(current);
-        return { state: current, synced, failed, stoppedByError: err };
+      result = await sendFn(entry.payload);
+      if (result.status === "REJECTED") {
+        failedMessage = result.message || "Server rejected the offline sale.";
+        result = null;
       }
+    } catch (err) {
+      failedMessage = err instanceof Error ? err.message : String(err);
+      if (!isPermanentSyncRejection(err)) stoppedByError = err;
     }
+
+    const now = nowFn();
+    const apply = (latest: PosOfflineState) => {
+      const attempted = failedMessage === null ? latest : posMarkQueueAttemptError(latest, key, failedMessage);
+      return stoppedByError === null ? posSettleOfflineOrder(attempted, key, result, now) : attempted;
+    };
+    // The register applies this single-order transition to its latest durable state.
+    // A persistence failure is not a server rejection and must stop the replay.
+    await commit?.(apply);
+    current = apply(current);
+    onStateChange?.(current);
+    if (stoppedByError !== null) return { state: current, synced, failed, stoppedByError };
+    if (result === null) failed += 1;
+    else synced += 1;
   }
 
   return { state: current, synced, failed, stoppedByError: null };

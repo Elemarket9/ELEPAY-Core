@@ -272,6 +272,14 @@ class MarketplaceCommissionIT extends PostgresTestBase {
         assertThat(db.sql("""
                 SELECT r.status FROM refund r JOIN checkout c ON c.id = r.checkout_id WHERE c.reference = :r""")
                 .param("r", ref).query(String.class).single()).isEqualTo("completed");
+        callback(refundRail, "succeeded", 20000L);
+        var recipients = db.sql("""
+                SELECT e.merchant_ids FROM outbox_event e
+                JOIN refund r ON e.aggregate_id = r.reference JOIN checkout c ON c.id = r.checkout_id
+                WHERE c.reference = :ref AND e.event_type = 'refund.completed'
+                  AND e.payload->'data'->>'checkout' = :ref AND e.payload->'data'->>'amount' = '20000'
+                """).param("ref", ref).query((rs, n) -> (UUID[]) rs.getArray(1).getArray()).single();
+        assertThat(recipients).containsExactlyInAnyOrder(sellerB, marketplace);
         assertThat(ledger.balance(Ledger.REFUNDS_IN_FLIGHT)).isEqualTo(inFlight0);
         assertThat(bal(marketplace, "pending")).isZero();
         assertThat(ledger.integrity().ok()).isTrue();

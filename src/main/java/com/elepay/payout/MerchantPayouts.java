@@ -250,16 +250,14 @@ public class MerchantPayouts {
     @GetMapping({"/payouts/{reference}", "/withdrawals/{reference}"})
     public Payouts.Payout one(@PathVariable UUID merchantId, @PathVariable String reference) {
         access.require(merchantId, FINANCE_VIEW);
-        return payouts.forOwner("merchant", merchantId, 500).stream().filter(p -> p.reference().equals(reference))
-                .findFirst().orElseThrow(() -> ApiException.notFound("Payout not found"));
+        return payouts.forOwnerByReference("merchant", merchantId, reference)
+                .orElseThrow(() -> ApiException.notFound("Payout not found"));
     }
 
     @GetMapping("/withdrawals")
     public List<Payouts.Payout> withdrawals(@PathVariable UUID merchantId) {
         access.require(merchantId, FINANCE_VIEW);
-        return payouts.forOwner("merchant", merchantId, 500).stream()
-                .filter(p -> p.clientReference() != null && (p.clientReference().startsWith("withdrawal-")
-                        || p.clientReference().startsWith("auto-withdrawal-"))).toList();
+        return payouts.withdrawalsForOwner("merchant", merchantId);
     }
 
     private MerchantAccess.Access requireWithdrawOrPayout(UUID merchantId) {

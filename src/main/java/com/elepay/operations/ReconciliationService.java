@@ -203,6 +203,7 @@ public class ReconciliationService {
         int matchedFuzzy = 0;
         int unmatched = 0;
         int feeDiscrepancies = 0;
+        Set<UUID> exactRailMatches = new HashSet<>();
 
         for (StatementLineInput line : request.lines()) {
             UUID lineId = UUID.randomUUID();
@@ -218,7 +219,7 @@ public class ReconciliationService {
                     .param("desc", line.rawDescription()).update();
 
             // 1. Algorithm 049: Exact 4-way matching
-            boolean matched = tryExact4WayMatch(lineId, request.rail(), line);
+            boolean matched = tryExact4WayMatch(lineId, request.rail(), line, exactRailMatches);
             if (matched) {
                 matchedExact++;
             } else {
@@ -332,6 +333,7 @@ public class ReconciliationService {
         OffsetDateTime now = OffsetDateTime.now();
         List<BulkLineEntry> entries = new ArrayList<>(lines.size());
         List<BulkLineEntry> matchedEntries = new ArrayList<>(lines.size());
+        Set<UUID> exactRailMatches = new HashSet<>();
         List<BulkLineEntry> fuzzyMatchedEntries = new ArrayList<>();
         List<BulkLineEntry> pendingUnmatched = new ArrayList<>();
         List<OpsQueue.BatchEntry> opsRaises = new ArrayList<>();
@@ -365,6 +367,7 @@ public class ReconciliationService {
             }
 
             if (matchedRow != null) {
+                requireUniqueExactMatch(exactRailMatches, matchedRow.id(), matchedRow.reference());
                 matchedExact++;
                 BulkLineEntry entry = new BulkLineEntry(lineId, line, cur, txTime, "MATCHED", matchedRow.reference());
                 entries.add(entry);
@@ -845,16 +848,24 @@ public class ReconciliationService {
         for (StatementLineInput l : request.lines()) {
             sb.append(l.externalReference()).append('|')
               .append(l.amountPesewas()).append('|')
-              .append(l.currency() != null ? l.currency().toUpperCase() : Ledger.GHS).append('|')
+              .append(normalizeCurrency(l.currency())).append('|')
               .append(l.feePesewas()).append('|')
               .append(l.transactionTime()).append('\n');
         }
         return Idempotency.sha256(sb.toString());
     }
 
-    private boolean tryExact4WayMatch(UUID lineId, String rail, StatementLineInput line) {
+    private static void requireUniqueExactMatch(Set<UUID> exactRailMatches, UUID railTxId, String reference) {
+        if (!exactRailMatches.add(railTxId)) {
+            // Reject the import atomically rather than creating a second match or a duplicate suspense posting.
+            throw ApiException.conflict("duplicate_statement_match",
+                    "Multiple statement lines match rail payment " + reference + ". Review the statement and re-upload.");
+        }
+    }
+
+    private boolean tryExact4WayMatch(UUID lineId, String rail, StatementLineInput line, Set<UUID> exactRailMatches) {
         if (line.externalReference() == null || line.externalReference().isBlank()) return false;
-        String cur = line.currency() != null ? line.currency().toUpperCase() : Ledger.GHS;
+        String cur = normalizeCurrency(line.currency());
 
         // Query rail_transaction for exact reference and currency match
         var txOpt = db.sql("""
@@ -885,7 +896,7 @@ public class ReconciliationService {
         boolean commercialExists = checkCommercialRecordExists(purpose, purposeId, txId);
         if (!commercialExists) return false;
 
-        // Exact match confirmed!
+        requireUniqueExactMatch(exactRailMatches, txId, reference);
         UUID matchId = UUID.randomUUID();
         db.sql("""
                 INSERT INTO reconciliation_match (id, statement_line_id, internal_reference, match_type, confidence, matched_at)
@@ -962,7 +973,7 @@ public class ReconciliationService {
     private boolean tryFuzzyMatch(UUID lineId, String rail, StatementLineInput line) {
         if (line.externalReference() == null || line.externalReference().isBlank()) return false;
         String ref = line.externalReference().trim();
-        String cur = line.currency() != null ? line.currency().toUpperCase() : Ledger.GHS;
+        String cur = normalizeCurrency(line.currency());
         OffsetDateTime txTime = line.transactionTime() != null ? line.transactionTime() : OffsetDateTime.now();
 
         // Check for prefix/suffix match within +/- 24h window and currency match
