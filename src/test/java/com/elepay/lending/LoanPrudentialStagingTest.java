@@ -17,6 +17,8 @@ class LoanPrudentialStagingTest extends PostgresTestBase {
 
     @Autowired
     private LoanProductService productService;
+    @Autowired
+    private com.elepay.ledger.Ledger ledger;
 
     @Test
     @DisplayName("Evaluate portfolio prudential staging across performing and non-performing loans")
@@ -45,8 +47,12 @@ class LoanPrudentialStagingTest extends PostgresTestBase {
         assertThat(report1.totalExposurePesewas()).isGreaterThanOrEqualTo(0L);
         assertThat(report1.totalImpairmentRequiredPesewas()).isGreaterThanOrEqualTo(0L);
 
-        // Multiple ECL runs on the same date do not collide due to unique idempotency key
+        // Reassessment targets the required reserve, not an additional full provision.
+        assertThat(ledger.balance(LoanPrudentialStagingService.IMPAIRMENT_RESERVE))
+                .isEqualTo(report1.totalImpairmentRequiredPesewas());
         var report2 = stagingService.evaluatePortfolioAndPostImpairment(LocalDate.now());
         assertThat(report2).isNotNull();
+        assertThat(ledger.balance(LoanPrudentialStagingService.IMPAIRMENT_RESERVE))
+                .isEqualTo(report2.totalImpairmentRequiredPesewas());
     }
 }
