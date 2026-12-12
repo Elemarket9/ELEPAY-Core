@@ -94,45 +94,70 @@ class CheckoutReserveService {
     @Transactional
     List<SettlementBatch> settleDue(boolean force, UUID onlyMerchant, UUID onlyCheckout) {
         record Due(UUID checkout, int line, UUID merchant, UUID collector, long pending, long platform, long fee, String currency) {}
-        record Candidate(UUID checkout, int line, UUID merchant, UUID collector, long pending, long platform, long fee,
-                         boolean held, OffsetDateTime deliveredAt, OffsetDateTime paidAt, OffsetDateTime deadline,
-                         OffsetDateTime now, String currency) {}
-        List<Candidate> candidates = db.sql("""
-                SELECT a.checkout_id, a.line, a.merchant_id, c.collector_id, a.pending_amount, a.platform_pending,
-                       a.fee_deferred, a.hold_until_delivered, a.delivered_at, c.paid_at, c.delivery_deadline, now(),
-                       c.currency
-                FROM checkout_allocation a JOIN checkout c ON c.id = a.checkout_id
-                WHERE c.status = 'paid' AND (a.pending_amount > 0 OR a.platform_pending > 0 OR a.fee_deferred > 0)
-                  AND (NOT a.hold_until_delivered OR a.delivered_at IS NOT NULL)
-                  AND (CAST(:merchant AS uuid) IS NULL OR a.merchant_id = CAST(:merchant AS uuid))
-                  AND (CAST(:checkout AS uuid) IS NULL OR a.checkout_id = CAST(:checkout AS uuid))
-                ORDER BY a.merchant_id, a.checkout_id, a.line
-                LIMIT 500
-                FOR UPDATE OF a SKIP LOCKED""")
-                .param("merchant", onlyMerchant).param("checkout", onlyCheckout)
-                .query((rs, i) -> new Candidate(rs.getObject(1, UUID.class), rs.getInt(2), rs.getObject(3, UUID.class),
-                        rs.getObject(4, UUID.class), rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getBoolean(8),
-                        rs.getObject(9, OffsetDateTime.class), rs.getObject(10, OffsetDateTime.class),
-                        rs.getObject(11, OffsetDateTime.class), rs.getObject(12, OffsetDateTime.class),
-                        rs.getString(13) != null ? rs.getString(13).trim() : Ledger.GHS))
-                .list();
-        // Each seller's settlement delay comes from the merchant module.
+        record Candidate(UUID merchant, UUID checkout, int line) {}
+        final int batchSize = 500;
+        List<Due> due = new ArrayList<>(batchSize);
         Map<UUID, Integer> delays = new HashMap<>();
-        List<Due> due = new ArrayList<>();
-        for (Candidate x : candidates) {
-            int hours = delays.computeIfAbsent(x.merchant(),
-                    m -> merchants.find(m).map(MerchantAccess.Merchant::settlementDelayHours)
-                            .orElseGet(config::defaultSettlementDelayHours));
-            boolean isDue;
-            if (x.held()) {
-                boolean delivered = x.deliveredAt() != null && (force || !x.deliveredAt().plusHours(hours).isAfter(x.now()));
-                isDue = delivered;
-            } else {
-                isDue = force || !x.paidAt().plusHours(hours).isAfter(x.now());
+        Candidate cursor = null;
+        // Advance past future rows without locking them. Checkout owns allocation reads;
+        // the merchant module supplies seller delay policy through its public API.
+        while (due.size() < batchSize) {
+            List<Candidate> candidates = db.sql("""
+                    SELECT a.merchant_id, a.checkout_id, a.line
+                    FROM checkout_allocation a JOIN checkout c ON c.id = a.checkout_id
+                    WHERE c.status = 'paid' AND (a.pending_amount > 0 OR a.platform_pending > 0 OR a.fee_deferred > 0)
+                      AND (NOT a.hold_until_delivered OR a.delivered_at IS NOT NULL)
+                      AND (CAST(:merchant AS uuid) IS NULL OR a.merchant_id = CAST(:merchant AS uuid))
+                      AND (CAST(:checkout AS uuid) IS NULL OR a.checkout_id = CAST(:checkout AS uuid))
+                      AND (CAST(:afterMerchant AS uuid) IS NULL
+                           OR (a.merchant_id, a.checkout_id, a.line) >
+                              (CAST(:afterMerchant AS uuid), CAST(:afterCheckout AS uuid), :afterLine))
+                    ORDER BY a.merchant_id, a.checkout_id, a.line
+                    LIMIT :pageSize""")
+                    .param("merchant", onlyMerchant).param("checkout", onlyCheckout)
+                    .param("afterMerchant", cursor == null ? null : cursor.merchant())
+                    .param("afterCheckout", cursor == null ? null : cursor.checkout())
+                    .param("afterLine", cursor == null ? 0 : cursor.line())
+                    .param("pageSize", batchSize)
+                    .query((rs, i) -> new Candidate(rs.getObject(1, UUID.class),
+                            rs.getObject(2, UUID.class), rs.getInt(3))).list();
+            if (candidates.isEmpty()) break;
+
+            UUID[] checkouts = new UUID[candidates.size()];
+            Integer[] lines = new Integer[candidates.size()];
+            Integer[] hours = new Integer[candidates.size()];
+            for (int i = 0; i < candidates.size(); i++) {
+                Candidate x = candidates.get(i);
+                checkouts[i] = x.checkout();
+                lines[i] = x.line();
+                hours[i] = force ? 0 : delays.computeIfAbsent(x.merchant(), id -> merchants.find(id)
+                        .map(MerchantAccess.Merchant::settlementDelayHours)
+                        .orElseGet(config::defaultSettlementDelayHours));
             }
-            if (isDue) {
-                due.add(new Due(x.checkout(), x.line(), x.merchant(), x.collector(), x.pending(), x.platform(), x.fee(), x.currency()));
-            }
+            // Recheck eligibility when locking. A concurrent refund or settlement can
+            // change an allocation between the cursor read and this statement.
+            due.addAll(db.sql("""
+                    SELECT a.checkout_id, a.line, a.merchant_id, c.collector_id, a.pending_amount,
+                           a.platform_pending, a.fee_deferred, c.currency
+                    FROM unnest(CAST(:checkouts AS uuid[]), CAST(:lines AS integer[]), CAST(:hours AS integer[]))
+                           AS candidate(checkout_id, line, delay_hours)
+                    JOIN checkout_allocation a ON a.checkout_id = candidate.checkout_id AND a.line = candidate.line
+                    JOIN checkout c ON c.id = a.checkout_id
+                    WHERE c.status = 'paid' AND (a.pending_amount > 0 OR a.platform_pending > 0 OR a.fee_deferred > 0)
+                      AND (NOT a.hold_until_delivered OR a.delivered_at IS NOT NULL)
+                      AND (:force OR (CASE WHEN a.hold_until_delivered THEN a.delivered_at ELSE c.paid_at END)
+                                     + make_interval(hours => candidate.delay_hours) <= now())
+                    ORDER BY a.merchant_id, a.checkout_id, a.line
+                    LIMIT :remaining
+                    FOR UPDATE OF a SKIP LOCKED""")
+                    .param("checkouts", checkouts).param("lines", lines).param("hours", hours)
+                    .param("force", force).param("remaining", batchSize - due.size())
+                    .query((rs, i) -> new Due(rs.getObject(1, UUID.class), rs.getInt(2), rs.getObject(3, UUID.class),
+                            rs.getObject(4, UUID.class), rs.getLong(5), rs.getLong(6), rs.getLong(7),
+                            rs.getString(8) != null ? rs.getString(8).trim() : Ledger.GHS))
+                    .list());
+            if (candidates.size() < batchSize) break;
+            cursor = candidates.getLast();
         }
         if (due.isEmpty()) return List.of();
         // Seller nets go to the seller's batch, marketplace shares to the marketplace's batch, grouped by currency.

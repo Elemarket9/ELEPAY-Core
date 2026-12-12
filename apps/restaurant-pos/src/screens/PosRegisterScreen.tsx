@@ -48,6 +48,7 @@ import {
   PosTerminal,
   radius,
   replayOfflineQueue,
+  posRetryFailedOrder,
   spacing,
   TenderType,
 } from "@elepay/mobile-core";
@@ -90,9 +91,14 @@ export function PosRegisterScreen({
 
   const [offlineState, setOfflineState] = useState<PosOfflineState>(emptyPosOfflineState);
   const offlineStateRef = useRef<PosOfflineState>(offlineState);
+  const storageWrites = useRef<Promise<unknown>>(Promise.resolve());
+  const activeStorageKey = useRef<string | null>(null);
+  const cashSaveInFlight = useRef(false);
+  const [savingOfflineCash, setSavingOfflineCash] = useState(false);
   const [hydratedKey, setHydratedKey] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [showOfflineFailures, setShowOfflineFailures] = useState(false);
   const kickSyncRef = useRef<(() => void) | null>(null);
 
   const [catalog, setCatalog] = useState<CatalogRow[]>([]);
@@ -148,11 +154,19 @@ export function PosRegisterScreen({
   const [notice, setNotice] = useState<string | null>(null);
 
   const updateOffline = useCallback(
-    (fn: (s: PosOfflineState) => PosOfflineState) => {
-      const next = fn(offlineStateRef.current);
-      offlineStateRef.current = next;
-      setOfflineState(next);
-      void AsyncStorage.setItem(storageKey, JSON.stringify(next)).catch(() => {});
+    (fn: (s: PosOfflineState) => PosOfflineState): Promise<void> => {
+      const write = storageWrites.current.then(async () => {
+        if (activeStorageKey.current !== storageKey) throw new Error("Offline storage is not ready.");
+        const next = fn(offlineStateRef.current);
+        await AsyncStorage.setItem(storageKey, JSON.stringify(next));
+        if (activeStorageKey.current === storageKey) {
+          offlineStateRef.current = next;
+          setOfflineState(next);
+        }
+      });
+      // Keep subsequent writes usable, but return the original failure to the caller.
+      storageWrites.current = write.catch(() => {});
+      return write;
     },
     [storageKey],
   );
@@ -164,8 +178,9 @@ export function PosRegisterScreen({
     offlineStateRef.current = empty;
     setOfflineState(empty);
     setHydratedKey(null);
+    activeStorageKey.current = null;
 
-    AsyncStorage.getItem(storageKey)
+    storageWrites.current.then(() => AsyncStorage.getItem(storageKey))
       .then((raw) => {
         if (cancelled) return;
         if (raw) {
@@ -181,14 +196,16 @@ export function PosRegisterScreen({
             );
           }
         }
+        activeStorageKey.current = storageKey;
+        setHydratedKey(storageKey);
       })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setHydratedKey(storageKey);
+      .catch(() => {
+        if (!cancelled) setError("Could not load saved offline sales. Reopen the register before taking offline cash.");
       });
 
     return () => {
       cancelled = true;
+      activeStorageKey.current = null;
     };
   }, [storageKey]);
 
@@ -217,7 +234,8 @@ export function PosRegisterScreen({
       setTables(tbls);
       setTerminals(terms);
       setSelectedTerminal((prev) => (prev && terms.some((t) => t.id === prev.id) ? prev : (terms[0] ?? null)));
-      updateOffline((s) => posCacheBootstrap(s, { catalog: cat, tables: tbls, terminals: terms }));
+      void updateOffline((s) => posCacheBootstrap(s, { catalog: cat, tables: tbls, terminals: terms }))
+        .catch(() => setError("Could not save the offline register cache."));
       setError(null);
     } catch (e) {
       if (isFeatureNotEnabled(e)) {
@@ -258,12 +276,6 @@ export function PosRegisterScreen({
     let failures = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
-    const persist = (next: PosOfflineState) => {
-      offlineStateRef.current = next;
-      setOfflineState(next);
-      void AsyncStorage.setItem(storageKey, JSON.stringify(next)).catch(() => {});
-    };
-
     const runSync = async () => {
       if (stopped || inFlight) return;
       if (timer) {
@@ -281,7 +293,12 @@ export function PosRegisterScreen({
           const res = await replayOfflineQueue(
             offlineStateRef.current,
             (payload) => client.call<PosOfflineSyncResult>("/v1/pos/sync", { body: payload }),
-            persist,
+            undefined,
+            Date.now,
+            async (apply) => {
+              if (stopped) throw new Error("Offline sync session closed.");
+              await updateOffline(apply);
+            },
           );
           if (stopped) return;
           if (res.stoppedByError) {
@@ -310,7 +327,7 @@ export function PosRegisterScreen({
           failures = 0;
           setOnline(true);
           setCatalog(cat);
-          persist(posCacheBootstrap(offlineStateRef.current, { catalog: cat }));
+          await updateOffline((current) => posCacheBootstrap(current, { catalog: cat }));
           setNotice("Back online — catalog refreshed.");
         }
       } catch (e) {
@@ -348,7 +365,7 @@ export function PosRegisterScreen({
       kickSyncRef.current = null;
       if (timer) clearTimeout(timer);
     };
-  }, [hydratedKey, storageKey, client, merchant.id, online, loadAll]);
+  }, [hydratedKey, storageKey, client, merchant.id, online, loadAll, updateOffline]);
 
   useEffect(() => {
     if (!selectedTerminal || !online) {
@@ -794,7 +811,12 @@ export function PosRegisterScreen({
     setShowTenderModal(true);
   }
 
-  function confirmOfflineCashCheckout() {
+  async function confirmOfflineCashCheckout() {
+    if (cashSaveInFlight.current) return;
+    if (hydratedKey !== storageKey) {
+      setOfflineCashError("Saved offline sales are not ready. Reopen the register.");
+      return;
+    }
     if (!selectedTerminal) {
       setOfflineCashError("No cached terminal selected.");
       return;
@@ -804,36 +826,43 @@ export function PosRegisterScreen({
       setOfflineCashError(`Cash tendered must be at least ${formatMoney(total)}.`);
       return;
     }
+    cashSaveInFlight.current = true;
+    setSavingOfflineCash(true);
     try {
       const txId = newKey();
       const idemKey = newKey();
-      const result = posEnqueueOfflineCashOrder(offlineStateRef.current, {
-        offlineTxId: txId,
-        idempotencyKey: idemKey,
-        merchantId: merchant.id,
-        branchId: selectedTerminal.branchId ?? null,
-        terminalId: selectedTerminal.id,
-        cashierId: cashier?.id ?? null,
-        lines: cart,
-        discountPesewas: effectiveDiscount,
-        taxPesewas: tax,
-        cashReceivedPesewas: received,
-      });
-      updateOffline(() => result.state);
       const itemCount = cart.reduce((sum, l) => sum + l.qty, 0);
-      setShowOfflineCashModal(false);
-      setOfflineReceipt({
-        offlineTxId: txId,
-        totalPesewas: result.queued.payload.totalPesewas,
-        cashReceivedPesewas: received,
-        changePesewas: result.changePesewas,
-        itemCount,
+      const saved = { totalPesewas: 0, changePesewas: 0 };
+      await updateOffline((current) => {
+        const result = posEnqueueOfflineCashOrder(current, {
+          offlineTxId: txId,
+          idempotencyKey: idemKey,
+          merchantId: merchant.id,
+          branchId: selectedTerminal.branchId ?? null,
+          terminalId: selectedTerminal.id,
+          cashierId: cashier?.id ?? null,
+          lines: cart,
+          discountPesewas: effectiveDiscount,
+          taxPesewas: tax,
+          cashReceivedPesewas: received,
+        });
+        saved.totalPesewas = result.queued.payload.totalPesewas;
+        saved.changePesewas = result.changePesewas;
+        return result.state;
       });
+      if (activeStorageKey.current !== storageKey) return;
+      setShowOfflineCashModal(false);
+      setOfflineReceipt({ offlineTxId: txId, ...saved, cashReceivedPesewas: received, itemCount });
       resetRegister();
       setNotice("Offline cash order queued. It will sync automatically when back online.");
       kickSyncRef.current?.();
     } catch (e) {
-      setOfflineCashError(e instanceof Error ? e.message : String(e));
+      if (activeStorageKey.current === storageKey) {
+        setOfflineCashError(e instanceof Error ? `Sale not saved: ${e.message}` : "Could not save the cash sale.");
+      }
+    } finally {
+      cashSaveInFlight.current = false;
+      setSavingOfflineCash(false);
     }
   }
 
@@ -1221,6 +1250,11 @@ export function PosRegisterScreen({
         </View>
       </View>
 
+      {offlineState.failed.length > 0 && (
+        <Pressable style={styles.errorBanner} onPress={() => setShowOfflineFailures(true)}>
+          <Text style={styles.errorText}>{offlineState.failed.length} offline sale(s) need review</Text>
+        </Pressable>
+      )}
       {error && (
         <View style={styles.errorBanner}>
           <Text style={styles.errorText}>{error}</Text>
@@ -1362,7 +1396,7 @@ export function PosRegisterScreen({
         visible={showOfflineCashModal}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowOfflineCashModal(false)}
+        onRequestClose={() => { if (!cashSaveInFlight.current) setShowOfflineCashModal(false); }}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.receiptModal}>
@@ -1433,14 +1467,47 @@ export function PosRegisterScreen({
             <View style={styles.actionRow}>
               <Pressable
                 style={[styles.secondaryBtn, { flex: 1 }]}
+                disabled={savingOfflineCash}
                 onPress={() => setShowOfflineCashModal(false)}
               >
                 <Text style={styles.secondaryBtnText}>Cancel</Text>
               </Pressable>
-              <Pressable style={[styles.chargeBtn, { flex: 1.4 }]} onPress={confirmOfflineCashCheckout}>
-                <Text style={styles.chargeBtnText}>Queue Cash Sale</Text>
+              <Pressable style={[styles.chargeBtn, { flex: 1.4 }]} disabled={savingOfflineCash} onPress={() => void confirmOfflineCashCheckout()}>
+                <Text style={styles.chargeBtnText}>{savingOfflineCash ? "Saving…" : "Queue Cash Sale"}</Text>
               </Pressable>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showOfflineFailures} transparent onRequestClose={() => setShowOfflineFailures(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.receiptModal}>
+            <Text style={styles.sectionTitle}>Offline sales needing review</Text>
+            <ScrollView style={{ maxHeight: 320 }}>
+              {offlineState.failed.map(({ payload, lastError }) => (
+                <View key={payload.idempotencyKey} style={{ marginBottom: 12 }}>
+                  <Text style={styles.mutedText}>{formatMoney(payload.totalPesewas)} · {payload.offlineTxId}</Text>
+                  <Text style={styles.errorText}>{lastError ?? "Sync failed"}</Text>
+                  <Pressable style={styles.smallBtn} onPress={() => {
+                    void updateOffline((current) => posRetryFailedOrder(current, payload.idempotencyKey))
+                      .then(() => {
+                        if (activeStorageKey.current === storageKey) kickSyncRef.current?.();
+                      })
+                      .catch(() => {
+                        setShowOfflineFailures(false);
+                        setError("Could not queue the retry. The sale remains saved for review.");
+                      });
+                  }}>
+                    <Text style={styles.smallBtnText}>Retry sync</Text>
+                  </Pressable>
+                </View>
+              ))}
+              {offlineState.failed.length === 0 && <Text style={styles.mutedText}>No failed sales to review.</Text>}
+            </ScrollView>
+            <Pressable style={styles.secondaryBtn} onPress={() => setShowOfflineFailures(false)}>
+              <Text style={styles.secondaryBtnText}>Done</Text>
+            </Pressable>
           </View>
         </View>
       </Modal>

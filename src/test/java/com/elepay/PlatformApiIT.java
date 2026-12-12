@@ -14,6 +14,7 @@ import tools.jackson.databind.JsonNode;
 class PlatformApiIT extends PostgresTestBase {
     @LocalServerPort int port;
     @Autowired Ledger ledger;
+    @Autowired org.springframework.jdbc.core.simple.JdbcClient db;
 
     TestApi api;
     String ops, mpOwner, sellerOwner;
@@ -135,6 +136,17 @@ class PlatformApiIT extends PostgresTestBase {
         api.call("POST", "/v1/ops/rails/recover", ops, null, null);
         assertThat(withKey("GET", path + "/" + withdrawal, withdrawKey, null, null).body().get("status").asString())
                 .isEqualTo("succeeded");
+        assertThat(withKey("GET", path, withdrawKey, null, null).body()).hasSize(1);
+
+        // Newer non-withdrawal payouts must not hide the old withdrawal from either read endpoint.
+        db.sql("""
+                INSERT INTO payout (id, reference, client_reference, owner_type, owner_id, destination,
+                                    amount, rail, status, requested_by, created_at)
+                SELECT gen_random_uuid(), p.reference || '-other-' || n, 'vendor-' || n, p.owner_type, p.owner_id,
+                       p.destination, p.amount, p.rail, 'rejected', 'test', p.created_at + interval '1 second'
+                FROM payout p CROSS JOIN generate_series(1, 500) AS n WHERE p.reference = :ref
+                """).param("ref", withdrawal).update();
+        assertThat(withKey("GET", path + "/" + withdrawal, withdrawKey, null, null).status()).isEqualTo(200);
         assertThat(withKey("GET", path, withdrawKey, null, null).body()).hasSize(1);
 
         // A platform key acts for the seller only with delegated withdrawal permission.

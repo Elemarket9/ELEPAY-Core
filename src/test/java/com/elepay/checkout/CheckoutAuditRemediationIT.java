@@ -97,6 +97,45 @@ class CheckoutAuditRemediationIT extends PostgresTestBase {
     }
 
     @Test
+    void dueSettlementIsNotHiddenByFiveHundredFutureAllocations() {
+        db.sql("UPDATE merchant SET settlement_delay_hours = 24 WHERE id = :seller")
+                .param("seller", seller).update();
+        String ready = createPaidReserveCheckout(5_000L, 0);
+        UUID blocker = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        db.sql("UPDATE checkout SET paid_at = now() - interval '2 days' WHERE reference = :ref")
+                .param("ref", ready).update();
+        db.sql("""
+                INSERT INTO checkout (id, reference, collector_id, status, subtotal, expires_at, paid_at, created_by)
+                VALUES (:id, :reference, :collector, 'paid', 500, now() + interval '1 day', now(), 'test')
+                """).param("id", blocker).param("reference", "future-" + seller)
+                .param("collector", marketplace).update();
+        try {
+            db.sql("""
+                    INSERT INTO checkout_allocation (checkout_id, line, merchant_id, kind, amount, merchant_fee, pending_amount)
+                    SELECT :id, n, :seller, 'sale', 1, 0, 1 FROM generate_series(1, 500) AS n
+                    """).param("id", blocker).param("seller", seller).update();
+
+            var delivered = api.call("POST", "/v1/merchants/" + marketplace + "/checkouts/" + ready + "/deliveries",
+                    mpOwner, null, Map.of("lines", List.of(0)));
+            assertThat(delivered.status()).as("%s", delivered.body()).isEqualTo(200);
+            db.sql("""
+                    UPDATE checkout_allocation SET delivered_at = now() - interval '2 days'
+                    WHERE checkout_id = (SELECT id FROM checkout WHERE reference = :ref)
+                    """).param("ref", ready).update();
+            assertThat(checkoutService.settleDue(false, seller)).hasSize(1);
+            assertThat(db.sql("""
+                    SELECT a.pending_amount FROM checkout_allocation a JOIN checkout c ON c.id = a.checkout_id
+                    WHERE c.reference = :ref
+                    """).param("ref", ready).query(Long.class).single()).isZero();
+            assertThat(db.sql("SELECT count(*) FROM checkout_allocation WHERE checkout_id = :id AND pending_amount = 1")
+                    .param("id", blocker).query(Long.class).single()).isEqualTo(500L);
+        } finally {
+            db.sql("DELETE FROM checkout_allocation WHERE checkout_id = :id").param("id", blocker).update();
+            db.sql("DELETE FROM checkout WHERE id = :id").param("id", blocker).update();
+        }
+    }
+
+    @Test
     @DisplayName("Finding 1: Seller and merchant owner cannot unilaterally release retained reserve; ops can")
     void testSellerCannotSelfReleaseReserve() {
         String ref = createPaidReserveCheckout(5_000L, 2000); // 1,000 reserved
