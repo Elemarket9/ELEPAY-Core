@@ -74,7 +74,7 @@ public class FxPricingService {
         if (marginBps < 0 || marginBps >= 10_000) {
             throw ApiException.badRequest("invalid_margin", "Margin basis points must be between 0 and 9999");
         }
-        long fixedFee = (tier != null && tier.fixedFee() > 0) ? tier.fixedFee() : defaultFixedFee;
+        long fixedFee = tier != null ? tier.fixedFee() : defaultFixedFee;
         if (fixedFee < 0) {
             throw ApiException.badRequest("invalid_fee", "Fixed fee must be non-negative");
         }

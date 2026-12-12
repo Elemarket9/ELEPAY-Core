@@ -68,21 +68,31 @@ public class FxRateService {
 
     /**
      * Synthesizes mid-market rate by fetching recent rates within {@code maxAge},
-     * identifying and marking outliers (deviation > 2% from median), and computing
-     * a weighted average of valid rates.
+     * keeping the latest observation per normalized provider, identifying and marking
+     * outliers (deviation > 2% from median), and computing a weighted average of valid rates.
+     * Published validity never extends beyond the oldest contributing observation's freshness.
      */
     @Transactional
     public BlendedRate synthesizeRate(String sourceCurrency, String destinationCurrency, Duration maxAge) {
-        Duration age = (maxAge != null && !maxAge.isNegative() && !maxAge.isZero()) ? maxAge : DEFAULT_MAX_AGE;
-        OffsetDateTime cutoff = OffsetDateTime.now().minus(age);
+        Duration requestedAge = (maxAge != null && !maxAge.isNegative() && !maxAge.isZero()) ? maxAge : DEFAULT_MAX_AGE;
+        Duration age = requestedAge.compareTo(DEFAULT_MAX_AGE) > 0 ? DEFAULT_MAX_AGE : requestedAge;
+        OffsetDateTime observedAt = OffsetDateTime.now();
+        OffsetDateTime cutoff = observedAt.minus(age);
 
         List<RateSource> raw = db.sql("""
                 SELECT id, source, source_currency, destination_currency, bid_rate, ask_rate, mid_rate, weight,
                        captured_at, status
-                FROM fx_rate_source
-                WHERE source_currency = :sc AND destination_currency = :dc AND captured_at >= :cutoff
-                ORDER BY captured_at DESC""")
-                .param("sc", sourceCurrency).param("dc", destinationCurrency).param("cutoff", cutoff)
+                FROM (
+                    SELECT DISTINCT ON (lower(btrim(source))) *
+                    FROM fx_rate_source
+                    WHERE source_currency = :sc AND destination_currency = :dc
+                      AND captured_at > :cutoff AND captured_at <= :observedAt
+                    ORDER BY lower(btrim(source)), captured_at DESC, id DESC
+                ) latest
+                WHERE status = 'active'
+                ORDER BY captured_at DESC, id DESC""")
+                .param("sc", sourceCurrency).param("dc", destinationCurrency)
+                .param("cutoff", cutoff).param("observedAt", observedAt)
                 .query((rs, i) -> new RateSource(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                         rs.getString(4), rs.getBigDecimal(5), rs.getBigDecimal(6), rs.getBigDecimal(7),
                         rs.getBigDecimal(8), rs.getObject(9, OffsetDateTime.class), rs.getString(10)))
@@ -117,10 +127,9 @@ public class FxRateService {
             }
         }
 
-        // If all filtered as outliers (rare edge case), fallback to median
+        // Do not publish a blended rate when no observations passed validation.
         if (validSources.isEmpty()) {
-            validSources.addAll(raw);
-            outlierCount = 0;
+            throw ApiException.conflict("fx_rate_no_consensus", "No market observations passed rate quality checks");
         }
 
         // Weighted mid rate synthesis
@@ -148,7 +157,14 @@ public class FxRateService {
 
         UUID blendedId = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now();
-        OffsetDateTime validUntil = now.plus(DEFAULT_TTL);
+        OffsetDateTime sourceExpiry = validSources.stream()
+                .map(r -> r.capturedAt().plus(age))
+                .min(Comparator.naturalOrder()).orElseThrow();
+        OffsetDateTime ttlExpiry = now.plus(DEFAULT_TTL);
+        OffsetDateTime validUntil = sourceExpiry.isBefore(ttlExpiry) ? sourceExpiry : ttlExpiry;
+        if (!validUntil.isAfter(now)) {
+            throw ApiException.conflict("fx_rate_stale", "Market observations expired during synthesis");
+        }
 
         db.sql("""
                 INSERT INTO fx_blended_rate (id, source_currency, destination_currency, mid_rate, spread_bps,
