@@ -72,7 +72,8 @@ export interface DiningTable {
   sectionId: string;
   tableNumber: string;
   capacity: number;
-  status: "AVAILABLE" | "OCCUPIED" | "RESERVED" | "DIRTY";
+  status: "AVAILABLE" | "OCCUPIED" | "RESERVED" | "DIRTY" | "BILL_PRINTED";
+  currentOrderId?: string | null;
 }
 
 export interface PosOrder {

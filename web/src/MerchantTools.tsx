@@ -216,6 +216,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const [catalog, reloadCatalog, loadError] = useLoad<CatalogRow[]>(`/v1/inventory/catalog/merchant/${merchant.id}`, []);
   const [tables, reloadTables] = useLoad<PosDiningTable[]>(`/v1/restaurant/tables/merchant/${merchant.id}`, []);
   const [moduleDisabled, setModuleDisabled] = useState(false);
+  const disablePos = useCallback(() => setModuleDisabled(true), []);
 
   const [terminal, setTerminal] = useState<PosTerminal | null>(null);
   const [cashier, setCashier] = useState<{ id: string; badgeNumber: string; name?: string } | null>(null);
@@ -225,6 +226,53 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const [cart, setCart] = useState<PosCartLine[]>([]);
   const [orderType, setOrderType] = useState<OrderType>("STANDARD");
   const [tableId, setTableId] = useState<string>("");
+  const [tableOrder, setTableOrder] = useState<PosOrder | null>(null);
+  const [tableCash, setTableCash] = useState("");
+  const tableCashKey = useRef<{ signature: string; key: string } | null>(null);
+  const tableRequest = useRef(0);
+  const selectedTableOrderId = orderType === "DINE_IN"
+    ? tables.find((t) => t.id === tableId)?.currentOrderId : null;
+
+  async function loadTableOrder(orderId: string) {
+    const request = ++tableRequest.current;
+    setError(null);
+    setBusy(true);
+    try {
+      const existing = await api<PosOrder>(`/v1/pos/orders/${orderId}`);
+      if (request !== tableRequest.current) return;
+      setTableOrder(existing);
+      setTableCash("");
+    } catch (e) {
+      if (request === tableRequest.current) setError(message(e));
+    } finally {
+      if (request === tableRequest.current) setBusy(false);
+    }
+  }
+
+  async function acceptTableCash() {
+    if (busy || !tableOrder || !terminal || !cashier) return;
+    const cash = money(tableCash);
+    const due = tableOrder.totalPesewas - tableOrder.paidPesewas;
+    if (cash === null || cash < due || due <= 0) { setError("Enter the cash received, at least the balance due."); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const signature = `${tableOrder.id}:${terminal.id}:${cashier.id}:${cash}`;
+      if (tableCashKey.current?.signature !== signature) tableCashKey.current = { signature, key: newKey() };
+      const paid = await api<PosOrder>(`/v1/pos/orders/${tableOrder.id}/register-cash`, {
+        body: { terminalId: terminal.id, cashierId: cashier.id, amountPesewas: cash },
+        idempotencyKey: tableCashKey.current.key,
+      });
+      // Keep the paid order recoverable if fetching its receipt fails.
+      setTableOrder(paid);
+      await finish(paid);
+      setTableOrder(null);
+      setTableCash("");
+    } catch (e) {
+      setError(message(e));
+    } finally { setBusy(false); }
+  }
+
   const [discount, setDiscount] = useState("");
   const [discountReason, setDiscountReason] = useState("");
   const [discountManagerBadge, setDiscountManagerBadge] = useState("");
@@ -301,6 +349,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
 
   async function ensureOrder(): Promise<PosOrder> {
     if (order) return order;
+    if (selectedTableOrderId) throw new Error("This table already has an order. Load its existing bill.");
     if (discountP === null) throw new Error("Enter the discount like 5.00");
     if (!taxValid) throw new Error("Tax must be between 0 and 100%");
     if (effectiveDiscount > 0 && !discountReason.trim()) {
@@ -434,6 +483,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
     setSplitOrderItems([]);
     setItemAssignments({});
     void reloadCatalog();
+    void reloadTables();
   }
 
   async function holdCurrentCart() {
@@ -682,7 +732,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
         cashierId={cashier?.id ?? null}
         onSelectTerminal={setTerminal}
         onSelectCashier={setCashier}
-        onModuleDisabled={() => setModuleDisabled(true)}
+        onModuleDisabled={disablePos}
       />
 
       <div className="pos-layout">
@@ -795,14 +845,14 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
           <div className="grid-2" style={{ marginBottom: "0.75rem" }}>
             <label style={{ margin: 0 }}>
               Order Type
-              <select value={orderType} disabled={!!order} onChange={(e) => setOrderType(e.target.value as OrderType)}>
+              <select value={orderType} disabled={!!order || busy} onChange={(e) => { setTableOrder(null); setOrderType(e.target.value as OrderType); }}>
                 {ORDER_TYPES.map((ot) => <option key={ot.value} value={ot.value}>{ot.label}</option>)}
               </select>
             </label>
             {orderType === "DINE_IN" && (
               <label style={{ margin: 0 }}>
                 Table
-                <select value={tableId} disabled={!!order} onChange={(e) => setTableId(e.target.value)}>
+                <select value={tableId} disabled={!!order || busy} onChange={(e) => { setTableOrder(null); setTableId(e.target.value); }}>
                   <option value="">-- Select table --</option>
                   {tables.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -813,6 +863,35 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
               </label>
             )}
           </div>
+
+          {selectedTableOrderId && (
+            <section className="notice" aria-label="Existing table bill">
+              {!tableOrder && (
+                <button type="button" disabled={busy || cart.length > 0}
+                  onClick={() => void loadTableOrder(selectedTableOrderId)}>Load existing table bill</button>
+              )}
+              {cart.length > 0 && <p>
+                Clear this cart before loading the existing bill.{" "}
+                <button type="button" disabled={!!order || busy} onClick={() => setCart([])}>Clear new cart</button>
+              </p>}
+              {tableOrder && (
+                <>
+                  <p>{tableOrder.orderNumber} · Balance due {formatMoney(tableOrder.totalPesewas - tableOrder.paidPesewas)}</p>
+                  {tableOrder.status === "PAID" ? (
+                    <button type="button" onClick={() => void finish(tableOrder)
+                      .then(() => setTableOrder(null)).catch(e => setError(message(e)))}>Open receipt</button>
+                  ) : terminal && cashier ? (
+                    <>
+                      <label>Cash received for table bill<input inputMode="decimal" value={tableCash}
+                        onChange={e => setTableCash(e.target.value)} /></label>
+                      <button type="button" disabled={busy} onClick={() => void acceptTableCash()}>Record table cash</button>
+                      <p>Use an open cashier shift.</p>
+                    </>
+                  ) : <p>Select a terminal and authenticate a cashier before recording cash.</p>}
+                </>
+              )}
+            </section>
+          )}
 
           {cart.length === 0 ? (
             <div style={{ textAlign: "center", padding: "1.75rem 1rem", background: "var(--surface-alt)", borderRadius: "var(--radius-sm)", border: "1px dashed var(--line-strong)" }}>
@@ -1200,14 +1279,14 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
             </details>
           )}
 
-          {cart.length > 0 && (
+          {cart.length > 0 && !selectedTableOrderId && (
             <PosTenderPanel
               merchantId={merchant.id}
               terminalId={terminal?.id ?? null}
               totalPesewas={total}
               ensureOrder={ensureOrder}
               onOrderPaid={finish}
-              onModuleDisabled={() => setModuleDisabled(true)}
+              onModuleDisabled={disablePos}
               onClearCart={() => {
                 setCart([]);
                 setOrder(null);
