@@ -3927,6 +3927,28 @@
         },
         "type" : "object"
       },
+      "KycTierChange" : {
+        "properties" : {
+          "evidence" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "reason" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "tier" : {
+            "format" : "int32",
+            "maximum" : 3,
+            "minimum" : 1,
+            "type" : "integer"
+          }
+        },
+        "required" : [ "evidence", "reason" ],
+        "type" : "object"
+      },
       "LegalHold" : {
         "properties" : {
           "active" : {
@@ -16073,6 +16095,44 @@
           }
         },
         "tags" : [ "wallets" ]
+      }
+    },
+    "/v1/ops/customers/{id}/kyc-tier" : {
+      "put" : {
+        "operationId" : "changeKycTier",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/KycTierChange"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "customer-admin" ]
       }
     },
     "/v1/ops/customers/{id}/mno-locality" : {
