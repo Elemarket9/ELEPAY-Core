@@ -886,14 +886,17 @@
             "type" : "boolean"
           },
           "dailyCeilingPesewas" : {
+            "exclusiveMinimum" : 0,
             "format" : "int64",
             "type" : "integer"
           },
           "hourlyCeilingPesewas" : {
+            "exclusiveMinimum" : 0,
             "format" : "int64",
             "type" : "integer"
           },
           "maxSinglePayoutPesewas" : {
+            "exclusiveMinimum" : 0,
             "format" : "int64",
             "type" : "integer"
           }
@@ -1283,7 +1286,7 @@
           },
           "feeBps" : {
             "format" : "int32",
-            "maximum" : 10000,
+            "maximum" : 9999,
             "minimum" : 0,
             "type" : "integer"
           },
@@ -2621,6 +2624,7 @@
             "type" : "string"
           },
           "reference" : {
+            "minLength" : 1,
             "type" : "string"
           },
           "sourceAmount" : {
@@ -2634,6 +2638,7 @@
             "type" : "string"
           }
         },
+        "required" : [ "reference" ],
         "type" : "object"
       },
       "Effective" : {
@@ -7027,6 +7032,23 @@
         "required" : [ "reason" ],
         "type" : "object"
       },
+      "RegisterCashRequest" : {
+        "properties" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "cashierId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "terminalId" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "RegisterCashierRequest" : {
         "properties" : {
           "badgeNumber" : {
@@ -7069,6 +7091,7 @@
           },
           "weight" : {
             "format" : "int32",
+            "minimum" : 1,
             "type" : "integer"
           }
         },
@@ -8625,6 +8648,14 @@
           }
         },
         "required" : [ "action", "id", "targetAccount" ],
+        "type" : "object"
+      },
+      "SuspenseRejectRequest" : {
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          }
+        },
         "type" : "object"
       },
       "SweepPreview" : {
@@ -11849,6 +11880,7 @@
           "required" : false,
           "schema" : {
             "default" : 10000,
+            "exclusiveMinimum" : 0,
             "format" : "int64",
             "type" : "integer"
           }
@@ -18024,6 +18056,42 @@
         "tags" : [ "reconciliation-service" ]
       }
     },
+    "/v1/ops/suspense/{id}/reject" : {
+      "post" : {
+        "operationId" : "rejectClearing",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SuspenseRejectRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SuspenseItem"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "reconciliation-service" ]
+      }
+    },
     "/v1/ops/traction" : {
       "get" : {
         "operationId" : "platformTraction",
@@ -19052,6 +19120,50 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/PosReceipt"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/register-cash" : {
+      "post" : {
+        "operationId" : "takeTableCash",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RegisterCashRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PosOrder"
                 }
               }
             },
