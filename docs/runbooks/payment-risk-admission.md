@@ -7,7 +7,7 @@ Core wallet transfers, checkout payments and payout creation call the same admis
 | `ALLOW` | Continue with ordinary payment controls | Ordinary accounting applies |
 | `REVIEW` | `409 risk_review_required` | Payment not started |
 | `STEP_UP` | `409 risk_step_up_required` | Payment not started |
-| `REJECT` | `403 risk_blocked` | Payment not started |
+| `REJECT` | `risk_blocked` (403 for wallet transfers; 409 for checkout/payout) | Payment not started |
 
 For HTTP denials the operations queue records a `payment_risk_denial` summary after payment rollback. Repeated decisions for the same actor and action are coalesced. Do not interpret that item as a debit, a reservation, an approval token, or a resumable payment. Closing the operations note and ordinary payout maker-checker approval do not override fraud admission. A payment-specific human approval and verified step-up continuation are not connected to these entry points; until then a non-allow decision stops payment rather than starting it without the control.
 

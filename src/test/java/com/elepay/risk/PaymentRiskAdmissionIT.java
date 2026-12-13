@@ -50,6 +50,27 @@ class PaymentRiskAdmissionIT extends PostgresTestBase {
     }
 
     @Test
+    void documentedSandboxMomoFixtureStillAdmitsCheckout() {
+        var api = new TestApi(port);
+        String tag = UUID.randomUUID().toString().substring(0, 8);
+        String owner = api.token("momo-merchant-" + tag);
+        String ops = api.token("momo-ops-" + tag, "ops");
+        var shop = api.call("POST", "/v1/merchants", owner, null,
+                Map.of("legalName", "Fixture merchant", "tradingName", "Fixture merchant",
+                        "kind", "merchant", "contactPhone", "0241234567")).body();
+        assertThat(api.call("POST", "/v1/ops/merchants/" + shop.get("id").asString() + "/review", ops,
+                null, Map.of("decision", "approve")).status()).isEqualTo(200);
+        String ref = api.call("POST", "/v1/public/merchant-codes/" + shop.get("merchantCode").asString() + "/checkouts",
+                null, null, Map.of("amount", 500)).body().get("reference").asString();
+        var payment = api.call("POST", "/v1/public/checkouts/" + ref + "/pay", null, UUID.randomUUID().toString(),
+                Map.of("method", "momo", "phone", "0240000000", "network", "mtn"));
+        assertThat(payment.status()).isEqualTo(200);
+        api.call("POST", "/v1/ops/rails/recover", ops, null, null);
+        assertThat(api.call("GET", "/v1/public/checkouts/" + ref + "/status", null, null, null)
+                .body().get("status").asString()).isEqualTo("paid");
+    }
+
+    @Test
     void stepUpPreconditionDoesNotIssueUnusableChallenge() {
         String actor = "step-up-"+UUID.randomUUID();
         var req = new RiskEngineService.AssessmentRequest(actor,"test-step-"+UUID.randomUUID(),

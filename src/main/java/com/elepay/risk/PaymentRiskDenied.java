@@ -13,7 +13,8 @@ final class PaymentRiskDenied extends ApiException {
     private final long amount;
 
     PaymentRiskDenied(RiskEngineService.AssessmentRequest request, RiskDecision decision) {
-        super(decision == RiskDecision.REJECT ? HttpStatus.FORBIDDEN : HttpStatus.CONFLICT,
+        super(decision == RiskDecision.REJECT && "WALLET_TRANSFER".equals(request.actionType())
+                        ? HttpStatus.FORBIDDEN : HttpStatus.CONFLICT,
                 switch (decision) {
                     case REVIEW -> "risk_review_required";
                     case STEP_UP -> "risk_step_up_required";
