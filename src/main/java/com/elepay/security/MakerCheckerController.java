@@ -55,6 +55,7 @@ public class MakerCheckerController {
                     "SETTLEMENT_RULE_CHANGE", "FEE_SCHEDULE_CHANGE" -> actor.requireFinance();
             case "KILL_SWITCH_CHANGE", "MODULE_ENABLE", "MERCHANT_UNFREEZE" -> actor.requireOpsAdmin();
             case "DESTINATION_OPS_VERIFY", "PHONE_CHANGE" -> actor.requireOnboarding();
+            case "KYC_TIER_CHANGE" -> actor.requireFreezeRisk();
             default -> actor.requireOpsAdmin();
         }
     }
