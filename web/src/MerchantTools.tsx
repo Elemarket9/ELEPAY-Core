@@ -216,6 +216,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const [catalog, reloadCatalog, loadError] = useLoad<CatalogRow[]>(`/v1/inventory/catalog/merchant/${merchant.id}`, []);
   const [tables, reloadTables] = useLoad<PosDiningTable[]>(`/v1/restaurant/tables/merchant/${merchant.id}`, []);
   const [moduleDisabled, setModuleDisabled] = useState(false);
+  const disablePos = useCallback(() => setModuleDisabled(true), []);
 
   const [terminal, setTerminal] = useState<PosTerminal | null>(null);
   const [cashier, setCashier] = useState<{ id: string; badgeNumber: string; name?: string } | null>(null);
@@ -731,7 +732,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
         cashierId={cashier?.id ?? null}
         onSelectTerminal={setTerminal}
         onSelectCashier={setCashier}
-        onModuleDisabled={() => setModuleDisabled(true)}
+        onModuleDisabled={disablePos}
       />
 
       <div className="pos-layout">
@@ -1285,7 +1286,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
               totalPesewas={total}
               ensureOrder={ensureOrder}
               onOrderPaid={finish}
-              onModuleDisabled={() => setModuleDisabled(true)}
+              onModuleDisabled={disablePos}
               onClearCart={() => {
                 setCart([]);
                 setOrder(null);
