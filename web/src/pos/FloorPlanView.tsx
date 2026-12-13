@@ -21,6 +21,7 @@ export interface DiningTable {
 export interface FloorPlanViewProps {
   merchantId: string;
   branchId?: string | null;
+  canManageBranches?: boolean;
 }
 
 type TableActionDialog =
@@ -63,7 +64,9 @@ function statusLabel(status: TableStatus): string {
   }
 }
 
-export function FloorPlanView({ merchantId, branchId }: FloorPlanViewProps) {
+export function FloorPlanView({ merchantId, branchId, canManageBranches = false }: FloorPlanViewProps) {
+  const [branchChoices,setBranchChoices] = useState<{id:string;name:string;active:boolean}[]>([]);
+  const [newTableBranch,setNewTableBranch] = useState("");
   const [plans, setPlans] = useState<FloorPlan[]>([]);
   const [tables, setTables] = useState<DiningTable[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -74,6 +77,17 @@ export function FloorPlanView({ merchantId, branchId }: FloorPlanViewProps) {
   const [selectedTargetId, setSelectedTargetId] = useState<string>("");
   const [section, setSection] = useState("");
   const [table, setTable] = useState({ number: "", capacity: "4", sectionId: "" });
+
+  useEffect(()=>{
+    if(!canManageBranches)return;
+    let live=true;
+    api<{id:string;name:string;active:boolean}[]>(`/v1/merchants/${merchantId}/branches`).then(rows=>{
+      if(!live)return;
+      const choices=rows.filter(row=>row.active);
+      setBranchChoices(choices);setNewTableBranch(choices.length===1?choices[0].id:"");
+    }).catch(e=>{if(live)setError(errorMessage(e));});
+    return()=>{live=false;};
+  },[canManageBranches,merchantId]);
 
   const tablesPath = useMemo(() => {
     const base = `/v1/restaurant/tables/merchant/${merchantId}`;
@@ -184,6 +198,8 @@ export function FloorPlanView({ merchantId, branchId }: FloorPlanViewProps) {
       setError("Seats must be a whole number");
       return;
     }
+    const selectedBranch = branchId || newTableBranch;
+    if (canManageBranches && !selectedBranch) {setError("Select an active branch for the table");return;}
     try {
       await api("/v1/restaurant/tables", {
         body: {
@@ -191,7 +207,7 @@ export function FloorPlanView({ merchantId, branchId }: FloorPlanViewProps) {
           sectionId,
           tableNumber: table.number.trim(),
           capacity,
-          ...(branchId ? { branchId } : {}),
+          ...(selectedBranch ? { branchId: selectedBranch } : {}),
         },
       });
       setTable({ ...table, number: "" });
@@ -199,6 +215,16 @@ export function FloorPlanView({ merchantId, branchId }: FloorPlanViewProps) {
     } catch (err) {
       setError(errorMessage(err));
     }
+  }
+
+  async function assignBranch(t: DiningTable, value: string) {
+    if(!value||busyId)return;
+    setError(null);setNotice(null);setBusyId(t.id);
+    try {
+      await api(`/v1/restaurant/waiter/${merchantId}/tables/${t.id}/branch`,{method:"PUT",body:{branchId:value}});
+      await reloadTables();
+      setNotice(`Branch updated for ${t.tableNumber}.`);
+    }catch(e){setError(errorMessage(e));}finally{setBusyId(null);}
   }
 
   async function setStatus(t: DiningTable, status: TableStatus) {
@@ -343,6 +369,14 @@ export function FloorPlanView({ merchantId, branchId }: FloorPlanViewProps) {
                         <span className={`tag ${statusTagClass(t.status)}`}>{statusLabel(t.status)}</span>
                       </div>
                       <span className="small muted">{t.capacity} seats</span>
+                      {canManageBranches && branchChoices.length>0 && <label>Branch
+                        <select aria-label={`Branch for ${t.tableNumber}`} value={t.branchId??""}
+                          disabled={!!busyId||!!t.currentOrderId} onChange={e=>void assignBranch(t,e.target.value)}>
+                          <option value="" disabled>Select branch</option>
+                          {t.branchId&&!branchChoices.some(b=>b.id===t.branchId)&&<option value={t.branchId}>Inactive branch</option>}
+                          {branchChoices.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+                        </select>
+                      </label>}
                       {mergedPeers.length > 0 && (
                         <span className="small dining-table-merged">
                           Merged with {mergedPeers.map((m) => m.tableNumber).join(", ")}
@@ -503,6 +537,12 @@ export function FloorPlanView({ merchantId, branchId }: FloorPlanViewProps) {
               </select>
             </label>
           )}
+          {canManageBranches && <label>Branch for new table
+            <select required value={newTableBranch} onChange={e=>setNewTableBranch(e.target.value)}>
+              <option value="">Select branch</option>
+              {branchChoices.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </label>}
           <button type="submit" disabled={plans.length === 0}>
             Add table
           </button>
