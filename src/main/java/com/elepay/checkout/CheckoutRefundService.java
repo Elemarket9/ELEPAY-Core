@@ -44,6 +44,13 @@ class CheckoutRefundService {
         this.killSwitch = killSwitch;
     }
 
+    private com.elepay.wallet.TransferLimits transferLimits;
+
+    @Autowired(required = false)
+    void setTransferLimits(com.elepay.wallet.TransferLimits transferLimits) {
+        this.transferLimits = transferLimits;
+    }
+
     CheckoutRefundService(JdbcClient db, Ledger ledger, Outbox outbox, Audit audit, OpsQueue ops,
                           CustomerDirectory customers, EmtechCapture regulatory, CheckoutStore store) {
         this.db = db;
@@ -94,6 +101,17 @@ class CheckoutRefundService {
         Take t = CheckoutService.take(a, amount);
         String refundRef = References.next("RF");
         boolean toWallet = c.paymentMethod().equals("wallet");
+        if (toWallet && transferLimits != null) {
+            // The refund is the customer's own money coming back, so it is still credited; but a wallet pushed
+            // over its KYC tier balance (or one no longer active) is flagged for compliance review.
+            try {
+                transferLimits.checkCredit(c.customerId(), amount);
+            } catch (ApiException overLimit) {
+                ops.raise("wallet_refund_over_tier_limit", "medium", "checkout:" + c.reference(), Map.of(
+                        "customerId", String.valueOf(c.customerId()), "amount", amount,
+                        "line", line, "reason", String.valueOf(overLimit.getMessage())));
+            }
+        }
         List<Leg> legs = CheckoutStore.takeLegs(ledger, c, a, t);
         legs.add(Leg.credit(toWallet ? CustomerDirectory.available(c.customerId()) : Ledger.REFUNDS_IN_FLIGHT, amount));
         var posted = ledger.post(Ledger.Posting.of("refund", ledgerKey, "refund", legs)

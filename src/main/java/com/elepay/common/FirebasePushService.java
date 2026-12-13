@@ -317,17 +317,21 @@ public class FirebasePushService {
     }
 
     /**
-     * Sends a push notification to all active devices registered to a given merchant.
+     * Sends a push notification to the active devices registered to a merchant, but only those signed in as one
+     * of {@code currentMemberSubjects}. The caller passes the merchant's current members, so a removed member's
+     * phone stops receiving the merchant's payment alerts even though its token row is still there.
      */
-    public PushDispatchResult sendToMerchant(UUID merchantId, String title, String body, Map<String, String> data) {
-        if (merchantId == null) {
+    public PushDispatchResult sendToMerchant(UUID merchantId, java.util.Collection<String> currentMemberSubjects,
+                                             String title, String body, Map<String, String> data) {
+        if (merchantId == null || currentMemberSubjects == null || currentMemberSubjects.isEmpty()) {
             return new PushDispatchResult(0, 0, 0, 0);
         }
         List<String> tokens = db.sql("""
                 SELECT fcm_token FROM push_device_token
-                WHERE merchant_id = :merchantId AND active = TRUE
+                WHERE merchant_id = :merchantId AND active = TRUE AND subject IN (:subjects)
                 """)
                 .param("merchantId", merchantId)
+                .param("subjects", List.copyOf(currentMemberSubjects))
                 .query(String.class)
                 .list();
         return sendToTokens(tokens, title, body, data);

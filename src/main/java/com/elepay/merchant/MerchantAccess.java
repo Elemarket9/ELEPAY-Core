@@ -96,7 +96,7 @@ public class MerchantAccess {
 
     /**
      * Verifies the caller belongs to the merchant in any role (owner, admin, finance, cashier, waiter)
-     * or holds an API key for that merchant. Non-members receive 404 to prevent merchant ID enumeration.
+     * or holds an API key for that merchant. Operations roles without a membership are refused. Non-members receive 404 to prevent merchant ID enumeration.
      */
     public Access requireMember(UUID merchantId) {
         Actor actor = Actor.current();
@@ -114,9 +114,8 @@ public class MerchantAccess {
         if (membership.isPresent()) {
             return membership.get();
         }
-        if (actor.isOps()) {
-            return new Access(merchantId, "ops", null, actor);
-        }
+        // Operations staff are not members: they must not, for example, subscribe a phone to a merchant's
+        // payment notifications. Ops read access goes through require(..., VIEW) instead.
         throw ApiException.notFound("Merchant not found");
     }
 
@@ -224,6 +223,12 @@ public class MerchantAccess {
     public boolean branchBelongs(UUID merchantId, UUID branchId) {
         return db.sql("SELECT count(*) FROM merchant_branch WHERE id = :b AND merchant_id = :m AND active")
                 .param("b", branchId).param("m", merchantId).query(Long.class).single() > 0;
+    }
+
+    /** Subjects currently holding any role at this merchant. */
+    public List<String> memberSubjects(UUID merchantId) {
+        return db.sql("SELECT subject FROM merchant_member WHERE merchant_id = :m ORDER BY subject")
+                .param("m", merchantId).query(String.class).list();
     }
 
     public List<UUID> membershipsOf(String subject) {

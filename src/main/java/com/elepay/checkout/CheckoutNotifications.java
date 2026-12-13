@@ -66,6 +66,7 @@ class CheckoutNotifications implements OutboxConsumer {
                 try {
                     pushService.sendToMerchant(
                             merchant,
+                            merchants.memberSubjects(merchant),
                             "Payment Received",
                             body,
                             Map.of(
