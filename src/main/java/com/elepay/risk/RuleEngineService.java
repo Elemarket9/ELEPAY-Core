@@ -20,7 +20,7 @@ import java.util.UUID;
 @Service
 public class RuleEngineService {
 
-    public static final String ENGINE_VERSION = "2.4.0";
+    public static final String ENGINE_VERSION = "2.5.0";
 
     private final JdbcClient db;
     private final ObjectMapper objectMapper;
@@ -248,12 +248,15 @@ public class RuleEngineService {
         }
 
         // Rule 8: Gradient-Boosted Model Fraud Prediction
-        boolean mlHighFraud = context.mlResult() != null && context.mlResult().fraudProbability() >= 0.70;
+        boolean shadowModel = context.mlResult() != null && context.mlResult().isExperimental();
+        boolean mlHighFraud = context.mlResult() != null && !shadowModel
+                && context.mlResult().fraudProbability() >= 0.70;
         treeTrace.add(new DecisionTreeNode(
                 "Check_ML_Fraud_Model",
-                "mlResult.fraudProbability >= 0.70",
+                "non-experimental mlResult.fraudProbability >= 0.70",
                 mlHighFraud,
-                mlHighFraud ? "Add score +40, apply ML decision" : "Pass"
+                mlHighFraud ? "Add score +40, apply ML decision"
+                        : (shadowModel ? "Experimental prediction logged only" : "Pass")
         ));
         if (mlHighFraud) {
             hits.add(new RuleHit("RULE_ML_008", "Gradient-Boosted Tree High Fraud Probability", ENGINE_VERSION, 40,

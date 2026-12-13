@@ -28,6 +28,12 @@ public class RiskEngineService {
     private final BehavioralBiometricsService biometricsService;
     private final GradientBoostedFraudModel mlFraudModel;
     private final ChargebackPredictionService chargebackService;
+    private CheckoutSimEvidence checkoutSimEvidence;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCheckoutSimEvidence(CheckoutSimEvidence evidence) {
+        this.checkoutSimEvidence = evidence;
+    }
 
     public RiskEngineService(
             VelocityService velocityService,
@@ -98,6 +104,19 @@ public class RiskEngineService {
 
     @Transactional
     public ComprehensiveRiskAssessment assessTransaction(AssessmentRequest req) {
+        return evaluate(req, true);
+    }
+
+    /** Payment admission only. Do not issue an OTP until the payment route can deliver and verify it. */
+    @Transactional
+    public void authorizePayment(AssessmentRequest req) {
+        var assessment = evaluate(req, false);
+        if (assessment.decision() != RiskDecision.ALLOW) {
+            throw new PaymentRiskDenied(req, assessment.decision());
+        }
+    }
+
+    private ComprehensiveRiskAssessment evaluate(AssessmentRequest req, boolean issueStepUp) {
         // 1. Velocity evaluation
         // Public rail checkouts (CHECKOUT_MOMO, CHECKOUT_CARD, CHECKOUT_GHQR, etc.) identify unauthenticated
         // payers by msisdn/email rather than a wallet customer UUID. Scope their velocity per merchant
@@ -137,9 +156,12 @@ public class RiskEngineService {
         // 4. SIM-swap evaluation
         SimSwapService.SimSwapEvaluation simResult = null;
         if (req.phoneNumber() != null && req.telcoProvider() != null) {
+            boolean trustedStableFixture = !issueStepUp && "CHECKOUT_MOMO".equals(req.actionType())
+                    && checkoutSimEvidence != null
+                    && checkoutSimEvidence.hasStableSignal(req.phoneNumber(), req.telcoProvider());
             simResult = simSwapService.evaluateSimStatus(
                     req.phoneNumber(), req.actorId(), req.telcoProvider(),
-                    req.imsiLastSwappedAt(), req.isTelcoAvailable(), req.amountMinorUnits()
+                    req.imsiLastSwappedAt(), req.isTelcoAvailable() || trustedStableFixture, req.amountMinorUnits()
             );
         }
 
@@ -198,7 +220,7 @@ public class RiskEngineService {
 
         // 9. Adaptive Step-up challenge issuance if decision is STEP_UP
         StepUpAuthService.StepUpChallenge challenge = null;
-        if (ruleResult.decision() == RiskDecision.STEP_UP) {
+        if (issueStepUp && ruleResult.decision() == RiskDecision.STEP_UP) {
             var actionPayload = new StepUpAuthService.ActionPayload(
                     req.actorId(),
                     req.actionType(),

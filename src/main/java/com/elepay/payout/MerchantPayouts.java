@@ -94,11 +94,6 @@ public class MerchantPayouts {
     }
 
     public Payouts.Batch executeWithdrawal(UUID merchantId, String key, Withdrawal request, String actor) {
-        return executeWithdrawal(merchantId, key, request, actor, false);
-    }
-
-    Payouts.Batch executeWithdrawal(UUID merchantId, String key, Withdrawal request, String actor,
-                                    boolean makerCheckerApproved) {
         Payouts.Batch batch = tx.execute(s -> idempotency.execute("merchant-withdrawal:" + merchantId, key, request,
                 Payouts.Batch.class, () -> {
                     var dest = access.activeDestination(merchantId, request.destinationId())
@@ -119,7 +114,7 @@ public class MerchantPayouts {
                             "withdrawal-" + key, request.amount(),
                             new Payouts.Destination(dest.type(), dest.network(), dest.accountNumber(), dest.accountName()),
                             null, dest.verifiedName())),
-                            null, actor, makerCheckerApproved);
+                            null, actor);
                 }));
         submitAfterCommit(batch.id());
         return payouts.batch(batch.id());
@@ -221,11 +216,6 @@ public class MerchantPayouts {
     }
 
     public Payouts.Batch executeBatch(UUID merchantId, String key, BatchInput request, String actor) {
-        return executeBatch(merchantId, key, request, actor, false);
-    }
-
-    Payouts.Batch executeBatch(UUID merchantId, String key, BatchInput request, String actor,
-                               boolean makerCheckerApproved) {
         if (enforceBatchDestinationAllowlist) {
             validateBatchDestinations(merchantId, request.items());
         }
@@ -233,7 +223,7 @@ public class MerchantPayouts {
                 Payouts.Batch.class, () -> payouts.create("merchant", merchantId, request.items().stream()
                         .map(i -> new Payouts.Item(i.reference(), i.amount(),
                                 new Payouts.Destination(i.type(), i.network(), i.accountNumber(), i.accountName()),
-                                i.platform(), null)).toList(), request.description(), actor, makerCheckerApproved)));
+                                i.platform(), null)).toList(), request.description(), actor)));
         submitAfterCommit(batch.id());
         return payouts.batch(batch.id());
     }

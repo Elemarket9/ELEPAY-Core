@@ -281,13 +281,9 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
 
         // Fraud & Risk Engine evaluation before posting (Algorithms 023-024)
         if (riskEngine != null) {
-            var assessment = riskEngine.assessTransaction(new com.elepay.risk.RiskEngineService.AssessmentRequest(
+            riskEngine.authorizePayment(new com.elepay.risk.RiskEngineService.AssessmentRequest(
                     sender.toString(), reference, "WALLET_TRANSFER", amount, Ledger.GHS,
                     recipient.toString(), null, null, null, null, null, false, false, false, false, false, null));
-            if (assessment.decision() == com.elepay.risk.RiskDecision.REJECT) {
-                throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN,
-                        "risk_blocked", "Transfer blocked by risk engine: " + assessment.explanation());
-            }
         }
 
         // Atomic double-entry posting with account row locks and funds check (Algorithm 001)

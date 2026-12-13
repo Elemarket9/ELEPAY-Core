@@ -53,7 +53,7 @@ class CheckoutCompletionService {
         this.transferLimits = transferLimits;
     }
 
-    @Autowired(required = false)
+    @Autowired
     void setRiskEngine(com.elepay.risk.RiskEngineService riskEngine) {
         this.riskEngine = riskEngine;
     }
@@ -107,12 +107,9 @@ class CheckoutCompletionService {
             transferLimits.check(customer, total);
         }
         if (riskEngine != null) {
-            var assessment = riskEngine.assessTransaction(new com.elepay.risk.RiskEngineService.AssessmentRequest(
+            riskEngine.authorizePayment(new com.elepay.risk.RiskEngineService.AssessmentRequest(
                     customer.toString(), c.reference(), "CHECKOUT_WALLET", total, Ledger.GHS,
                     c.collectorId().toString(), null, null, null, null, null, false, false, false, false, false, null));
-            if (assessment.decision() == com.elepay.risk.RiskDecision.REJECT) {
-                throw ApiException.conflict("risk_blocked", "Checkout blocked by risk engine: " + assessment.explanation());
-            }
         }
         UUID attempt = UUID.randomUUID();
         db.sql("INSERT INTO payment_attempt (id, checkout_id, method, status) VALUES (:id, :c, 'wallet', 'succeeded')")
@@ -144,12 +141,9 @@ class CheckoutCompletionService {
         long total = Math.addExact(c.subtotal(), fee);
         if (riskEngine != null) {
             String actorId = msisdn != null ? msisdn : (email != null ? email : c.reference());
-            var assessment = riskEngine.assessTransaction(new com.elepay.risk.RiskEngineService.AssessmentRequest(
+            riskEngine.authorizePayment(new com.elepay.risk.RiskEngineService.AssessmentRequest(
                     actorId, c.reference(), "CHECKOUT_" + method.toUpperCase(Locale.ROOT), total, Ledger.GHS,
                     c.collectorId().toString(), null, null, msisdn, network, null, false, false, false, false, false, null));
-            if (assessment.decision() == com.elepay.risk.RiskDecision.REJECT) {
-                throw ApiException.conflict("risk_blocked", "Checkout blocked by risk engine: " + assessment.explanation());
-            }
         }
         UUID attempt = UUID.randomUUID();
         var tx = rails.create(rails.defaultRail(), "charge", "checkout", attempt, total,
