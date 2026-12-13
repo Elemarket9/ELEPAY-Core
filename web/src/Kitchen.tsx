@@ -8,6 +8,7 @@ import {
   KDS_CANCEL_REASONS, LANES, load, nextStatus, save, settle, stationStatus, storageKey, urgency, visible,
   type BumpResult, type KdsState, type QueuedAction, type Status, type SyncResult, type TicketView,
 } from "./kds/engine";
+import { kitchenSetupKey, staffKitchenScope } from "./kds/setup";
 import "./kds/kitchen.css";
 import { BrandMark, IconAlertTriangle, IconChefHat, IconPrinter, IconWifi, IconWifiOff } from "./ui/Icons";
 
@@ -15,24 +16,24 @@ interface MerchantView { id: string; tradingName: string; role: string }
 interface Station { id: string; name: string; output: "SCREEN" | "PRINTER" | "BOTH"; printerAddress: string | null }
 interface Setup { merchantId: string; merchantName: string; stationId: string | null; stationName: string; hasPrinter: boolean }
 
-const SETUP_KEY = "elepay.kds.setup";
 const BASE = "/v1/restaurant/kds";
 
 function store(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
 
-function readSetup(): Setup | null {
-  try { const raw = store()?.getItem(SETUP_KEY); return raw ? JSON.parse(raw) as Setup : null; } catch { return null; }
+function readSetup(key: string | null): Setup | null {
+  try { const raw = key ? store()?.getItem(key) : null; return raw ? JSON.parse(raw) as Setup : null; } catch { return null; }
 }
 
 /** Full-screen kitchen display for tablets and POS screens. Lives at /kitchen. */
 export function Kitchen() {
   const [device, setDevice] = useState<DeviceCredential | null>(loadDevice);
   const [staff, setStaff] = useState<boolean | null>(null);
+  const [staffScope, setStaffScope] = useState<string | null>(null);
   const [setup, setSetup] = useState<Setup | null>(() => {
-    const saved = readSetup();
     const d = loadDevice();
+    const saved = d ? readSetup(kitchenSetupKey(true, null)) : null;
     if (d && saved && saved.merchantId !== d.merchantId) return null;
     if (d && !saved && d.stationId !== undefined && d.stationName) {
       return { merchantId: d.merchantId, merchantName: d.merchantName, stationId: d.stationId, stationName: d.stationName, hasPrinter: Boolean(d.hasPrinter) };
@@ -41,7 +42,24 @@ export function Kitchen() {
   });
   const [started, setStarted] = useState(false);
   const client = useMemo(() => kitchenClient(device), [device]);
-  useEffect(() => { void getToken().then((t) => setStaff(!!t)); }, []);
+  useEffect(() => {
+    if (device) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const token = await getToken();
+        const scope = token ? await staffKitchenScope(token) : null;
+        if (!cancelled) {
+          setStaffScope(scope);
+          setSetup(readSetup(kitchenSetupKey(false, scope)));
+          setStaff(!!token);
+        }
+      } catch {
+        if (!cancelled) { setStaffScope(null); setSetup(null); setStaff(false); }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [device]);
 
   useEffect(() => {
     // Lets the tablet reopen the screen without internet after a power cut.
@@ -65,23 +83,28 @@ export function Kitchen() {
     return () => document.body.classList.remove("kitchen-body");
   }, []);
 
+  const setupKey = kitchenSetupKey(!!device, staffScope);
+  const changeStation = () => {
+    try { if (setupKey) store()?.removeItem(setupKey); } catch { /* ignore */ }
+    setSetup(null); setStarted(false);
+  };
   const unpair = () => {
     saveDevice(null); setDevice(null);
-    try { store()?.removeItem(SETUP_KEY); } catch { /* ignore */ }
-    setSetup(null); setStarted(false);
+    try { store()?.removeItem(kitchenSetupKey(true, null)!); } catch { /* ignore */ }
+    setStaff(null); setStaffScope(null); setSetup(null); setStarted(false);
   };
   if (!device && staff === null) return null;
   if (!device && !staff) return <PairScreen onPaired={(d) => {
     saveDevice(d); setDevice(d);
     if (d.stationId && d.stationName) {
       const s: Setup = { merchantId: d.merchantId, merchantName: d.merchantName, stationId: d.stationId, stationName: d.stationName, hasPrinter: Boolean(d.hasPrinter) };
-      try { store()?.setItem(SETUP_KEY, JSON.stringify(s)); } catch { /* ignore */ }
+      try { store()?.setItem(kitchenSetupKey(true, null)!, JSON.stringify(s)); } catch { /* ignore */ }
       setSetup(s);
     } else {
       setSetup(null);
     }
   }} />;
-  if (!setup) return <SetupScreen client={client} device={device} onDone={(s) => { try { store()?.setItem(SETUP_KEY, JSON.stringify(s)); } catch { /* ignore */ } setSetup(s); }} />;
+  if (!setup) return <SetupScreen client={client} device={device} onDone={(s) => { try { if (setupKey) store()?.setItem(setupKey, JSON.stringify(s)); } catch { /* ignore */ } setSetup(s); }} />;
   if (!started) {
     return (
       <main className="kitchen-start">
@@ -99,7 +122,7 @@ export function Kitchen() {
             Start Kitchen Screen
           </button>
           <div className="flex-between" style={{ marginTop: "1rem" }}>
-            <button className="link" onClick={() => { try { store()?.removeItem(SETUP_KEY); } catch { /* ignore */ } setSetup(null); }}>
+            <button className="link" onClick={changeStation}>
               Change station
             </button>
             {device && (
@@ -112,7 +135,11 @@ export function Kitchen() {
       </main>
     );
   }
-  return <KitchenScreen setup={setup} client={client} paired={!!device} onUnpair={unpair} />;
+  // Paired tablets keep their original durable offline board. Staff use an isolated board per login.
+  const boardKey = storageKey(setup.merchantId, setup.stationId);
+  const scopedKey = device ? boardKey : staffScope ? `${boardKey}.staff.${staffScope}` : null;
+  return <KitchenScreen key={scopedKey ?? boardKey} cacheKey={scopedKey} setup={setup} client={client}
+    paired={!!device} onUnpair={unpair} onChangeStation={changeStation} />;
 }
 
 /** First run on a kitchen tablet: pair it with the codes a manager shows in the dashboard. */
@@ -159,7 +186,8 @@ function PairScreen({ onPaired }: { onPaired: (d: DeviceCredential) => void }) {
 function SetupScreen({ client, device, onDone }: { client: KitchenCall; device: DeviceCredential | null; onDone: (s: Setup) => void }) {
   const [merchants, setMerchants] = useState<MerchantView[]>([]);
   const [merchantId, setMerchantId] = useState("");
-  const [stations, setStations] = useState<Station[]>([]);
+  const [stationList, setStationList] = useState<{ merchantId: string; items: Station[] } | null>(null);
+  const stations = stationList?.merchantId === merchantId ? stationList.items : [];
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -173,7 +201,11 @@ function SetupScreen({ client, device, onDone }: { client: KitchenCall; device: 
   }, [client, device]);
   useEffect(() => {
     if (!merchantId) return;
-    client<Station[]>(`${BASE}/stations/merchant/${merchantId}`).then(setStations).catch((e) => setError(String(e.message ?? e)));
+    let cancelled = false;
+    client<Station[]>(`${BASE}/stations/merchant/${merchantId}`)
+      .then(items => { if (!cancelled) setStationList({ merchantId, items }); })
+      .catch(e => { if (!cancelled) setError(String(e.message ?? e)); });
+    return () => { cancelled = true; };
   }, [merchantId, client]);
 
   const merchant = merchants.find((m) => m.id === merchantId);
@@ -212,19 +244,23 @@ function SetupScreen({ client, device, onDone }: { client: KitchenCall; device: 
   );
 }
 
-function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; client: KitchenCall; paired: boolean; onUnpair: () => void }) {
-  const key = storageKey(setup.merchantId, setup.stationId);
+function KitchenScreen({ setup, client, paired, onUnpair, onChangeStation, cacheKey }: {
+  setup: Setup; client: KitchenCall; paired: boolean; onUnpair: () => void;
+  onChangeStation: () => void; cacheKey: string | null;
+}) {
+  const key = cacheKey ?? "";
   const viewModeKey = `${key}.viewMode`;
-  const [state, setState] = useState<KdsState>(() => load(store(), key));
+  const [state, setState] = useState<KdsState>(() => load(cacheKey ? store() : null, key));
   const stateRef = useRef(state);
   const kickRef = useRef<(() => void) | null>(null);
   const [online, setOnline] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
+  const [stationUnavailable, setStationUnavailable] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [fresh, setFresh] = useState<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<"grid" | "lanes">(() => {
     try {
-      const saved = store()?.getItem(viewModeKey);
+      const saved = cacheKey ? store()?.getItem(viewModeKey) : null;
       return saved === "lanes" ? "lanes" : "grid";
     } catch {
       return "grid";
@@ -239,9 +275,9 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
   const update = useCallback((fn: (s: KdsState) => KdsState) => {
     const next = fn(stateRef.current);
     stateRef.current = next;
-    save(store(), key, next);
+    save(cacheKey ? store() : null, key, next);
     setState(next);
-  }, [key]);
+  }, [key, cacheKey]);
 
   // Keep pulling changes. Fast when healthy, backing off when the network is down.
   useEffect(() => {
@@ -264,6 +300,7 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
         while (more && !stopped) {
           const station = setup.stationId ? `&stationId=${setup.stationId}` : "";
           const result = await client<SyncResult>(`${BASE}/sync?merchantId=${setup.merchantId}&since=${stateRef.current.cursor}${station}`);
+          if (stopped) return;
           learnServerTime(result.serverTime);
           let arrived: string[] = [];
           update((s) => { const r = applySync(s, result); arrived = r.arrived; return r.state; });
@@ -286,7 +323,13 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
         failures = 0; setOnline(true); setSignedOut(false);
         await flush();
       } catch (e) {
+        if (stopped) return;
         if (e instanceof ApiError && e.status === 401) setSignedOut(true);
+        if (!paired && e instanceof ApiError && (e.status === 403 || e.status === 404)) {
+          setStationUnavailable(true);
+          setOnline(false);
+          return;
+        }
         failures++; setOnline(false);
       } finally {
         running = false;
@@ -305,6 +348,7 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
         const action = stateRef.current.queue[0];
         try {
           const result = await send(client, action);
+          if (stopped) return;
           update((s) => settle(s, action.actionId, result));
           if (!result.applied && result.reason === "STATUS_CHANGED") setNotice(`Order ${num(result.view)} was already updated on another screen.`);
         } catch (e) {
@@ -329,7 +373,7 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
       freshTimers.clear();
       window.removeEventListener("online", kick);
     };
-  }, [setup.merchantId, setup.stationId, update, client]);
+  }, [setup.merchantId, setup.stationId, update, client, paired]);
 
   useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
   useEffect(() => {
@@ -341,7 +385,7 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
 
   const setAndPersistViewMode = (mode: "grid" | "lanes") => {
     setViewMode(mode);
-    try { store()?.setItem(viewModeKey, mode); } catch { /* ignore */ }
+    try { if (cacheKey) store()?.setItem(viewModeKey, mode); } catch { /* ignore */ }
   };
 
   const openCancelModal = (v: TicketView) => {
@@ -372,7 +416,7 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
     kickRef.current?.();
   };
 
-  const tickets = visible(state, setup.stationId);
+  const tickets = stationUnavailable ? [] : visible(state, setup.stationId);
   const lanes = groupByLane(tickets, setup.stationId);
   const waiting = state.queue.length;
   const lastSync = state.lastSyncAt ? Math.round((now - state.lastSyncAt) / 1000) : null;
@@ -465,13 +509,18 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
           <span className="kitchen-pill kitchen-count">{tickets.length} open</span>
           <span className={`kitchen-pill kitchen-net ${online ? "on" : "off"}`}>
             {online ? <IconWifi size={15} /> : <IconWifiOff size={15} />}
-            {online ? "Online" : "No internet"}
+            {stationUnavailable ? "Station unavailable" : online ? "Online" : "No internet"}
             {waiting > 0 && ` · ${waiting} queued`}
             {!online && lastSync !== null && ` · ${ago(lastSync)}`}
           </span>
           <span className="kitchen-clock">{new Date(now).toLocaleTimeString(config.defaultLocale, { hour: "2-digit", minute: "2-digit", timeZone: config.defaultTimezone })}</span>
         </div>
       </div>
+      {stationUnavailable && (
+        <div className="kitchen-alert" role="alert">
+          This station is no longer available to this account. <button className="link" onClick={onChangeStation}>Change station</button>
+        </div>
+      )}
       {signedOut && (paired
         ? <div className="kitchen-alert"><IconAlertTriangle size={18} /> This device was removed in the dashboard. <button className="link" onClick={onUnpair}>Pair it again</button></div>
         : <div className="kitchen-alert"><IconAlertTriangle size={18} /> This screen has been signed out. Sign in again to keep receiving orders.</div>)}
@@ -485,7 +534,7 @@ function KitchenScreen({ setup, client, paired, onUnpair }: { setup: Setup; clie
       {tickets.length === 0 ? (
         <div className="kitchen-empty">
           <IconChefHat size={48} strokeWidth={1.5} />
-          <span>No open orders — kitchen is clear</span>
+          <span>{stationUnavailable ? "Choose an available station to receive orders." : "No open orders — kitchen is clear"}</span>
         </div>
       ) : viewMode === "lanes" ? (
         <div className="kitchen-lanes">
