@@ -1054,6 +1054,30 @@ public class PosOrderService {
     }
 
     @Transactional
+    PosOrder takeTableCash(UUID orderId, UUID terminalId, UUID cashierId, long cashReceived) {
+        PosOrder order = lockOrder(orderId);
+        requirePayable(order);
+        if (!"DINE_IN".equals(order.orderType()) || (order.terminalId() != null && !order.terminalId().equals(terminalId))) {
+            throw ApiException.conflict("incorrect_register", "This table order cannot be paid at this register");
+        }
+        if (cashReceived < Math.subtractExact(order.totalPesewas(), order.paidPesewas())) {
+            throw ApiException.badRequest("insufficient_cash", "Cash received is less than the outstanding balance");
+        }
+        // Lock the drawer until the tender is recorded, so close-shift cannot omit it.
+        db.sql("""
+                SELECT s.id FROM pos_shift s JOIN pos_cashier c ON c.id=s.cashier_id
+                WHERE s.terminal_id=:terminal AND s.cashier_id=:cashier AND s.merchant_id=:merchant
+                  AND s.status='OPEN' AND c.is_active AND c.merchant_id=s.merchant_id
+                FOR UPDATE OF s
+                """).param("terminal", terminalId).param("cashier", cashierId).param("merchant", order.merchantId())
+                .query(UUID.class).optional()
+                .orElseThrow(() -> ApiException.conflict("shift_required", "Open a shift with this cashier and terminal first"));
+        db.sql("UPDATE pos_order SET terminal_id=:terminal, cashier_id=:cashier WHERE id=:order")
+                .param("terminal", terminalId).param("cashier", cashierId).param("order", orderId).update();
+        return addTenderPayment(orderId, TenderType.CASH, cashReceived, null);
+    }
+
+    @Transactional
     public PosOrder addTenderPayment(UUID orderId, TenderType tenderType, long amountPesewas, String reference) {
         return addTenderPayment(orderId, tenderType, amountPesewas, reference, null);
     }

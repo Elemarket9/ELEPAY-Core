@@ -512,6 +512,33 @@ public class PosController {
                         req.reference(), req.splitKey()));
     }
 
+    public record RegisterCashRequest(UUID terminalId, UUID cashierId, long amountPesewas) {}
+
+    @PostMapping("/orders/{orderId}/register-cash")
+    @Transactional
+    public PosOrderService.PosOrder takeTableCash(@PathVariable UUID orderId,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody RegisterCashRequest req) {
+        var order = verifyOrder(orderId);
+        if (req == null || req.terminalId() == null || req.cashierId() == null || req.amountPesewas() <= 0) {
+            throw ApiException.badRequest("register_cash_input", "Choose a terminal and cashier and enter cash received");
+        }
+        var caller = access.operateAccess(ORDER, orderId);
+        access.belongs(order.merchantId(), TERMINAL, req.terminalId());
+        access.requireTerminal(caller, req.terminalId());
+        access.belongs(order.merchantId(), CASHIER, req.cashierId());
+        var terminal = terminalService.getTerminal(req.terminalId())
+                .orElseThrow(() -> ApiException.notFound("Terminal not found"));
+        access.requireBranch(caller, terminal.branchId());
+        if (!java.util.Objects.equals(terminal.branchId(), order.branchId())
+                || !"ACTIVE".equals(terminal.status())) {
+            throw ApiException.conflict("incorrect_register", "Choose an active terminal for this branch");
+        }
+        tenderPolicy.require(TenderType.CASH);
+        return idempotency.execute("pos-register-cash:" + order.merchantId() + ":" + orderId, key, req,
+                PosOrderService.PosOrder.class,
+                () -> orderService.takeTableCash(orderId, req.terminalId(), req.cashierId(), req.amountPesewas()));
+    }
+
     @PostMapping("/orders/{orderId}/tenders")
     @Transactional
     public PosOrderService.TenderResult initiateTender(

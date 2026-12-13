@@ -21,20 +21,19 @@ interface PaymentOptions {
  * The merchant's custody mode, or null while loading. Deployments without the POS module answer 404:
  * those are payments-core deployments, so they are treated as custodial and keep every finance screen.
  */
-export function useCustodyMode(merchantId: string | null): CustodyMode | null {
-  const [mode, setMode] = useState<CustodyMode | null>(null);
+export function useCustodyMode(merchantId: string | null): CustodyMode | "UNAVAILABLE" | null {
+  const [result, setResult] = useState<{ merchantId: string; mode: CustodyMode | "UNAVAILABLE" } | null>(null);
   useEffect(() => {
     let cancelled = false;
-    setMode(null);
     if (!merchantId) return;
     api<PaymentOptions>(`/v1/pos/payment-options?merchantId=${encodeURIComponent(merchantId)}`)
-      .then((o) => { if (!cancelled) setMode(o.custodyMode === "CUSTODIAL" ? "CUSTODIAL" : "NON_CUSTODIAL"); })
+      .then((o) => { if (!cancelled) setResult({ merchantId, mode: o.custodyMode === "CUSTODIAL" ? "CUSTODIAL" : "NON_CUSTODIAL" }); })
       .catch((error) => {
-        if (!cancelled) setMode(error instanceof ApiError && error.status === 404 ? "CUSTODIAL" : "NON_CUSTODIAL");
+        if (!cancelled) setResult({ merchantId, mode: error instanceof ApiError && error.status === 404 ? "CUSTODIAL" : "UNAVAILABLE" });
       });
     return () => { cancelled = true; };
   }, [merchantId]);
-  return mode;
+  return result && result.merchantId === merchantId ? result.mode : null;
 }
 
 export function NonCustodialNotice() {

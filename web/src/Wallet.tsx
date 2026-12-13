@@ -22,17 +22,26 @@ export function Wallet() {
   const [operations, setOperations] = useState<Operation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activityError, setActivityError] = useState<string | null>(null);
   const [moduleDisabled, setModuleDisabled] = useState(false);
-  const [activeTab, setActiveTab] = useState<(typeof WALLET_TABS)[number]>("Send Money");
+  const [activeTab, setActiveTab] = useState<(typeof WALLET_TABS)[number]>(() => "Send Money");
 
   async function load() {
     setError(null);
     setModuleDisabled(false);
     setLoading(true);
+    setActivityError(null);
+    setOperations([]);
     try {
       const w = await api<{ accounts: Account[] }>("/v1/wallet");
       setAccounts(w.accounts);
-      setOperations(await api<Operation[]>(`/v1/wallet/operations?limit=${config.walletOperationsLimit}`));
+      try {
+        setOperations(await api<Operation[]>(`/v1/wallet/operations?limit=${config.walletOperationsLimit}`));
+      } catch (e) {
+        setActivityError(e instanceof ApiError && e.status === 429
+          ? "Too many requests. Wait a moment before reloading activity."
+          : "Wallet activity is unavailable. Try again.");
+      }
     } catch (e) {
       if (e instanceof ApiError && e.code === "FEATURE_NOT_ENABLED") {
         setModuleDisabled(true);
@@ -79,9 +88,10 @@ export function Wallet() {
       {activeTab === "Pay Bills" && <PayBills />}
       {activeTab === "Virtual Cards" && <VirtualCards />}
       {activeTab === "Savings Goals" && <SavingsGoals />}
-      {activeTab === "Export Statements" && <ExportStatements operations={operations} />}
+      {activeTab === "Export Statements" && (activityError || loading ? <p>Load wallet activity before exporting a statement.</p> : <ExportStatements operations={operations} />)}
 
       <h2 style={{ marginTop: "2rem" }}>Recent Activity</h2>
+      {(activityError || error) && <p role="alert">{activityError} <button type="button" onClick={() => void load()}>Retry wallet</button></p>}
       <table className="grid">
         <thead>
           <tr>
@@ -112,7 +122,7 @@ export function Wallet() {
             </tr>
           ))}
           {operations.length === 0 && (
-            <tr><td colSpan={6} className="muted">{loading ? "Loading…" : "No transactions found."}</td></tr>
+            <tr><td colSpan={6} className="muted">{loading ? "Loading…" : (activityError || error) ? "Wallet activity not loaded." : "No transactions found."}</td></tr>
           )}
         </tbody>
       </table>
