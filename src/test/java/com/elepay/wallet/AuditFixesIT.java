@@ -27,6 +27,7 @@ class AuditFixesIT extends PostgresTestBase {
     @Autowired FirebasePushService push;
     @Autowired MerchantAccess merchantAccess;
     @Autowired(required = false) KillSwitchService killSwitch;
+    @Autowired TransferLimits limits;
 
     TestApi api;
     String s;
@@ -159,5 +160,17 @@ class AuditFixesIT extends PostgresTestBase {
                 .query(Integer.class).single()).isEqualTo(2);
         assertThat(api.call("PUT", "/v1/ops/customers/" + customer + "/kyc-tier", ops, null,
                 Map.of("tier", 4, "reason", "x", "evidence", "y")).status()).isEqualTo(400);
+    }
+
+    @Test
+    void tierCapCountsEveryBucketTheCustomerHolds() {
+        UUID customer = api.enroll(ops, "buckets-" + s, TestApi.uniquePhone(), "Ama Buckets");
+        ledger.open("customer", customer, "reserved", Ledger.GHS);
+        ledger.post(Ledger.Posting.of("fund-" + s, "reserved", "topup", List.of(
+                Ledger.Leg.debit(Ledger.clearing("sandbox"), 95_000),
+                Ledger.Leg.credit(Ledger.code("customer", customer, "reserved", Ledger.GHS), 95_000))));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> limits.checkCredit(customer, 10_000))
+                .hasMessageContaining("maximum balance");
+        limits.checkCredit(customer, 5_000);
     }
 }

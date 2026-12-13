@@ -110,7 +110,7 @@ export function Wallet() {
               <td>{o.kind}</td>
               <td>{o.counterparty ?? "—"}</td>
               <td className="num">{formatMoney(o.amount)}</td>
-              <td><span className={`tag ${o.status === "completed" || o.status === "success" ? "active" : "pending"}`}>{o.status}</span></td>
+              <td><span className={`tag ${operationStatusClass(o.status)}`}>{operationStatusLabel(o.kind, o.status)}</span></td>
               <td>
                 <button
                   className="small secondary"
@@ -392,4 +392,17 @@ Verify payment completion using the transaction reference and authoritative back
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/** A top-up that could not be credited (for example, over the KYC tier limit) is sent back to the payer. */
+export function operationStatusLabel(kind: string, status: string): string {
+  if (status === "returned" && kind === "topup") return "returned to sender";
+  return status;
+}
+
+export function operationStatusClass(status: string): string {
+  if (status === "completed" || status === "success") return "active";
+  if (status === "failed") return "failed";
+  if (status === "returned") return "warn";
+  return "pending";
 }
