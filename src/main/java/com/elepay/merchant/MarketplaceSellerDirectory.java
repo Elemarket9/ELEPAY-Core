@@ -28,9 +28,11 @@ class MarketplaceSellerDirectory {
     private final Validator validation;
     private final Audit audit;
     private final TransactionTemplate tx;
+    private final com.elepay.common.OnboardingScreeningStatus screening;
 
     MarketplaceSellerDirectory(JdbcClient db, MerchantAccess access, Merchants merchants, Validator validation,
-            Audit audit, PlatformTransactionManager tm) {
+            Audit audit, PlatformTransactionManager tm, com.elepay.common.OnboardingScreeningStatus screening) {
+        this.screening = screening;
         this.db = db;
         this.access = access;
         this.merchants = merchants;
@@ -119,6 +121,8 @@ class MarketplaceSellerDirectory {
     }
 
     private void attestManagedSeller(UUID marketplace, UUID seller, String evidence, String actor) {
+        // Auto-onboarding never activates a seller whose onboarding screening is unresolved.
+        if (screening.blocksActivation("merchant", seller)) return;
         int activated = db.sql("""
                 UPDATE merchant SET status='active', reviewed_by=:by, reviewed_at=now()
                 WHERE id=:s AND status='pending_review' AND reviewed_at IS NULL
@@ -126,11 +130,7 @@ class MarketplaceSellerDirectory {
                     JOIN marketplace_seller r USING (marketplace_id,seller_id)
                     JOIN merchant parent ON parent.id=d.marketplace_id
                     WHERE d.marketplace_id=:m AND d.seller_id=:s AND d.managed AND r.status='active'
-                    AND parent.kind='marketplace' AND parent.status='active')
-                AND NOT EXISTS (SELECT 1 FROM pep_screening_case c
-                    WHERE c.customer_id=:s AND c.status IN ('SENIOR_REVIEW_REQUIRED','REJECTED'))
-                AND NOT EXISTS (SELECT 1 FROM ops_item o
-                    WHERE o.subject='merchant:' || CAST(:s AS text) AND o.kind='pep_screening_failed' AND o.status='open')""")
+                    AND parent.kind='marketplace' AND parent.status='active')""")
                 .param("by", "partner-attestation:" + marketplace).param("s", seller).param("m", marketplace).update();
         if (activated == 1) {
             db.sql("""
