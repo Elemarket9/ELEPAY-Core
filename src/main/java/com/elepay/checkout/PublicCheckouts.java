@@ -225,29 +225,44 @@ class PublicCheckouts {
     }
 
     @PostMapping("/v1/public/links/{slug}/checkouts")
-    public Map<String, String> checkoutFromLink(@PathVariable String slug, @Valid @RequestBody AmountRequest request) {
+    public Map<String, String> checkoutFromLink(@PathVariable String slug,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key,
+            @Valid @RequestBody AmountRequest request) {
         record L(UUID id, UUID merchant, UUID branch, Long amount, String title) {}
         L link = db.sql("SELECT id, merchant_id, branch_id, amount, title FROM payment_link WHERE slug = :s AND active")
                 .param("s", slug).query((rs, i) -> new L(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getObject(3, UUID.class), (Long) rs.getObject(4), rs.getString(5)))
                 .optional().orElseThrow(() -> ApiException.notFound("Payment link not found"));
         long amount = link.amount() != null ? link.amount() : require(request.amount());
-        var c = checkouts.create(link.merchant(), link.branch(), link.id(),
-                List.of(new CheckoutService.AllocationRequest(link.merchant(), "sale", amount, link.title())),
-                link.title(), 60, "public:link:" + slug);
-        return Map.of("reference", c.reference(), "payUrl", publicBaseUrl + "/pay/" + c.reference());
+        var result = createPublicCheckout("checkout-public-link:" + link.id(), key, request, () ->
+                new PublicCheckoutStart(checkouts.create(link.merchant(), link.branch(), link.id(),
+                        List.of(new CheckoutService.AllocationRequest(link.merchant(), "sale", amount, link.title())),
+                        link.title(), 60, "public:link:" + slug).reference()));
+        return Map.of("reference", result.reference(), "payUrl", publicBaseUrl + "/pay/" + result.reference());
     }
 
     @PostMapping("/v1/public/merchant-codes/{code}/checkouts")
-    public Map<String, String> checkoutFromCode(@PathVariable String code, @Valid @RequestBody AmountRequest request) {
+    public Map<String, String> checkoutFromCode(@PathVariable String code,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key,
+            @Valid @RequestBody AmountRequest request) {
         var merchant = merchants.findByCode(code).filter(m -> m.status().equals("active"))
                 .orElseThrow(() -> ApiException.notFound("No active merchant uses this code"));
         long amount = require(request.amount());
-        var c = checkouts.create(merchant.id(), null, null,
-                List.of(new CheckoutService.AllocationRequest(merchant.id(), "sale", amount, request.description())),
-                request.description(), 30, "public:code:" + code);
-        return Map.of("reference", c.reference(), "merchant", merchant.tradingName(),
-                "payUrl", publicBaseUrl + "/pay/" + c.reference());
+        var result = createPublicCheckout("checkout-public-code:" + merchant.id(), key, request, () ->
+                new PublicCheckoutStart(checkouts.create(merchant.id(), null, null,
+                        List.of(new CheckoutService.AllocationRequest(merchant.id(), "sale", amount, request.description())),
+                        request.description(), 30, "public:code:" + code).reference()));
+        return Map.of("reference", result.reference(), "merchant", merchant.tradingName(),
+                "payUrl", publicBaseUrl + "/pay/" + result.reference());
+    }
+
+    record PublicCheckoutStart(String reference) {}
+
+    private PublicCheckoutStart createPublicCheckout(String scope, String key, AmountRequest request,
+            java.util.function.Supplier<PublicCheckoutStart> create) {
+        // Existing integrations may omit the header; browser and retry-capable clients send it.
+        if (key == null) return create.get();
+        return txRetry.execute(() -> idempotency.execute(scope, key, request, PublicCheckoutStart.class, create));
     }
 
     record QrDecodeRequest(String payload, String qr, String qrPayload) {
