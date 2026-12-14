@@ -43,6 +43,36 @@ public class StructuringDetectionService {
     private final double smurfRatioMax;           // 0.99 of threshold
     private final int minTxnCount;                // Minimum 3 transactions
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private Duration rollingWindow() {
+        return liveSettings != null ? Duration.ofHours(liveSettings.getLong(ComplianceSettings.STRUCTURING_WINDOW_HOURS))
+                : rollingWindow;
+    }
+
+    private long reportingThresholdPesewas() {
+        return liveSettings != null ? liveSettings.getLong(ComplianceSettings.STRUCTURING_THRESHOLD) : reportingThresholdPesewas;
+    }
+
+    private double smurfRatioMin() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.SMURF_RATIO_MIN) : smurfRatioMin;
+    }
+
+    private double smurfRatioMax() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.SMURF_RATIO_MAX) : smurfRatioMax;
+    }
+
+    private int minTxnCount() {
+        return liveSettings != null ? (int) liveSettings.getLong(ComplianceSettings.STRUCTURING_MIN_COUNT) : minTxnCount;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public StructuringDetectionService(JdbcClient db) {
         this(db, 2_000_000L, Duration.ofHours(24), 0.70, 0.99, 3);
     }
@@ -71,12 +101,12 @@ public class StructuringDetectionService {
     public StructuringAlert evaluateCustomerTransactions(UUID customerId, List<TransactionRecord> transactions,
                                                          String subjectType) {
         Objects.requireNonNull(customerId, "customerId cannot be null");
-        if (transactions == null || transactions.size() < minTxnCount) {
+        if (transactions == null || transactions.size() < minTxnCount()) {
             return null;
         }
 
         Instant now = Instant.now();
-        Instant windowStart = now.minus(rollingWindow);
+        Instant windowStart = now.minus(rollingWindow());
 
         // Filter transactions in rolling window for currency GHS
         List<TransactionRecord> windowTxns = transactions.stream()
@@ -85,14 +115,14 @@ public class StructuringDetectionService {
                 .filter(t -> "GHS".equalsIgnoreCase(t.currency()))
                 .toList();
 
-        if (windowTxns.size() < minTxnCount) {
+        if (windowTxns.size() < minTxnCount()) {
             return null;
         }
 
         long totalPesewas = 0;
         int subThresholdCount = 0;
-        long lowerBound = (long) (reportingThresholdPesewas * smurfRatioMin);
-        long upperBound = (long) (reportingThresholdPesewas * smurfRatioMax);
+        long lowerBound = (long) (reportingThresholdPesewas() * smurfRatioMin());
+        long upperBound = (long) (reportingThresholdPesewas() * smurfRatioMax());
         List<UUID> matchedTxnIds = new ArrayList<>();
 
         for (TransactionRecord t : windowTxns) {
@@ -106,8 +136,8 @@ public class StructuringDetectionService {
         // Smurfing Pattern 1: Multiple individual transactions clustered just below the threshold
         boolean patternJustBelowThreshold = subThresholdCount >= 2;
         // Smurfing Pattern 2: Aggregate volume exceeds CTR reporting threshold while each individual tx < threshold
-        boolean patternAggregateExceeded = totalPesewas >= reportingThresholdPesewas
-                && windowTxns.stream().allMatch(t -> t.amountPesewas() < reportingThresholdPesewas);
+        boolean patternAggregateExceeded = totalPesewas >= reportingThresholdPesewas()
+                && windowTxns.stream().allMatch(t -> t.amountPesewas() < reportingThresholdPesewas());
 
         if (!patternJustBelowThreshold && !patternAggregateExceeded) {
             return null;
@@ -134,7 +164,7 @@ public class StructuringDetectionService {
                 caseNumber,
                 customerId,
                 totalPesewas,
-                reportingThresholdPesewas,
+                reportingThresholdPesewas(),
                 windowTxns.size(),
                 confidence,
                 matchedTxnIds,
@@ -145,7 +175,7 @@ public class StructuringDetectionService {
             // No catch: a structuring case that was not stored must not look as if it was.
             {
                 String evidence = String.format("{\"threshold\":%d,\"total\":%d,\"txnCount\":%d,\"txns\":%s}",
-                        reportingThresholdPesewas, totalPesewas, windowTxns.size(), matchedTxnIds.toString());
+                        reportingThresholdPesewas(), totalPesewas, windowTxns.size(), matchedTxnIds.toString());
                 db.sql("""
                     INSERT INTO compliance_case
                     (id, case_number, case_type, customer_id, subject_type, priority, priority_score, exposure_amount_pesewas, confidence_score, triggered_rule, status, evidence_payload, created_at, updated_at)

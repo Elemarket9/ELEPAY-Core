@@ -25,14 +25,25 @@ public class GeoVelocityService {
     private final JdbcClient db;
     private final double maxAccuracyRadiusMeters;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private double maxAccuracyRadiusMeters() {
+        return liveSettings != null ? liveSettings.getDouble(RiskSettings.GEO_MAX_ACCURACY) : maxAccuracyRadiusMeters;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public GeoVelocityService(JdbcClient db) {
         this(db, DEFAULT_MAX_ACCURACY_RADIUS_METERS);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public GeoVelocityService(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.geo.max-accuracy-radius-meters:50000.0}")
             double maxAccuracyRadiusMeters) {
         this.db = db;
         this.maxAccuracyRadiusMeters = Double.isFinite(maxAccuracyRadiusMeters) && maxAccuracyRadiusMeters > 0.0
@@ -175,8 +186,8 @@ public class GeoVelocityService {
         );
 
         // Adjust for accuracy radius (subtract conservative radius in km, capped to prevent bypass)
-        double acc1 = clampAccuracyMeters(prev.accuracyRadiusMeters(), maxAccuracyRadiusMeters) / 1000.0;
-        double acc2 = clampAccuracyMeters(currentLocation.accuracyRadiusMeters(), maxAccuracyRadiusMeters) / 1000.0;
+        double acc1 = clampAccuracyMeters(prev.accuracyRadiusMeters(), maxAccuracyRadiusMeters()) / 1000.0;
+        double acc2 = clampAccuracyMeters(currentLocation.accuracyRadiusMeters(), maxAccuracyRadiusMeters()) / 1000.0;
         double effectiveDistanceKm = Math.max(0.0, distanceKm - (acc1 + acc2));
 
         long deltaMillis = Duration.between(prev.recordedAt(), now).toMillis();

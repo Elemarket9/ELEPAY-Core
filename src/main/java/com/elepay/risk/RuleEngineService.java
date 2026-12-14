@@ -30,11 +30,40 @@ public class RuleEngineService {
     private final long highValueAmountMinorUnits;
     private final int deviceCompromiseScore;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private int geoVpnScore() {
+        return liveSettings != null ? (int) liveSettings.getLong(RiskSettings.RULE_GEO_VPN) : geoVpnScore;
+    }
+
+    private int simAgingScore() {
+        return liveSettings != null ? (int) liveSettings.getLong(RiskSettings.RULE_SIM_AGING) : simAgingScore;
+    }
+
+    private int simUnavailableScore() {
+        return liveSettings != null ? (int) liveSettings.getLong(RiskSettings.RULE_SIM_UNAVAILABLE) : simUnavailableScore;
+    }
+
+    private long highValueAmountMinorUnits() {
+        return liveSettings != null ? liveSettings.getLong(RiskSettings.RULE_HIGH_VALUE) : highValueAmountMinorUnits;
+    }
+
+    private int deviceCompromiseScore() {
+        return liveSettings != null ? (int) liveSettings.getLong(RiskSettings.RULE_DEVICE_COMPROMISE) : deviceCompromiseScore;
+    }
+
     public RuleEngineService(JdbcClient db) {
         this(db, new ObjectMapper(), 25, 20, 15, 200_000L, 50);
     }
 
-    public RuleEngineService(JdbcClient db, ObjectMapper objectMapper) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public RuleEngineService(JdbcClient db, @org.springframework.beans.factory.annotation.Autowired(required = false) ObjectMapper objectMapper) {
         this(db, objectMapper, 25, 20, 15, 200_000L, 50);
     }
 
@@ -42,15 +71,14 @@ public class RuleEngineService {
         this(db, objectMapper, geoVpnScore, simAgingScore, simUnavailableScore, 200_000L, 50);
     }
 
-    @Autowired
     public RuleEngineService(
             JdbcClient db,
-            @Autowired(required = false) ObjectMapper objectMapper,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.rules.geo-vpn-score:25}") int geoVpnScore,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.rules.sim-aging-score:20}") int simAgingScore,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.rules.sim-unavailable-score:15}") int simUnavailableScore,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.rules.high-value-amount-minor-units:200000}") long highValueAmountMinorUnits,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.rules.device-compromise-score:50}") int deviceCompromiseScore) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) ObjectMapper objectMapper,
+            int geoVpnScore,
+            int simAgingScore,
+            int simUnavailableScore,
+            long highValueAmountMinorUnits,
+            int deviceCompromiseScore) {
         this.db = db;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
         this.geoVpnScore = Math.max(0, geoVpnScore);
@@ -113,16 +141,16 @@ public class RuleEngineService {
         RiskDecision worstDecision = RiskDecision.ALLOW;
 
         // Rule 1: High Single Transaction Amount (Declarative threshold)
-        boolean isHighValue = context.amountMinorUnits() >= highValueAmountMinorUnits;
+        boolean isHighValue = context.amountMinorUnits() >= highValueAmountMinorUnits();
         treeTrace.add(new DecisionTreeNode(
                 "Check_High_Value",
-                "amount >= " + highValueAmountMinorUnits + " minor units",
+                "amount >= " + highValueAmountMinorUnits() + " minor units",
                 isHighValue,
                 isHighValue ? "Add score +20, require STEP_UP" : "Pass"
         ));
         if (isHighValue) {
             hits.add(new RuleHit("RULE_AMT_001", "High Value Transfer Threshold", ENGINE_VERSION, 20, RiskDecision.STEP_UP,
-                    String.format("Transaction amount exceeds %.2f threshold", highValueAmountMinorUnits / 100.0)));
+                    String.format("Transaction amount exceeds %.2f threshold", highValueAmountMinorUnits() / 100.0)));
             totalScore += 20;
             worstDecision = elevate(worstDecision, RiskDecision.STEP_UP);
         }
@@ -153,7 +181,7 @@ public class RuleEngineService {
                 "geoResult.impossibleTravel == true or geoResult.decision != ALLOW",
                 geoTriggered,
                 impossibleTravel ? "Add score +35, REJECT"
-                        : (geoElevated ? "Add score +" + geoVpnScore + ", apply geo decision (" + context.geoResult().decision() + ")" : "Pass")
+                        : (geoElevated ? "Add score +" + geoVpnScore() + ", apply geo decision (" + context.geoResult().decision() + ")" : "Pass")
         ));
         if (impossibleTravel) {
             hits.add(new RuleHit("RULE_GEO_003", "Impossible Travel Speed Anomaly", ENGINE_VERSION, 35, RiskDecision.REJECT,
@@ -162,18 +190,18 @@ public class RuleEngineService {
             worstDecision = elevate(worstDecision, RiskDecision.REJECT);
         } else if (geoElevated) {
             RiskDecision geoDec = context.geoResult().decision();
-            hits.add(new RuleHit("RULE_GEO_003", "Geo-Velocity Anomaly (VPN/Proxy Shift)", ENGINE_VERSION, geoVpnScore, geoDec,
+            hits.add(new RuleHit("RULE_GEO_003", "Geo-Velocity Anomaly (VPN/Proxy Shift)", ENGINE_VERSION, geoVpnScore(), geoDec,
                     context.geoResult().explanation()));
-            totalScore += geoVpnScore;
+            totalScore += geoVpnScore();
             worstDecision = elevate(worstDecision, geoDec);
         }
 
         // Rule 4: Device Compromise (Emulator or Rooted)
         boolean deviceCompromised = context.deviceResult() != null &&
-                (context.deviceResult().riskScore() >= deviceCompromiseScore || context.deviceResult().isMultiAccount());
+                (context.deviceResult().riskScore() >= deviceCompromiseScore() || context.deviceResult().isMultiAccount());
         treeTrace.add(new DecisionTreeNode(
                 "Check_Device_Trust",
-                "deviceRisk >= " + deviceCompromiseScore + " or isMultiAccount",
+                "deviceRisk >= " + deviceCompromiseScore() + " or isMultiAccount",
                 deviceCompromised,
                 deviceCompromised ? "Add score +30, STEP_UP" : "Pass"
         ));
@@ -207,7 +235,7 @@ public class RuleEngineService {
         } else if (simElevated) {
             RiskDecision simDec = context.simResult().decision();
             int simScore = context.simResult().status() == SimSwapService.SimSignalStatus.VERIFIED_AGING_SWAP
-                    ? simAgingScore : simUnavailableScore;
+                    ? simAgingScore() : simUnavailableScore();
             String simRuleName = context.simResult().status() == SimSwapService.SimSignalStatus.SIGNAL_UNAVAILABLE
                     ? "Telco SIM Signal Unavailable"
                     : "Aging IMSI SIM Swap Alert";

@@ -61,17 +61,36 @@ public class Retention {
     private final Map<UUID, LegalHold> legalHolds = new ConcurrentHashMap<>();
     private final List<RedactionResult> redactionAuditLog = new ArrayList<>();
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Retention periods are console settings (Settings → Record retention), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    /** The current retention period for a category: the console value when live, else the registered policy. */
+    private int retentionMonths(RecordCategory category, RetentionPolicy policy) {
+        if (liveSettings == null) return policy.retentionMonths();
+        return switch (category) {
+            case TRANSACTION -> liveSettings.getInt(ComplianceSettings.RETAIN_TRANSACTIONS);
+            case KYC_IDENTIFICATION -> liveSettings.getInt(ComplianceSettings.RETAIN_KYC);
+            case TAX -> liveSettings.getInt(ComplianceSettings.RETAIN_TAX);
+            case OPERATIONAL_LOG -> liveSettings.getInt(ComplianceSettings.RETAIN_OPERATIONAL);
+        };
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public Retention(JdbcClient db) {
         this(db, 60, 60, 72, 12);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public Retention(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.transaction-months:60}") int transactionMonths,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.kyc-months:60}") int kycMonths,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.tax-months:72}") int taxMonths,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.operational-log-months:12}") int operationalLogMonths) {
+            int transactionMonths,
+            int kycMonths,
+            int taxMonths,
+            int operationalLogMonths) {
         this.db = db;
         // Default statutory baselines
         registerPolicy(new RetentionPolicy("AML_FINANCIAL_RECORDS", RecordCategory.TRANSACTION, transactionMonths > 0 ? transactionMonths : 60, "Anti-Money Laundering Act, 2020 (Act 1044) & BoG Directives"));
@@ -186,7 +205,7 @@ public class Retention {
         }
 
         long daysElapsed = Duration.between(recordCreatedAt, Instant.now()).toDays();
-        long requiredDays = (long) policy.retentionMonths() * 30L;
+        long requiredDays = (long) retentionMonths(category, policy) * 30L;
         return daysElapsed >= requiredDays;
     }
 

@@ -33,6 +33,10 @@ public class EnterpriseWithdrawalComplianceService {
     public static final SettingDefinition TIER1_DAILY = daily(1, BOG_TIER_1_DAILY_LIMIT);
     public static final SettingDefinition TIER2_DAILY = daily(2, BOG_TIER_2_DAILY_LIMIT);
     public static final SettingDefinition TIER3_DAILY = daily(3, BOG_TIER_3_DAILY_LIMIT);
+    public static final SettingDefinition SANCTIONS_MATCH = SettingDefinition.ratio(
+            "enterprise.payout.sanctions_match_threshold", AREA, "Withdrawal sanctions match score",
+            "Name similarity (0 to 1) at which an enterprise withdrawal recipient is blocked as a likely sanctions match.",
+            "0.85", "0.5", "1");
 
     private static SettingDefinition daily(int tier, long dflt) {
         return new SettingDefinition("enterprise.payout.tier" + tier + "_daily_limit", AREA,
@@ -46,12 +50,11 @@ public class EnterpriseWithdrawalComplianceService {
     static class Settings implements SettingDefinitions {
         @Override
         public java.util.List<SettingDefinition> settings() {
-            return java.util.List.of(TIER1_DAILY, TIER2_DAILY, TIER3_DAILY);
+            return java.util.List.of(TIER1_DAILY, TIER2_DAILY, TIER3_DAILY, SANCTIONS_MATCH);
         }
     }
 
     private final PlatformSettings settings;
-    private final double sanctionsSimilarityThreshold;
 
     // Concurrent in-memory daily accumulator: "enterpriseId:customerId:date" -> totalWithdrawnPesewas
     private final Map<String, Long> dailyAccumulators = new ConcurrentHashMap<>();
@@ -60,20 +63,18 @@ public class EnterpriseWithdrawalComplianceService {
             SanctionsScreeningService sanctionsService,
             JdbcClient db
     ) {
-        this(sanctionsService, db, null, 0.85);
+        this(sanctionsService, db, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public EnterpriseWithdrawalComplianceService(
             @org.springframework.beans.factory.annotation.Autowired(required = false) SanctionsScreeningService sanctionsService,
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) PlatformSettings settings,
-            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.payout.sanctions-similarity-threshold:0.85}") double sanctionsSimilarityThreshold
+            @org.springframework.beans.factory.annotation.Autowired(required = false) PlatformSettings settings
     ) {
         this.sanctionsService = sanctionsService != null ? sanctionsService : new SanctionsScreeningService(db);
         this.db = db;
         this.settings = settings;
-        this.sanctionsSimilarityThreshold = sanctionsSimilarityThreshold;
     }
 
     /**
@@ -103,7 +104,7 @@ public class EnterpriseWithdrawalComplianceService {
         if (sanctionsService != null && customerName != null && !customerName.isBlank()) {
             List<ScreeningMatch> matches = sanctionsService.screenName(customerName);
             for (ScreeningMatch match : matches) {
-                if (match.similarityScore() >= sanctionsSimilarityThreshold) {
+                if (match.similarityScore() >= Double.parseDouble(PlatformSettings.valueOf(settings, SANCTIONS_MATCH))) {
                     return ComplianceCheckResult.sanctionsViolation(
                             "Sanctions screening match detected (" + match.matchType() + " score="
                                     + String.format("%.2f", match.similarityScore()) + ") against listed entity: "

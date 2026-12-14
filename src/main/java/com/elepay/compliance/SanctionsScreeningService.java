@@ -78,15 +78,31 @@ public class SanctionsScreeningService implements com.elepay.common.SanctionsScr
     private final double jaroWinklerThreshold;
     private final double soundexSecondaryThreshold;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private double jaroWinklerThreshold() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.SANCTIONS_MATCH) : jaroWinklerThreshold;
+    }
+
+    private double soundexSecondaryThreshold() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.SANCTIONS_SECONDARY) : soundexSecondaryThreshold;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public SanctionsScreeningService(JdbcClient db) {
         this(db, JARO_WINKLER_THRESHOLD, 0.70);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public SanctionsScreeningService(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.sanctions.jaro-winkler-threshold:0.85}") double jaroWinklerThreshold,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.sanctions.soundex-secondary-threshold:0.70}") double soundexSecondaryThreshold) {
+            double jaroWinklerThreshold,
+            double soundexSecondaryThreshold) {
         this.db = db;
         this.jaroWinklerThreshold = jaroWinklerThreshold;
         this.soundexSecondaryThreshold = soundexSecondaryThreshold;
@@ -160,7 +176,7 @@ public class SanctionsScreeningService implements com.elepay.common.SanctionsScr
 
             // 2. Jaro-Winkler similarity
             double jwScore = computeJaroWinkler(normCandidate, normEntry);
-            if (jwScore >= jaroWinklerThreshold) {
+            if (jwScore >= jaroWinklerThreshold()) {
                 matches.add(new ScreeningMatch(entry, MatchType.JARO_WINKLER, jwScore));
                 continue;
             }
@@ -168,7 +184,7 @@ public class SanctionsScreeningService implements com.elepay.common.SanctionsScr
             // 3. Soundex phonetic match
             if (candidateSoundex.equals(entry.soundexCode())) {
                 double secondaryJw = computeJaroWinkler(normCandidate, normEntry);
-                if (secondaryJw >= soundexSecondaryThreshold) {
+                if (secondaryJw >= soundexSecondaryThreshold()) {
                     matches.add(new ScreeningMatch(entry, MatchType.SOUNDEX, secondaryJw));
                 }
             }

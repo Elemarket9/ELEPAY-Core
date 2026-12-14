@@ -70,6 +70,35 @@ public class AmlMonitoringService {
     private final long rapidMovementWindowMinutes;
     private final double rapidMovementRatio;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private long dormancyDaysThreshold() {
+        return liveSettings != null ? liveSettings.getLong(ComplianceSettings.DORMANCY_DAYS) : dormancyDaysThreshold;
+    }
+
+    private long dormancyMinAmountPesewas() {
+        return liveSettings != null ? liveSettings.getLong(ComplianceSettings.DORMANCY_MIN_AMOUNT) : dormancyMinAmountPesewas;
+    }
+
+    private int velocitySpikeMultiplier() {
+        return liveSettings != null ? (int) liveSettings.getLong(ComplianceSettings.VELOCITY_SPIKE_MULTIPLIER) : velocitySpikeMultiplier;
+    }
+
+    private long rapidMovementWindowMinutes() {
+        return liveSettings != null ? liveSettings.getLong(ComplianceSettings.RAPID_MOVEMENT_WINDOW) : rapidMovementWindowMinutes;
+    }
+
+    private double rapidMovementRatio() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.RAPID_MOVEMENT_RATIO) : rapidMovementRatio;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public AmlMonitoringService(JdbcClient db) {
         this(db, 180L, 1_000_000L, 4, 15L, 0.80);
     }
@@ -128,7 +157,7 @@ public class AmlMonitoringService {
         // Rule 2: Dormant account reactivation
         if (event.lastActivityTimestamp() != null) {
             long daysInactive = Duration.between(event.lastActivityTimestamp(), event.timestamp()).toDays();
-            if (daysInactive >= dormancyDaysThreshold && event.amountPesewas() >= dormancyMinAmountPesewas) {
+            if (daysInactive >= dormancyDaysThreshold() && event.amountPesewas() >= dormancyMinAmountPesewas()) {
                 generated.add(createCase(
                         event.customerId(),
                         AmlRule.DORMANT_ACTIVATION,
@@ -143,7 +172,7 @@ public class AmlMonitoringService {
 
         // Rule 3: Velocity Spike
         if (event.averageDailyBaselinePesewas() > 0) {
-            if (event.amountPesewas() >= event.averageDailyBaselinePesewas() * velocitySpikeMultiplier) {
+            if (event.amountPesewas() >= event.averageDailyBaselinePesewas() * velocitySpikeMultiplier()) {
                 generated.add(createCase(
                         event.customerId(),
                         AmlRule.VELOCITY_SPIKE,
@@ -158,10 +187,10 @@ public class AmlMonitoringService {
 
         // Rule 4: Rapid Movement of Funds
         if ("OUTFLOW".equalsIgnoreCase(event.direction()) && recentCustomerEvents != null) {
-            Instant windowAgo = event.timestamp().minus(Duration.ofMinutes(rapidMovementWindowMinutes));
+            Instant windowAgo = event.timestamp().minus(Duration.ofMinutes(rapidMovementWindowMinutes()));
             for (AmlEvent prior : recentCustomerEvents) {
                 if ("INFLOW".equalsIgnoreCase(prior.direction()) && prior.timestamp().isAfter(windowAgo)) {
-                    if (event.amountPesewas() >= (long) (prior.amountPesewas() * rapidMovementRatio)) {
+                    if (event.amountPesewas() >= (long) (prior.amountPesewas() * rapidMovementRatio())) {
                         generated.add(createCase(
                                 event.customerId(),
                                 AmlRule.RAPID_MOVEMENT,

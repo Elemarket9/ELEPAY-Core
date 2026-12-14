@@ -114,6 +114,28 @@ public record SettingDefinition(String key, String area, String label, String de
         };
     }
 
+    /** The value must be strictly above another setting's current value (e.g. a critical level above a high one). */
+    public static Validator above(String otherKey, String otherName) {
+        return (value, current) -> {
+            String other = current.apply(otherKey);
+            if (other != null && new BigDecimal(value).compareTo(new BigDecimal(other)) <= 0) {
+                throw new IllegalArgumentException("Must be above " + other + " (" + otherName + ")");
+            }
+            return value;
+        };
+    }
+
+    /** The value must be strictly below another setting's current value. */
+    public static Validator below(String otherKey, String otherName) {
+        return (value, current) -> {
+            String other = current.apply(otherKey);
+            if (other != null && new BigDecimal(value).compareTo(new BigDecimal(other)) >= 0) {
+                throw new IllegalArgumentException("Must be below " + other + " (" + otherName + ")");
+            }
+            return value;
+        };
+    }
+
     /** Adds a cross-setting rule after the value's own validation. */
     public static Validator and(Validator first, Validator second) {
         return (value, current) -> second.validate(first.validate(value, current), current);

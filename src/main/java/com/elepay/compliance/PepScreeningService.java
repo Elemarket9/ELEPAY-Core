@@ -62,15 +62,31 @@ public class PepScreeningService {
     private final double jaroWinklerThreshold;
     private final double soundexSecondaryThreshold;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private double jaroWinklerThreshold() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.PEP_MATCH) : jaroWinklerThreshold;
+    }
+
+    private double soundexSecondaryThreshold() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.PEP_SECONDARY) : soundexSecondaryThreshold;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public PepScreeningService(JdbcClient db) {
         this(db, 0.85, 0.70);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public PepScreeningService(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.pep.jaro-winkler-threshold:0.85}") double jaroWinklerThreshold,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.pep.soundex-secondary-threshold:0.70}") double soundexSecondaryThreshold) {
+            double jaroWinklerThreshold,
+            double soundexSecondaryThreshold) {
         this.db = db;
         this.jaroWinklerThreshold = jaroWinklerThreshold;
         this.soundexSecondaryThreshold = soundexSecondaryThreshold;
@@ -139,10 +155,10 @@ public class PepScreeningService {
             }
 
             double jw = SanctionsScreeningService.computeJaroWinkler(normQuery, normPep);
-            if (jw >= jaroWinklerThreshold && jw > highestConfidence) {
+            if (jw >= jaroWinklerThreshold() && jw > highestConfidence) {
                 bestMatch = entry;
                 highestConfidence = jw;
-            } else if (querySoundex.equals(entry.soundexCode()) && jw >= soundexSecondaryThreshold && jw > highestConfidence) {
+            } else if (querySoundex.equals(entry.soundexCode()) && jw >= soundexSecondaryThreshold() && jw > highestConfidence) {
                 bestMatch = entry;
                 highestConfidence = jw;
             }

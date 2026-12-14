@@ -22,17 +22,41 @@ public class SimSwapService {
     private final long recentRejectAmountMinorUnits;
     private final long agingStepUpAmountMinorUnits;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private long recentWindowHours() {
+        return liveSettings != null ? liveSettings.getLong(RiskSettings.SIM_RECENT_WINDOW) : recentWindowHours;
+    }
+
+    private long agingWindowHours() {
+        return liveSettings != null ? liveSettings.getLong(RiskSettings.SIM_AGING_WINDOW) : agingWindowHours;
+    }
+
+    private long recentRejectAmountMinorUnits() {
+        return liveSettings != null ? liveSettings.getLong(RiskSettings.SIM_RECENT_REJECT) : recentRejectAmountMinorUnits;
+    }
+
+    private long agingStepUpAmountMinorUnits() {
+        return liveSettings != null ? liveSettings.getLong(RiskSettings.SIM_AGING_STEP_UP) : agingStepUpAmountMinorUnits;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public SimSwapService(JdbcClient db) {
         this(db, 48L, 168L, 50_000L, 200_000L);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public SimSwapService(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.sim-swap.recent-window-hours:48}") long recentWindowHours,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.sim-swap.aging-window-hours:168}") long agingWindowHours,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.sim-swap.recent-reject-amount-minor-units:50000}") long recentRejectAmountMinorUnits,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.sim-swap.aging-step-up-amount-minor-units:200000}") long agingStepUpAmountMinorUnits) {
+            long recentWindowHours,
+            long agingWindowHours,
+            long recentRejectAmountMinorUnits,
+            long agingStepUpAmountMinorUnits) {
         this.db = db;
         this.recentWindowHours = recentWindowHours > 0 ? recentWindowHours : 48L;
         this.agingWindowHours = agingWindowHours > 0 ? agingWindowHours : 168L;
@@ -99,34 +123,34 @@ public class SimSwapService {
         }
 
         long hoursSinceSwap = Math.max(0, Duration.between(imsiLastSwappedAt, now).toHours());
-        boolean swapDetected = hoursSinceSwap <= agingWindowHours;
+        boolean swapDetected = hoursSinceSwap <= agingWindowHours();
 
         SimSignalStatus status;
         RiskDecision decision;
         String explanation;
 
-        if (hoursSinceSwap < recentWindowHours) {
+        if (hoursSinceSwap < recentWindowHours()) {
             status = SimSignalStatus.VERIFIED_RECENT_SWAP;
-            if (transactionAmountMinorUnits > recentRejectAmountMinorUnits) {
+            if (transactionAmountMinorUnits > recentRejectAmountMinorUnits()) {
                 decision = RiskDecision.REJECT;
-                explanation = "Critical: SIM swapped " + hoursSinceSwap + "h ago (<" + recentWindowHours + "h). High-value transaction blocked to prevent ATO";
+                explanation = "Critical: SIM swapped " + hoursSinceSwap + "h ago (<" + recentWindowHours() + "h). High-value transaction blocked to prevent ATO";
             } else {
                 decision = RiskDecision.STEP_UP;
                 explanation = "Recent SIM swap detected (" + hoursSinceSwap + "h ago). Mandatory biometric step-up challenge required";
             }
-        } else if (hoursSinceSwap <= agingWindowHours) {
+        } else if (hoursSinceSwap <= agingWindowHours()) {
             status = SimSignalStatus.VERIFIED_AGING_SWAP;
-            if (transactionAmountMinorUnits > agingStepUpAmountMinorUnits) {
+            if (transactionAmountMinorUnits > agingStepUpAmountMinorUnits()) {
                 decision = RiskDecision.STEP_UP;
-                explanation = "SIM swap within " + agingWindowHours + "h (" + hoursSinceSwap + "h ago). Step-up required for elevated amount";
+                explanation = "SIM swap within " + agingWindowHours() + "h (" + hoursSinceSwap + "h ago). Step-up required for elevated amount";
             } else {
                 decision = RiskDecision.ALLOW;
-                explanation = "SIM swap within " + agingWindowHours + "h (" + hoursSinceSwap + "h ago), within normal risk allowance for amount";
+                explanation = "SIM swap within " + agingWindowHours() + "h (" + hoursSinceSwap + "h ago), within normal risk allowance for amount";
             }
         } else {
             status = SimSignalStatus.VERIFIED_STABLE;
             decision = RiskDecision.ALLOW;
-            explanation = "SIM swap older than " + agingWindowHours + "h (" + hoursSinceSwap + "h ago). Low risk";
+            explanation = "SIM swap older than " + agingWindowHours() + "h (" + hoursSinceSwap + "h ago). Low risk";
         }
 
         SimSwapEvaluation eval = new SimSwapEvaluation(
