@@ -64,15 +64,40 @@ public class MultiWindowVelocityEngine {
     private final double rejectScoreThreshold;
     private final double reviewScoreThreshold;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    /** Per-window limits are console settings (Settings → Risk: velocity); the enum holds the defaults. */
+    private int countThreshold(WindowInterval w) {
+        return liveSettings != null ? liveSettings.getInt(RiskSettings.WINDOW_COUNT.get(w)) : w.getCountThreshold();
+    }
+
+    private long amountThreshold(WindowInterval w) {
+        return liveSettings != null ? liveSettings.getLong(RiskSettings.WINDOW_AMOUNT.get(w)) : w.getAmountThresholdPesewas();
+    }
+
+    private double rejectScoreThreshold() {
+        return liveSettings != null ? liveSettings.getDouble(RiskSettings.VELOCITY_REJECT) : rejectScoreThreshold;
+    }
+
+    private double reviewScoreThreshold() {
+        return liveSettings != null ? liveSettings.getDouble(RiskSettings.VELOCITY_REVIEW) : reviewScoreThreshold;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public MultiWindowVelocityEngine(JdbcClient db) {
         this(db, 100.0, 60.0);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public MultiWindowVelocityEngine(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.velocity.reject-score:100.0}") double rejectScoreThreshold,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.velocity.review-score:60.0}") double reviewScoreThreshold) {
+            double rejectScoreThreshold,
+            double reviewScoreThreshold) {
         this.db = db;
         this.rejectScoreThreshold = rejectScoreThreshold;
         this.reviewScoreThreshold = reviewScoreThreshold;
@@ -146,15 +171,15 @@ public class MultiWindowVelocityEngine {
             long total = row.total;
 
             // Score calculation for this interval
-            double countRatio = (double) count / interval.getCountThreshold();
-            double amountRatio = (double) total / interval.getAmountThresholdPesewas();
+            double countRatio = (double) count / countThreshold(interval);
+            double amountRatio = (double) total / amountThreshold(interval);
             double windowScore = Math.min(100.0, Math.max(countRatio, amountRatio) * 100.0);
 
-            if (count > interval.getCountThreshold()) {
-                triggeredRules.add("VELOCITY_COUNT_BURST_" + interval.getCode() + " (count: " + count + " > threshold: " + interval.getCountThreshold() + ")");
+            if (count > countThreshold(interval)) {
+                triggeredRules.add("VELOCITY_COUNT_BURST_" + interval.getCode() + " (count: " + count + " > threshold: " + countThreshold(interval) + ")");
             }
-            if (total > interval.getAmountThresholdPesewas()) {
-                triggeredRules.add("VELOCITY_AMOUNT_SURGE_" + interval.getCode() + " (accumulated: " + total + " > threshold: " + interval.getAmountThresholdPesewas() + ")");
+            if (total > amountThreshold(interval)) {
+                triggeredRules.add("VELOCITY_AMOUNT_SURGE_" + interval.getCode() + " (accumulated: " + total + " > threshold: " + amountThreshold(interval) + ")");
             }
 
             maxScore = Math.max(maxScore, windowScore);
@@ -176,9 +201,9 @@ public class MultiWindowVelocityEngine {
         }
 
         RiskDecision decision;
-        if (maxScore >= rejectScoreThreshold) {
+        if (maxScore >= rejectScoreThreshold()) {
             decision = RiskDecision.REJECT;
-        } else if (maxScore >= reviewScoreThreshold) {
+        } else if (maxScore >= reviewScoreThreshold()) {
             decision = RiskDecision.REVIEW;
         } else {
             decision = RiskDecision.ALLOW;

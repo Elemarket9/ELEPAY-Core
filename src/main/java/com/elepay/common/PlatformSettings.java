@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
  * refresh interval. A stored value that no longer validates is ignored in favour of the default and logged.
  */
 @Service
-public class PlatformSettings {
+public class PlatformSettings implements SettingValues {
     private static final Logger log = LoggerFactory.getLogger(PlatformSettings.class);
 
     public record Stored(String value, int version, String updatedBy, OffsetDateTime updatedAt) {}
@@ -55,21 +55,10 @@ public class PlatformSettings {
     }
 
     /** Current value: the approved stored value, or the code default. */
+    @Override
     public String get(SettingDefinition definition) {
         Stored s = current().get(definition.key());
         return s != null ? s.value() : definition.defaultValue();
-    }
-
-    public long getLong(SettingDefinition definition) {
-        return Long.parseLong(get(definition));
-    }
-
-    public int getInt(SettingDefinition definition) {
-        return Math.toIntExact(getLong(definition));
-    }
-
-    public double getDouble(SettingDefinition definition) {
-        return Double.parseDouble(get(definition));
     }
 
     /** For services also built without Spring (tests): no store means the code default. */

@@ -145,4 +145,30 @@ class PlatformSettingsIT extends PostgresTestBase {
         var history = api.call("GET", "/v1/ops/settings/payouts.max_batch_size/history", support, null, null);
         assertThat(history.body().get(0).path("newValue").asString()).isEqualTo("250");
     }
+
+    @Test
+    void everyBusinessAreaIsManagedInTheConsole() {
+        var keys = settings.list().stream().map(PlatformSettings.View::key).toList();
+        assertThat(keys).doesNotHaveDuplicates();
+        assertThat(keys).contains(
+                "checkout.fee.customer.momo_bps", "rails.mtn.fee_bps", "rails.routing.max_amount",
+                "treasury.revenue_sweep.clawback_buffer", "compliance.aml.dormancy_days",
+                "compliance.retention.kyc_months", "compliance.alerts.critical_score", "risk.ato.reject_score",
+                "risk.velocity.window_24h.max_amount", "credit.underwriting.base_factor_rate",
+                "lending.delinquency.default_days", "agents.tier3.daily_limit", "wallet.limits.max_daily",
+                "payouts.large_payout_threshold", "settlement.max_hold_days", "fx.rate.ttl_minutes",
+                "bills.ecg.rate.commercial", "pos.reconciliation.max_tolerance", "kds.receipt.footer");
+        // Every stored default passes its own validation.
+        for (var v : settings.list()) {
+            assertThat(settings.validate(v.key(), v.defaultValue())).isEqualTo(v.defaultValue());
+        }
+    }
+
+    @Test
+    void consoleChangesReachTheMoneyPaths() {
+        var checkout = new com.elepay.checkout.CheckoutConfigService(settings);
+        assertThat(checkout.calculateCustomerFee("momo", 10_000)).isZero();
+        com.elepay.TestSettings.set(settings, com.elepay.checkout.CheckoutConfigService.FEE_MOMO_BPS, 150);
+        assertThat(checkout.calculateCustomerFee("momo", 10_000)).isEqualTo(150);
+    }
 }

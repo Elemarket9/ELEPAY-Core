@@ -34,6 +34,18 @@ public class KdsPrintService {
         this(db, merchants, CLAIM_TIMEOUT_SECONDS, MAX_ATTEMPTS, KitchenStationService.SCREEN_STALE_SECONDS, "GHS", "THANK YOU!");
     }
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** The receipt footer is a console setting (Settings → POS and kitchen), not an environment variable. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private String receiptFooter() {
+        return liveSettings != null ? liveSettings.get(com.elepay.merchanttools.PosSettings.KDS_RECEIPT_FOOTER) : receiptFooter;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public KdsPrintService(
             JdbcClient db,
@@ -41,8 +53,19 @@ public class KdsPrintService {
             @org.springframework.beans.factory.annotation.Value("${elepay.kds.print.claim-timeout-seconds:60}") int claimTimeoutSeconds,
             @org.springframework.beans.factory.annotation.Value("${elepay.kds.print.max-attempts:5}") int maxAttempts,
             @org.springframework.beans.factory.annotation.Value("${elepay.kds.station.screen-stale-seconds:120}") int screenStaleSeconds,
-            @org.springframework.beans.factory.annotation.Value("${elepay.pos.receipt.default-currency:GHS}") String receiptCurrency,
-            @org.springframework.beans.factory.annotation.Value("${elepay.kds.receipt.footer:THANK YOU!}") String receiptFooter) {
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.receipt.default-currency:GHS}") String receiptCurrency) {
+        this(db, merchants, claimTimeoutSeconds, maxAttempts, screenStaleSeconds, receiptCurrency,
+                com.elepay.merchanttools.PosSettings.KDS_RECEIPT_FOOTER.defaultValue());
+    }
+
+    public KdsPrintService(
+            JdbcClient db,
+            MerchantAccess merchants,
+            int claimTimeoutSeconds,
+            int maxAttempts,
+            int screenStaleSeconds,
+            String receiptCurrency,
+            String receiptFooter) {
         this.db = db;
         this.merchants = merchants;
         this.claimTimeoutSeconds = claimTimeoutSeconds > 0 ? claimTimeoutSeconds : CLAIM_TIMEOUT_SECONDS;
@@ -201,7 +224,7 @@ public class KdsPrintService {
                 order.createdAt(), reprint, lines,
                 order.subtotalPesewas(), order.discountPesewas(), order.taxPesewas(), order.tipPesewas(),
                 order.totalPesewas(), order.paidPesewas(), order.changePesewas(), payments
-        ), width, receiptCurrency, receiptFooter);
+        ), width, receiptCurrency, receiptFooter());
 
         UUID id = UUID.randomUUID();
         db.sql("""

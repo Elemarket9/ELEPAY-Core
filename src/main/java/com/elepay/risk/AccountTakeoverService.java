@@ -22,16 +22,36 @@ public class AccountTakeoverService {
     private final int stepUpScoreThreshold;
     private final int reviewScoreThreshold;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private int rejectScoreThreshold() {
+        return liveSettings != null ? (int) liveSettings.getLong(RiskSettings.ATO_REJECT) : rejectScoreThreshold;
+    }
+
+    private int stepUpScoreThreshold() {
+        return liveSettings != null ? (int) liveSettings.getLong(RiskSettings.ATO_STEP_UP) : stepUpScoreThreshold;
+    }
+
+    private int reviewScoreThreshold() {
+        return liveSettings != null ? (int) liveSettings.getLong(RiskSettings.ATO_REVIEW) : reviewScoreThreshold;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public AccountTakeoverService(JdbcClient db) {
         this(db, 75, 50, 25);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public AccountTakeoverService(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.ato.reject-score:75}") int rejectScoreThreshold,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.ato.step-up-score:50}") int stepUpScoreThreshold,
-            @org.springframework.beans.factory.annotation.Value("${elepay.risk.ato.review-score:25}") int reviewScoreThreshold) {
+            int rejectScoreThreshold,
+            int stepUpScoreThreshold,
+            int reviewScoreThreshold) {
         this.db = db;
         this.rejectScoreThreshold = rejectScoreThreshold;
         this.stepUpScoreThreshold = stepUpScoreThreshold;
@@ -94,13 +114,13 @@ public class AccountTakeoverService {
         RiskDecision decision;
         String summary;
 
-        if (finalScore >= rejectScoreThreshold) {
+        if (finalScore >= rejectScoreThreshold()) {
             decision = RiskDecision.REJECT;
             summary = "Critical account takeover risk: multiple correlated compromise indicators detected";
-        } else if (finalScore >= stepUpScoreThreshold) {
+        } else if (finalScore >= stepUpScoreThreshold()) {
             decision = RiskDecision.STEP_UP;
             summary = "Elevated account takeover risk: step-up authentication required to confirm identity";
-        } else if (finalScore >= reviewScoreThreshold) {
+        } else if (finalScore >= reviewScoreThreshold()) {
             decision = RiskDecision.REVIEW;
             summary = "Low-to-moderate risk: signals noted for review";
         } else {

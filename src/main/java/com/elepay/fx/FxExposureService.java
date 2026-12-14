@@ -28,18 +28,34 @@ public class FxExposureService {
     private final int breachTargetPct;
     private final int warningHedgePct;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private int breachTargetPct() {
+        return liveSettings != null ? (int) liveSettings.getLong(FxSettings.BREACH_TARGET_PCT) : breachTargetPct;
+    }
+
+    private int warningHedgePct() {
+        return liveSettings != null ? (int) liveSettings.getLong(FxSettings.WARNING_HEDGE_PCT) : warningHedgePct;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public FxExposureService(JdbcClient db, Ledger ledger, OpsQueue ops, Outbox outbox) {
         this(db, ledger, ops, outbox, 80, 20);
     }
 
-    @Autowired
     public FxExposureService(
             JdbcClient db,
             Ledger ledger,
             OpsQueue ops,
             Outbox outbox,
-            @Value("${elepay.fx.exposure.breach-target-pct:80}") int breachTargetPct,
-            @Value("${elepay.fx.exposure.warning-hedge-pct:20}") int warningHedgePct
+            int breachTargetPct,
+            int warningHedgePct
     ) {
         this.db = db;
         this.ledger = ledger;
@@ -131,8 +147,8 @@ public class FxExposureService {
             } else {
                 String action = nofp > 0 ? "SELL_" + currency : "BUY_" + currency;
                 long hedgeAmount = breach
-                        ? (absNofp - (limit.maxNetOpenPosition() * breachTargetPct / 100))
-                        : (absNofp * warningHedgePct / 100);
+                        ? (absNofp - (limit.maxNetOpenPosition() * breachTargetPct() / 100))
+                        : (absNofp * warningHedgePct() / 100);
 
                 UUID triggerId = UUID.randomUUID();
                 db.sql("""

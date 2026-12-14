@@ -50,6 +50,19 @@ public class TransactionMonitor {
     private final com.elepay.checkout.CheckoutLookup checkouts;
     private final long velocityFloorPesewas;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private long velocityFloorPesewas() {
+        return liveSettings != null ? liveSettings.getLong(ComplianceSettings.VELOCITY_FLOOR) : velocityFloorPesewas;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public TransactionMonitor(JdbcClient db, AmlMonitoringService aml, StructuringDetectionService structuring,
                               OpsQueue ops, PlatformTransactionManager tm,
                               com.elepay.wallet.CustomerDirectory customers, com.elepay.payout.Payouts payouts,
@@ -57,12 +70,11 @@ public class TransactionMonitor {
         this(db, aml, structuring, ops, tm, customers, payouts, checkouts, VELOCITY_FLOOR_PESEWAS);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public TransactionMonitor(JdbcClient db, AmlMonitoringService aml, StructuringDetectionService structuring,
                               OpsQueue ops, PlatformTransactionManager tm,
                               com.elepay.wallet.CustomerDirectory customers, com.elepay.payout.Payouts payouts,
                               com.elepay.checkout.CheckoutLookup checkouts,
-                              @org.springframework.beans.factory.annotation.Value("${elepay.compliance.monitor.velocity-floor-pesewas:500000}") long velocityFloorPesewas) {
+                              long velocityFloorPesewas) {
         this.customers = customers;
         this.payouts = payouts;
         this.checkouts = checkouts;
@@ -142,7 +154,7 @@ public class TransactionMonitor {
         // A daily average means something only with a month of history, and a spike only matters above a floor;
         // otherwise every second payment of a new or occasional user would be a "4x spike".
         boolean monthOfHistory = stats.firstSeen() != null && !stats.firstSeen().isAfter(baselineFrom);
-        long baseline = monthOfHistory && amount >= velocityFloorPesewas ? stats.thirtyDayVolume() / 30 : 0;
+        long baseline = monthOfHistory && amount >= velocityFloorPesewas() ? stats.thirtyDayVolume() / 30 : 0;
 
         // Rapid movement compares an outflow with the inflows of the last 15 minutes.
         List<AmlMonitoringService.AmlEvent> recent = !"OUTFLOW".equals(direction) ? List.of() : db.sql("""

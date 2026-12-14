@@ -53,19 +53,51 @@ public class AlertPrioritizationService {
     private final double highScoreThreshold;
     private final double mediumScoreThreshold;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private long criticalExposurePesewas() {
+        return liveSettings != null ? liveSettings.getLong(ComplianceSettings.ALERT_CRITICAL_EXPOSURE) : criticalExposurePesewas;
+    }
+
+    private long highExposurePesewas() {
+        return liveSettings != null ? liveSettings.getLong(ComplianceSettings.ALERT_HIGH_EXPOSURE) : highExposurePesewas;
+    }
+
+    private long mediumExposurePesewas() {
+        return liveSettings != null ? liveSettings.getLong(ComplianceSettings.ALERT_MEDIUM_EXPOSURE) : mediumExposurePesewas;
+    }
+
+    private double criticalScoreThreshold() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.ALERT_CRITICAL_SCORE) : criticalScoreThreshold;
+    }
+
+    private double highScoreThreshold() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.ALERT_HIGH_SCORE) : highScoreThreshold;
+    }
+
+    private double mediumScoreThreshold() {
+        return liveSettings != null ? liveSettings.getDouble(ComplianceSettings.ALERT_MEDIUM_SCORE) : mediumScoreThreshold;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public AlertPrioritizationService(JdbcClient db) {
         this(db, 10_000_000L, 2_000_000L, 500_000L, 75.0, 55.0, 35.0);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public AlertPrioritizationService(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.critical-exposure-pesewas:10000000}") long criticalExposurePesewas,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.high-exposure-pesewas:2000000}") long highExposurePesewas,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.medium-exposure-pesewas:500000}") long mediumExposurePesewas,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.critical-score:75.0}") double criticalScoreThreshold,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.high-score:55.0}") double highScoreThreshold,
-            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.alerts.medium-score:35.0}") double mediumScoreThreshold) {
+            long criticalExposurePesewas,
+            long highExposurePesewas,
+            long mediumExposurePesewas,
+            double criticalScoreThreshold,
+            double highScoreThreshold,
+            double mediumScoreThreshold) {
         this.db = db;
         this.criticalExposurePesewas = criticalExposurePesewas;
         this.highExposurePesewas = highExposurePesewas;
@@ -91,11 +123,11 @@ public class AlertPrioritizationService {
 
         // 2. Exposure Points (max 30)
         double exposurePoints;
-        if (exposurePesewas >= criticalExposurePesewas) {
+        if (exposurePesewas >= criticalExposurePesewas()) {
             exposurePoints = 30.0;
-        } else if (exposurePesewas >= highExposurePesewas) {
+        } else if (exposurePesewas >= highExposurePesewas()) {
             exposurePoints = 20.0;
-        } else if (exposurePesewas >= mediumExposurePesewas) {
+        } else if (exposurePesewas >= mediumExposurePesewas()) {
             exposurePoints = 15.0;
         } else {
             exposurePoints = 10.0;
@@ -111,11 +143,11 @@ public class AlertPrioritizationService {
         double totalScore = severityPoints + exposurePoints + confidencePoints + agePoints;
 
         PriorityTier tier;
-        if (totalScore >= criticalScoreThreshold) {
+        if (totalScore >= criticalScoreThreshold()) {
             tier = PriorityTier.CRITICAL;
-        } else if (totalScore >= highScoreThreshold) {
+        } else if (totalScore >= highScoreThreshold()) {
             tier = PriorityTier.HIGH;
-        } else if (totalScore >= mediumScoreThreshold) {
+        } else if (totalScore >= mediumScoreThreshold()) {
             tier = PriorityTier.MEDIUM;
         } else {
             tier = PriorityTier.LOW;

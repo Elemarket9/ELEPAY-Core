@@ -63,7 +63,15 @@ public class PlatformRevenueSweepService {
     private final TransactionTemplate tx;
     private final KillSwitchService killSwitch;
 
-    private volatile long clawbackBufferPesewas;
+    /** Test-only override; in the platform the buffer is a console setting (Settings → Treasury). */
+    private volatile Long clawbackBufferOverride;
+    private com.elepay.common.SettingValues settings = com.elepay.common.SettingValues.DEFAULTS;
+
+    /** Business values (fees, limits) come from the console, never the environment. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.settings = com.elepay.common.SettingValues.orDefaults(platformSettings);
+    }
 
     @Autowired
     public PlatformRevenueSweepService(
@@ -75,8 +83,7 @@ public class PlatformRevenueSweepService {
             Audit audit,
             OpsQueue ops,
             PlatformTransactionManager tm,
-            @Autowired(required = false) KillSwitchService killSwitch,
-            @Value("${elepay.revenue-sweep.clawback-buffer-pesewas:500000}") long clawbackBufferPesewas
+            @Autowired(required = false) KillSwitchService killSwitch
     ) {
         this.db = db;
         this.ledger = ledger;
@@ -87,19 +94,19 @@ public class PlatformRevenueSweepService {
         this.ops = ops;
         this.tx = new TransactionTemplate(tm);
         this.killSwitch = killSwitch;
-        this.clawbackBufferPesewas = Math.max(0L, clawbackBufferPesewas);
     }
 
     public long getClawbackBufferPesewas() {
-        return clawbackBufferPesewas;
+        Long override = clawbackBufferOverride;
+        return override != null ? override : settings.getLong(RailSettings.SWEEP_CLAWBACK_BUFFER);
     }
 
     public void setClawbackBufferPesewas(long clawbackBufferPesewas) {
         if (clawbackBufferPesewas < 0) {
             throw ApiException.badRequest("invalid_buffer", "Clawback buffer cannot be negative");
         }
-        long previous = this.clawbackBufferPesewas;
-        this.clawbackBufferPesewas = clawbackBufferPesewas;
+        long previous = getClawbackBufferPesewas();
+        this.clawbackBufferOverride = clawbackBufferPesewas;
         if (audit != null && previous != clawbackBufferPesewas) {
             audit.record("system:revenue-sweep", "revenue_sweep.clawback_buffer_updated", "platform_revenue:GHS",
                     Map.of("previousBufferPesewas", previous, "newBufferPesewas", clawbackBufferPesewas));
@@ -351,7 +358,7 @@ public class PlatformRevenueSweepService {
         long deferredRevenue = Math.max(0L, ledger.balance(Ledger.DEFERRED_REVENUE));
         long inFlightSweep = Math.max(0L, ledger.balance(Ledger.REVENUE_SWEEP_RESERVED));
         long unsubmittedSweep = unsubmittedRevenueSweepPesewas(cur);
-        long buffer = this.clawbackBufferPesewas;
+        long buffer = getClawbackBufferPesewas();
         long maxByRevenue = Math.max(0L, earnedRevenue - buffer);
 
         long trustHeadroom = 0L;
@@ -503,7 +510,7 @@ public class PlatformRevenueSweepService {
         // Lock all system:revenue:GHS base + stripe rows in id order via Ledger (prevents deadlocks)
         long lockedEarnedRevenue = Math.max(0L, ledger.lockStripedBalance(Ledger.REVENUE));
 
-        long buffer = this.clawbackBufferPesewas;
+        long buffer = getClawbackBufferPesewas();
         long maxByRevenue = Math.max(0L, lockedEarnedRevenue - buffer);
         if (amountPesewas > maxByRevenue) {
             throw ApiException.conflict("revenue_clawback_buffer_breached",

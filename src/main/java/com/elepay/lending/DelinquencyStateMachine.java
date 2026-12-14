@@ -18,17 +18,33 @@ public class DelinquencyStateMachine {
     private final int graceDays;
     private final int defaultDays;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private int graceDays() {
+        return liveSettings != null ? (int) liveSettings.getLong(LendingSettings.GRACE_DAYS) : graceDays;
+    }
+
+    private int defaultDays() {
+        return liveSettings != null ? (int) liveSettings.getLong(LendingSettings.DEFAULT_DAYS) : defaultDays;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public DelinquencyStateMachine(JdbcClient db, LoanContractService contractService, LoanProductService productService) {
         this(db, contractService, productService, 7, 90);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public DelinquencyStateMachine(
             JdbcClient db,
             LoanContractService contractService,
             LoanProductService productService,
-            @org.springframework.beans.factory.annotation.Value("${elepay.lending.delinquency.grace-days:7}") int graceDays,
-            @org.springframework.beans.factory.annotation.Value("${elepay.lending.delinquency.default-days:90}") int defaultDays) {
+            int graceDays,
+            int defaultDays) {
         this.db = db;
         this.contractService = contractService;
         this.productService = productService;
@@ -89,9 +105,9 @@ public class DelinquencyStateMachine {
         String newState;
         if (maxDpd == 0) {
             newState = "PERFORMING";
-        } else if (maxDpd <= graceDays) {
+        } else if (maxDpd <= graceDays()) {
             newState = "GRACE";
-        } else if (maxDpd <= defaultDays) {
+        } else if (maxDpd <= defaultDays()) {
             newState = "OVERDUE";
         } else {
             newState = "DEFAULT";
@@ -99,7 +115,7 @@ public class DelinquencyStateMachine {
 
         // Apply penalty fee idempotently once per (contractId, asOfDate)
         long accruedPenalty = 0L;
-        if (maxDpd > graceDays && overduePrincipal > 0) {
+        if (maxDpd > graceDays() && overduePrincipal > 0) {
             String penaltyRef = "TXN-PEN-" + contractId.toString().substring(0, 8) + "-" + asOfDate;
             boolean alreadyAccrued = Boolean.TRUE.equals(db.sql("""
                     SELECT EXISTS (

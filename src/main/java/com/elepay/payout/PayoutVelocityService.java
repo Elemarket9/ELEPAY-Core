@@ -34,22 +34,16 @@ public class PayoutVelocityService {
     private final OpsQueue ops;
     private final Audit audit;
     private final TransactionTemplate requiresNewTx;
-    private long defaultHourlyCeilingPesewas = 50_000_000_000L;
-    private long defaultDailyCeilingPesewas = 200_000_000_000L;
-    private long defaultMaxSinglePayoutPesewas = 10_000_000_000L;
-    private boolean defaultAutoFreeze = true;
+    private com.elepay.common.SettingValues liveSettings;
 
-    @Autowired(required = false)
-    void setDefaultCeilings(
-            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-hourly-ceiling-pesewas:50000000000}") long hourly,
-            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-daily-ceiling-pesewas:200000000000}") long daily,
-            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-max-single-payout-pesewas:10000000000}") long maxSingle,
-            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-auto-freeze:true}") boolean autoFreeze
-    ) {
-        if (hourly > 0) this.defaultHourlyCeilingPesewas = hourly;
-        if (daily > 0) this.defaultDailyCeilingPesewas = daily;
-        if (maxSingle > 0) this.defaultMaxSinglePayoutPesewas = maxSingle;
-        this.defaultAutoFreeze = autoFreeze;
+    /** Business values are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private com.elepay.common.SettingValues settingValues() {
+        return liveSettings != null ? liveSettings : com.elepay.common.SettingValues.DEFAULTS;
     }
 
     @Autowired
@@ -91,8 +85,11 @@ public class PayoutVelocityService {
                         rs.getBoolean(6)
                 ))
                 .optional()
-                .orElseGet(() -> new SafetyConfig(false, null, defaultHourlyCeilingPesewas,
-                        defaultDailyCeilingPesewas, defaultMaxSinglePayoutPesewas, defaultAutoFreeze));
+                .orElseGet(() -> new SafetyConfig(false, null,
+                        settingValues().getLong(PayoutSettings.VELOCITY_HOURLY),
+                        settingValues().getLong(PayoutSettings.VELOCITY_DAILY),
+                        settingValues().getLong(PayoutSettings.VELOCITY_MAX_SINGLE),
+                        settingValues().getFlag(PayoutSettings.VELOCITY_AUTO_FREEZE)));
     }
 
     public static void validateCeilings(long hourlyCeilingPesewas, long dailyCeilingPesewas, long maxSinglePayoutPesewas) {

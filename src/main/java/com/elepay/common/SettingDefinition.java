@@ -26,10 +26,58 @@ public record SettingDefinition(String key, String area, String label, String de
 
     public SettingDefinition {
         if (key == null || !key.matches("[a-z0-9_.]{3,120}")) throw new IllegalArgumentException("Bad setting key " + key);
-        String checked = validator.validate(defaultValue, k -> null);
-        if (!checked.equals(defaultValue)) {
-            throw new IllegalArgumentException("Default for " + key + " is not in normalised form: " + defaultValue);
-        }
+        // The default must itself be valid; store it in the same normalised form a saved value would take.
+        defaultValue = validator.validate(defaultValue, k -> null);
+    }
+
+    /** An amount in pesewas between {@code min} and {@code max}. */
+    public static SettingDefinition amount(String key, String area, String label, String description, long dflt,
+                                           long min, long max) {
+        return new SettingDefinition(key, area, label, description, "pesewas", Long.toString(dflt), longBetween(min, max));
+    }
+
+    /** A rate in basis points (100 = 1%). */
+    public static SettingDefinition bps(String key, String area, String label, String description, long dflt, long max) {
+        return new SettingDefinition(key, area, label, description, "bps", Long.toString(dflt), longBetween(0, max));
+    }
+
+    /** A whole number such as a count, days or minutes; {@code unit} is what the console shows next to it. */
+    public static SettingDefinition whole(String key, String area, String label, String description, String unit,
+                                          long dflt, long min, long max) {
+        return new SettingDefinition(key, area, label, description, unit, Long.toString(dflt), longBetween(min, max));
+    }
+
+    /** A fraction between {@code min} and {@code max}, shown as a ratio (0.8 = 80%). */
+    public static SettingDefinition ratio(String key, String area, String label, String description, String dflt,
+                                          String min, String max) {
+        return new SettingDefinition(key, area, label, description, "ratio", dflt, decimalBetween(min, max));
+    }
+
+    /** A decimal score or multiplier between {@code min} and {@code max}. */
+    public static SettingDefinition decimal(String key, String area, String label, String description, String unit,
+                                            String dflt, String min, String max) {
+        return new SettingDefinition(key, area, label, description, unit, dflt, decimalBetween(min, max));
+    }
+
+    /** On or off. */
+    public static SettingDefinition flag(String key, String area, String label, String description, boolean dflt) {
+        return new SettingDefinition(key, area, label, description, "flag", Boolean.toString(dflt), (value, current) -> {
+            String v = value.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!v.equals("true") && !v.equals("false")) throw new IllegalArgumentException("Enter true or false");
+            return v;
+        });
+    }
+
+    /** Free text of 1 to {@code maxLength} characters, for wording such as receipt footers. */
+    public static SettingDefinition text(String key, String area, String label, String description, String dflt,
+                                         int maxLength) {
+        return new SettingDefinition(key, area, label, description, "text", dflt, (value, current) -> {
+            String v = value.strip();
+            if (v.isEmpty() || v.length() > maxLength) {
+                throw new IllegalArgumentException("Enter 1 to " + maxLength + " characters");
+            }
+            return v;
+        });
     }
 
     public static Validator longBetween(long min, long max) {
@@ -72,6 +120,50 @@ public record SettingDefinition(String key, String area, String label, String de
                 throw new IllegalArgumentException(e.getMessage(), e);
             }
             return v;
+        };
+    }
+
+    /** The value must be strictly above another setting's current value (e.g. a critical level above a high one). */
+    public static Validator above(String otherKey, String otherName) {
+        return (value, current) -> {
+            String other = current.apply(otherKey);
+            if (other != null && new BigDecimal(value).compareTo(new BigDecimal(other)) <= 0) {
+                throw new IllegalArgumentException("Must be above " + other + " (" + otherName + ")");
+            }
+            return value;
+        };
+    }
+
+    /** The value must be strictly below another setting's current value. */
+    public static Validator below(String otherKey, String otherName) {
+        return (value, current) -> {
+            String other = current.apply(otherKey);
+            if (other != null && new BigDecimal(value).compareTo(new BigDecimal(other)) >= 0) {
+                throw new IllegalArgumentException("Must be below " + other + " (" + otherName + ")");
+            }
+            return value;
+        };
+    }
+
+    /** The value must not exceed another setting's current value. */
+    public static Validator notAbove(String otherKey, String otherName) {
+        return (value, current) -> {
+            String other = current.apply(otherKey);
+            if (other != null && new BigDecimal(value).compareTo(new BigDecimal(other)) > 0) {
+                throw new IllegalArgumentException("Must not be above " + other + " (" + otherName + ")");
+            }
+            return value;
+        };
+    }
+
+    /** The value must not fall below another setting's current value. */
+    public static Validator notBelow(String otherKey, String otherName) {
+        return (value, current) -> {
+            String other = current.apply(otherKey);
+            if (other != null && new BigDecimal(value).compareTo(new BigDecimal(other)) < 0) {
+                throw new IllegalArgumentException("Must not be below " + other + " (" + otherName + ")");
+            }
+            return value;
         };
     }
 

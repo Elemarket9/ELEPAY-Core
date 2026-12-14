@@ -38,7 +38,18 @@ public class PayoutPolicies {
     private final boolean autoEnabled;
     private com.elepay.common.ScheduledJobLock jobLock;
     private com.elepay.security.DualControl dualControl;
-    private long largePayoutPesewas = 5_000_000L;
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business values are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private com.elepay.common.SettingValues settingValues() {
+        return liveSettings != null ? liveSettings : com.elepay.common.SettingValues.DEFAULTS;
+    }
+
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setJobLock(com.elepay.common.ScheduledJobLock jobLock) {
@@ -48,11 +59,6 @@ public class PayoutPolicies {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setDualControl(com.elepay.security.DualControl dualControl) {
         this.dualControl = dualControl;
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setLargePayoutPesewas(@Value("${elepay.security.large-payout-pesewas:5000000}") long largePayoutPesewas) {
-        this.largePayoutPesewas = largePayoutPesewas;
     }
 
     PayoutPolicies(JdbcClient db, Ledger ledger, Payouts payouts, MerchantAccess merchants, Audit audit, OpsQueue ops,
@@ -291,7 +297,7 @@ public class PayoutPolicies {
             String availCode = Ledger.code("merchant", merchant, "available", Ledger.GHS);
             long available = ledger.lockBalance(availCode);
             if (available <= 0 || available < policy.minAmount()) return null;
-            if (dualControl != null && dualControl.enforced() && available >= largePayoutPesewas) {
+            if (dualControl != null && dualControl.enforced() && available >= settingValues().getLong(PayoutSettings.LARGE_PAYOUT)) {
                 long existingPending = db.sql("""
                         SELECT count(*) FROM maker_checker_proposal
                         WHERE action_type = 'LARGE_PAYOUT'
@@ -343,22 +349,20 @@ public class PayoutPolicies {
      * BG/GOV/SEC/2026/43 requires merchant funds to be settled to the merchant's bank account within the
      * settlement period agreed in the merchant SLA; set this to that period.
      */
-    private int maxHoldDays = 3;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setMaxHoldDays(@Value("${elepay.settlement.max-hold-days:3}") int maxHoldDays) {
-        this.maxHoldDays = maxHoldDays;
+    /** Days settled money may wait before an overdue alert (Settings → Payouts). */
+    private int maxHoldDays() {
+        return settingValues().getInt(PayoutSettings.MAX_HOLD_DAYS);
     }
 
     /**
      * Raises a {@code merchant_settlement_overdue} alert for every merchant whose oldest unpaid settled money
-     * is older than {@link #maxHoldDays}. Money is matched first-in, first-out: the available balance is made
+     * is older than {@link #maxHoldDays()}. Money is matched first-in, first-out: the available balance is made
      * of the most recent credits, so the oldest credit still needed to cover it dates the oldest unpaid money.
      * Typical causes: merchant on "on request" never withdraws, no single verified destination, kill switch
      * or velocity ceiling skipping automatic withdrawals.
      */
     public List<UUID> flagOverdueSettlements() {
-        java.time.OffsetDateTime cutoff = java.time.OffsetDateTime.now().minusDays(maxHoldDays);
+        java.time.OffsetDateTime cutoff = java.time.OffsetDateTime.now().minusDays(maxHoldDays());
         List<UUID> overdue = new ArrayList<>();
         for (UUID merchant : ledger.ownersWithBalance("merchant", "available", Ledger.GHS)) {
             String account = Ledger.code("merchant", merchant, "available", Ledger.GHS);
@@ -370,7 +374,7 @@ public class PayoutPolicies {
                 ops.raise("merchant_settlement_overdue", "high", "merchant:" + merchant, Map.of(
                         "availableAmount", balance,
                         "oldestUnpaidSince", oldest.get().toString(),
-                        "maxHoldDays", maxHoldDays,
+                        "maxHoldDays", maxHoldDays(),
                         "payoutMode", effective(merchant).mode()));
             }
         }
