@@ -580,8 +580,6 @@ export function TractionReportView({ merchantId, platform = false }: { merchantI
 // Operations: deployment custody banner and per-merchant custody pin
 // -------------------------------------------------------------------------------------------------
 
-interface DeploymentCustody { deploymentMode: CustodyMode; custodial: boolean }
-
 interface MerchantCustody {
   merchantId: string;
   deploymentMode: CustodyMode;
@@ -592,27 +590,87 @@ interface MerchantCustody {
   updatedAt: string | null;
 }
 
-/** Shows operators that this deployment cannot touch funds; renders nothing for a licensed deployment. */
-export function DeploymentCustodyBanner() {
-  const [d, setD] = useState<DeploymentCustody | null>(null);
-  useEffect(() => {
-    api<DeploymentCustody>("/v1/ops/custody-mode").then(setD).catch(() => setD(null));
+interface PlatformCustody {
+  allowedByDeployment: boolean;
+  enabled: boolean;
+  effectiveMode: CustodyMode;
+  reason: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+/**
+ * Platform-wide payment custody switch. Custody is on from launch; any ops admin can switch it off at once,
+ * and only the main admin can switch it back on. Everyone else sees the state.
+ */
+export function DeploymentCustodyBanner({ isOpsAdmin = false, isMainAdmin = false, askReason }: {
+  isOpsAdmin?: boolean;
+  isMainAdmin?: boolean;
+  askReason?: (title: string) => Promise<string | null>;
+}) {
+  const [d, setD] = useState<PlatformCustody | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api<PlatformCustody>("/v1/ops/custody-mode/platform").then(setD).catch(() => setD(null));
   }, []);
-  if (!d || d.custodial) return null;
+  useEffect(() => { load(); }, [load]);
+  if (!d) return null;
+
+  async function toggle(enabled: boolean) {
+    if (!askReason) return;
+    const raw = await askReason(enabled
+      ? "Reason for switching payment custody ON for the whole platform:"
+      : "Reason for switching payment custody OFF for the whole platform:");
+    if (raw === null) return;
+    if (!raw.trim()) { setError("A reason is required."); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      setD(await api<PlatformCustody>("/v1/ops/custody-mode/platform", { method: "PUT", body: { enabled, reason: raw.trim() } }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const on = d.effectiveMode === "CUSTODIAL";
   return (
-    <p className="notice ok" role="status" style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+    <div className={`notice ${on ? "" : "ok"}`} role="status" style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
       <IconShieldCheck size={16} />
-      <span>
-        <strong>Non-custodial deployment.</strong> ELEPAY records restaurant sales only: checkout, MoMo and card rails,
-        wallets and payouts are locked off until the deployment runs with a PSP licence.
+      <span style={{ flex: 1 }}>
+        <strong>Payment custody {on ? "ON" : "OFF"}.</strong>{" "}
+        {on
+          ? "ELEPAY checkout, MoMo and card rails, wallets and payouts are available."
+          : d.allowedByDeployment
+            ? "ELEPAY records sales only: checkout, rails, wallets and payouts are locked off."
+            : "This deployment is fixed as non-custodial and cannot be switched on here."}
+        {d.updatedBy && d.reason ? ` Last changed by ${d.updatedBy}: ${d.reason}` : ""}
       </span>
-    </p>
+      {on && isOpsAdmin && (
+        <button type="button" className="small btn-danger" disabled={busy} onClick={() => void toggle(false)}>
+          Switch custody off
+        </button>
+      )}
+      {!on && d.allowedByDeployment && isMainAdmin && (
+        <button type="button" className="small" disabled={busy} onClick={() => void toggle(true)}>
+          Switch custody on
+        </button>
+      )}
+      {!on && d.allowedByDeployment && isOpsAdmin && !isMainAdmin && (
+        <span className="small muted">Only the main admin can switch custody back on.</span>
+      )}
+      {error && <span className="small" role="alert" style={{ width: "100%", color: "var(--danger, #b42318)" }}>{error}</span>}
+    </div>
   );
 }
 
-export function MerchantCustodyPanel({ merchantId, canEdit, askReason }: {
+export function MerchantCustodyPanel({ merchantId, canEdit, canEnable = false, askReason }: {
   merchantId: string;
   canEdit: boolean;
+  /** Only the main admin may move a merchant onto ELEPAY rails. */
+  canEnable?: boolean;
   askReason: (title: string) => Promise<string | null>;
 }) {
   const [c, setC] = useState<MerchantCustody | null>(null);
@@ -677,7 +735,7 @@ export function MerchantCustodyPanel({ merchantId, canEdit, askReason }: {
                 Keep non-custodial
               </button>
             )}
-            {canEdit && c.deploymentMode === "CUSTODIAL" && c.effectiveMode !== "CUSTODIAL" && (
+            {canEnable && c.deploymentMode === "CUSTODIAL" && c.effectiveMode !== "CUSTODIAL" && (
               <button type="button" className="small" disabled={busy} onClick={() => void pin("CUSTODIAL")}>
                 Move onto ELEPAY rails
               </button>

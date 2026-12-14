@@ -6037,6 +6037,31 @@
         "required" : [ "merchantId", "targetCellId" ],
         "type" : "object"
       },
+      "PlatformCustody" : {
+        "properties" : {
+          "allowedByDeployment" : {
+            "type" : "boolean"
+          },
+          "effectiveMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "updatedBy" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "PlatformPolicy" : {
         "properties" : {
           "defaultRule" : {
@@ -8272,6 +8297,17 @@
         "properties" : {
           "mode" : {
             "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "SetPlatformCustodyRequest" : {
+        "properties" : {
+          "enabled" : {
+            "type" : "boolean"
           },
           "reason" : {
             "type" : "string"
@@ -10766,6 +10802,24 @@
           }
         },
         "tags" : [ "security-key-controller" ]
+      }
+    },
+    "/v1/auth/admin/main-admin/claim" : {
+      "post" : {
+        "operationId" : "claimMainAdmin",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CallerProfile"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "auth-controller" ]
       }
     },
     "/v1/auth/forgot-password" : {
@@ -15454,7 +15508,7 @@
     },
     "/v1/merchants/{merchantId}/seller-payout-policy" : {
       "get" : {
-        "operationId" : "platform",
+        "operationId" : "platform_1",
         "parameters" : [ {
           "in" : "path",
           "name" : "merchantId",
@@ -16639,6 +16693,50 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/DeploymentCustody"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "custody-mode-controller" ]
+      }
+    },
+    "/v1/ops/custody-mode/platform" : {
+      "get" : {
+        "operationId" : "platform",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PlatformCustody"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "custody-mode-controller" ]
+      },
+      "put" : {
+        "operationId" : "setPlatform",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SetPlatformCustodyRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PlatformCustody"
                 }
               }
             },

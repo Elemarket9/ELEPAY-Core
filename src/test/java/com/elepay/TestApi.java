@@ -46,6 +46,7 @@ public final class TestApi {
         var spec = switch (method) {
             case "GET" -> http.get().uri(path).headers(headers);
             case "PUT" -> http.put().uri(path).headers(headers).body(body == null ? Map.of() : body);
+            case "PATCH" -> http.patch().uri(path).headers(headers).body(body == null ? Map.of() : body);
             case "DELETE" -> http.delete().uri(path).headers(headers);
             default -> http.post().uri(path).headers(headers).body(body == null ? Map.of() : body);
         };
