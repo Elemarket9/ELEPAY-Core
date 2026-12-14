@@ -31,6 +31,29 @@ class CustomerAdmin {
 
     record PhoneChange(@NotBlank @Size(max = 40) String phone, @NotBlank @Size(max = 500) String reason) {}
     record StatusChange(@NotBlank String status, @NotBlank @Size(max = 500) String reason) {}
+    record KycTierChange(@jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(3) int tier,
+                         @NotBlank @Size(max = 500) String reason,
+                         @NotBlank @Size(max = 500) String evidence) {}
+
+    /**
+     * Moves a wallet to another BoG KYC tier. A risk and compliance officer proposes it with the evidence relied
+     * on (for example the Ghana Card verification reference); a different operations administrator approves.
+     */
+    @PutMapping("/kyc-tier")
+    @Transactional
+    public Map<String, Object> changeKycTier(@PathVariable UUID id, @Valid @RequestBody KycTierChange request) {
+        Actor actor = Actor.current();
+        actor.requireFreezeRisk();
+        db.sql("SELECT id FROM customer WHERE id = :id").param("id", id).query(UUID.class).optional()
+                .orElseThrow(() -> ApiException.notFound("Unknown customer"));
+        dualControl.hold("KYC_TIER_CHANGE", "customer", id.toString(), null,
+                Map.of("customerId", id.toString(), "tier", request.tier(), "reason", request.reason(),
+                        "evidence", request.evidence()),
+                request.reason(), actor);
+        // Reached only when dual control is switched off (tests, local runs).
+        KycTierChangeHandler.apply(db, audit, id, request.tier(), request.reason(), request.evidence(), actor.subject());
+        return Map.of("status", "updated", "tier", request.tier());
+    }
 
     @PutMapping("/phone")
     @Transactional

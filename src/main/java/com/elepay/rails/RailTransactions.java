@@ -129,6 +129,21 @@ public class RailTransactions {
         catch (ApiException unavailable) { return false; }
     }
 
+    /**
+     * True when {@link #create} would accept a refund of {@code original} over its own rail right now. Callers
+     * inside a transaction they must not lose (for example a rail event listener) check this first, because a
+     * refusal thrown out of {@code create} marks the surrounding transaction rollback-only.
+     */
+    public boolean canRefund(RailTx original) {
+        try {
+            if (killSwitch != null && !killSwitch.isRailAllowed("refund", original.rail())) return false;
+            Request request = refundRequestFor(original, "");
+            return rails.get(original.rail()).supports("refund", request.channel(), request.network());
+        } catch (ApiException unavailable) {
+            return false;
+        }
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public RailTx create(String rail, String direction, String purpose, UUID purposeId, long amount,
                              Request request) {

@@ -177,6 +177,21 @@ public class NativeAuthService {
         String phone = normalizePhone(rawPhone);
         validatePassword(password);
 
+        // A sign-up that was never verified must not hold an email or phone number forever: anyone who controls
+        // only one of the two could otherwise register it with their own other contact and lock the real owner
+        // out (they could neither register nor reset). Unverified sign-ups older than the code lifetime release
+        // both identifiers and are suspended, so the row stays for audit and can never sign in.
+        db.sql("""
+                UPDATE auth_account
+                SET email = 'released:' || id::text, phone = 'released:' || id::text,
+                    status = 'suspended', updated_at = now()
+                WHERE (email = :email OR phone = :phone)
+                  AND status = 'pending_verification'
+                  AND email_verified_at IS NULL AND phone_verified_at IS NULL
+                  AND created_at < now() - make_interval(mins => :ttl)""")
+                .param("email", email).param("phone", phone).param("ttl", challengeTtlMinutes)
+                .update();
+
         Integer existing = db.sql("SELECT COUNT(*) FROM auth_account WHERE email = :email OR phone = :phone")
                 .param("email", email).param("phone", phone)
                 .query(Integer.class).single();
