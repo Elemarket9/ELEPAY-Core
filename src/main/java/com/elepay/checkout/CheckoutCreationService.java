@@ -112,6 +112,10 @@ class CheckoutCreationService {
             if (a == null || a.merchantId() == null || a.amount() <= 0) {
                 throw ApiException.badRequest("invalid_allocation", "Each allocation needs a merchant and a positive amount");
             }
+            // Reject oversized lines before any fee or reserve arithmetic, which would otherwise overflow.
+            if (a.amount() > maxTotal || a.amount() > maxTotal - subtotal) {
+                throw ApiException.badRequest("amount_too_large", "Checkout total exceeds the limit");
+            }
             involvedMerchants.add(a.merchantId());
             String kind = a.kind() == null ? "sale" : a.kind();
             if (!Set.of("sale", "delivery").contains(kind)) throw ApiException.badRequest("invalid_kind", "Use sale or delivery");

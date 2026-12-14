@@ -1,6 +1,7 @@
 package com.elepay.checkout;
 
 import com.elepay.common.ApiException;
+import com.elepay.common.ProportionalAllocation;
 import com.elepay.merchant.MerchantAccess;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -166,17 +167,24 @@ class CheckoutService {
     }
 
     static Take take(Allocation a, long amount) {
-        long cumTaken = a.refunded() + a.disputed() + amount;
-        boolean last = cumTaken == a.amount();
-        long feeLeft = a.merchantFee() - a.refundedFee() - a.disputedFee();
-        long platformLeft = a.platformFee() - a.refundedPlatformFee() - a.disputedPlatformFee();
-        long targetFee = last ? a.merchantFee() : Math.multiplyExact(a.merchantFee(), cumTaken) / a.amount();
-        long targetPlatform = last ? a.platformFee() : Math.multiplyExact(a.platformFee(), cumTaken) / a.amount();
-        long fee = Math.min(feeLeft, Math.max(0L, targetFee - a.refundedFee() - a.disputedFee()));
-        long platform = Math.min(platformLeft, Math.max(0L, targetPlatform - a.refundedPlatformFee() - a.disputedPlatformFee()));
-        fee = Math.min(fee, amount);
-        platform = Math.min(platform, amount - fee);
-        long seller = amount - fee - platform;
+        long remaining = Math.subtractExact(a.amount(), Math.addExact(a.refunded(), a.disputed()));
+        long feeLeft = Math.subtractExact(a.merchantFee(), Math.addExact(a.refundedFee(), a.disputedFee()));
+        long platformLeft = Math.subtractExact(a.platformFee(), Math.addExact(a.refundedPlatformFee(), a.disputedPlatformFee()));
+        long sellerLeft = Math.subtractExact(Math.subtractExact(remaining, feeLeft), platformLeft);
+        if (feeLeft < 0 || platformLeft < 0 || sellerLeft < 0) {
+            throw ApiException.conflict("allocation_reconciliation_required",
+                    "Existing allocation reversals exceed an original entitlement; reconciliation is required");
+        }
+        if (amount <= 0 || amount > remaining) {
+            throw ApiException.badRequest("invalid_reversal_amount", "Reversal must be positive and within remaining allocation");
+        }
+        // Split over what each party still holds, not the original weights, so a run of small refunds or
+        // dispute holds can never take one party's remaining money for another. Largest-remainder rounding
+        // keeps every share within its remaining entitlement and the last reversal closes all of them exactly.
+        List<Long> shares = ProportionalAllocation.allocate(amount, List.of(sellerLeft, feeLeft, platformLeft));
+        long seller = shares.get(0);
+        long fee = shares.get(1);
+        long platform = shares.get(2);
         long sellerFromPending = Math.min(a.pendingAmount(), seller);
         long remainingSeller = seller - sellerFromPending;
         long availableReserve = Math.max(0L, a.reserveAmount() - a.reserveReleased());
