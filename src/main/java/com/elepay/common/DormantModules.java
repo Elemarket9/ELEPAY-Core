@@ -17,6 +17,8 @@ import org.springframework.core.type.classreading.MetadataReaderFactory;
  * or conflict with Notice BG/GOV/SEC/2026/43 on merchant collection funds. They stay in the codebase but
  * are not instantiated unless {@code elepay.dormant-modules.enabled=true}.
  *
+ * <p>Single unused classes that can post to the ledger are listed in {@link #CLASSES} and handled the same way.
+ *
  * <p>Deliberately NOT dormant (launch scope): cards and the card rail, point of sale, and the AI/ML fraud
  * and risk engine ({@code com.elepay.risk}). The AI customer features ({@code com.elepay.growth}) and the
  * AI forecasting models (in {@code com.elepay.credit}) are off for launch.
@@ -42,8 +44,23 @@ public final class DormantModules implements ApplicationContextInitializer<Confi
         }
     }
 
+    /**
+     * Individual classes in launch-scope packages that nothing calls but that can post to the ledger. They are
+     * kept out of the running application with the dormant packages, so one new caller cannot start moving
+     * money through a path that was never reviewed for launch (core audit, 2026-12-13).
+     */
+    public static final List<String> CLASSES = List.of(
+            "com.elepay.rails.GhipssClearingService",
+            "com.elepay.cell.GlobalCellDirectoryService",
+            "com.elepay.fx.FxTreasuryRevaluationService",
+            "com.elepay.reconciliation.TenWayClearingReconciliationEngine",
+            "com.elepay.reconciliation.ComprehensiveFinancialReconciliationService",
+            "com.elepay.risk.DisputeEvidenceService");
+
     public static boolean isDormant(String className) {
-        return className != null && PACKAGES.stream().anyMatch(className::startsWith);
+        if (className == null) return false;
+        String outer = className.contains("$") ? className.substring(0, className.indexOf('$')) : className;
+        return PACKAGES.stream().anyMatch(className::startsWith) || CLASSES.contains(outer);
     }
 
     static final class ExcludeFilter extends TypeExcludeFilter {

@@ -32,6 +32,8 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/v1/wallet")
 class WalletFunding {
     private static final Set<String> NETWORKS = Set.of("mtn", "telecel", "airteltigo");
+    /** Rail purpose for returning a collected top-up that could not be credited to the wallet. */
+    static final String TOPUP_REFUND_PURPOSE = "wallet_topup_refund";
 
     private final JdbcClient db;
     private final Wallets wallets;
@@ -198,6 +200,25 @@ class WalletFunding {
         try {
             limits.checkCredit(customer, event.amount());
         } catch (ApiException e) {
+            // The payer's money has been collected but cannot be credited (KYC tier cap, or the wallet was
+            // closed meanwhile). Send it straight back over the same rail rather than leaving it in suspense.
+            var original = rails.find(event.railTxId()).orElse(null);
+            if (original != null && rails.canRefund(original)) {
+                var held = ledger.post(Ledger.Posting.of("wallet-topup-refund", event.purposeId().toString(),
+                        "wallet_topup_refund", List.of(
+                                Ledger.Leg.debit(clearing, event.amount()),
+                                Ledger.Leg.credit(Ledger.REFUNDS_IN_FLIGHT, event.amount())))
+                        .describedAs(reference + " returned: tier limit exceeded"));
+                var refund = rails.create(original.rail(), "refund", TOPUP_REFUND_PURPOSE, event.purposeId(),
+                        event.amount(), rails.refundRequestFor(original, "ELEPAY top-up returned " + reference));
+                db.sql("UPDATE wallet_operation SET status = 'returned', journal_tx = :tx, updated_at = now() WHERE id = :id")
+                        .param("tx", held.transactionId()).param("id", event.purposeId()).update();
+                ops.raise("topup_returned_tier_limit", "medium", "wallet_operation:" + reference, Map.of(
+                        "customerId", customer.toString(), "amount", event.amount(), "rail", event.rail(),
+                        "reason", e.getMessage(), "refundRailTx", refund.id().toString()));
+                afterCommit(() -> rails.submit(refund.id()));
+                return;
+            }
             var suspensePosted = ledger.post(Ledger.Posting.of("wallet-topup-suspense", event.purposeId().toString(),
                     "suspense", List.of(
                             Ledger.Leg.debit(clearing, event.amount()),
@@ -221,6 +242,46 @@ class WalletFunding {
         regulatory.walletTopup(event.purposeId(), null);
         outbox.publish("wallet", reference, "wallet.topup.completed",
                 Map.of("reference", reference, "amount", event.amount()), Set.of());
+    }
+
+    /** A returned top-up reached the payer: release the funds held for it. */
+    @EventListener
+    @Transactional
+    void onTopupRefundSucceeded(RailEvents.Succeeded event) {
+        if (!event.purpose().equals(TOPUP_REFUND_PURPOSE)) return;
+        String clearing = ledger.openStripedSystem(Ledger.clearing(event.rail()), "clearing", Ledger.GHS, true, event.purposeId());
+        ledger.post(Ledger.Posting.of("wallet-topup-refund-completion", event.railTxId().toString(),
+                "wallet_topup_refund_completion", List.of(
+                        Ledger.Leg.debit(Ledger.REFUNDS_IN_FLIGHT, event.amount()),
+                        Ledger.Leg.credit(clearing, event.amount()))));
+    }
+
+    /** The return could not be delivered: the money stays held in refunds in flight for operations to resolve. */
+    @EventListener
+    void onTopupRefundFailed(RailEvents.Failed event) {
+        if (!event.purpose().equals(TOPUP_REFUND_PURPOSE)) return;
+        ops.raise("topup_return_failed", "high", "wallet_operation:" + event.purposeId(), Map.of(
+                "amount", event.amount(), "reason", String.valueOf(event.reason()), "railTx", event.railTxId().toString(),
+                "note", "Funds are held in refunds_in_flight; retry the return or credit the customer once their limit allows"));
+    }
+
+    private static void afterCommit(Runnable action) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() {
+                            try {
+                                action.run();
+                            } catch (RuntimeException e) {
+                                // Still 'created': scheduled rail recovery submits it.
+                                org.slf4j.LoggerFactory.getLogger(WalletFunding.class)
+                                        .warn("Top-up return submission deferred to recovery: {}", e.getMessage());
+                            }
+                        }
+                    });
+        } else {
+            action.run();
+        }
     }
 
     @EventListener

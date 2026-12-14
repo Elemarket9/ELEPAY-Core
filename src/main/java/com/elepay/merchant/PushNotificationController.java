@@ -44,6 +44,7 @@ class PushNotificationController {
             throw ApiException.badRequest("invalid_request", "Request body is required");
         }
         Actor actor = Actor.current();
+        actor.requireUser();
         UUID merchantId = request.merchantId();
         if (merchantId != null) {
             merchantAccess.requireMember(merchantId);

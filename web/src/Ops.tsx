@@ -18,6 +18,7 @@ import {
   IconShieldCheck,
   IconSliders,
   IconUserCheck,
+  IconUsers,
   IconX,
 } from "./ui/Icons";
 
@@ -52,7 +53,7 @@ function useOpsPrompt() {
 }
 
 const ALL_TABS = [
-  "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Custodian Trust",
+  "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Customer KYC", "Custodian Trust",
   "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Security"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
@@ -62,6 +63,7 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   "Merchant Controls": <IconSliders size={15} />,
   "Maker-Checker": <IconShieldCheck size={15} />,
   "Kill Switches": <IconPower size={15} />,
+  "Customer KYC": <IconUsers size={15} />,
   "Custodian Trust": <IconLandmark size={15} />,
   Onboarding: <IconUserCheck size={15} />,
   Disputes: <IconShieldAlert size={15} />,
@@ -77,6 +79,7 @@ export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
     if (t === "Overview" || t === "Merchant Controls" || t === "Exceptions" || t === "Disputes" || t === "System Health") return true;
     if (t === "Maker-Checker") return perms.canApproveMakerChecker || perms.canFreezeRisk || perms.canManageFinance;
     if (t === "Kill Switches") return perms.canFreezeRisk;
+    if (t === "Customer KYC") return perms.canFreezeRisk;
     if (t === "Custodian Trust" || t === "Reconciliation") return perms.canManageFinance || perms.canApproveMakerChecker;
     if (t === "Onboarding") return perms.canOnboardMerchants;
     // Security keys are offered to ops_admin and finance_ops (the roles that move money or grant roles).
@@ -229,6 +232,7 @@ export function OpsConsole() {
                   {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} isOpsAdmin={me.roles.includes("ops_admin")} />}
                   {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} />}
                   {tab === "Kill Switches" && <KillSwitches />}
+                  {tab === "Customer KYC" && <CustomerKyc />}
                   {tab === "Custodian Trust" && <CustodianTrust canManageFinance={me.permissions.canManageFinance ?? false} />}
                   {tab === "System Health" && <SystemHealth />}
                   {tab === "Exceptions" && <Exceptions />}
@@ -724,6 +728,83 @@ function Onboarding() {
   );
 }
 
+// -------------------------------------------------------------------------------------------------
+// Customer KYC
+// -------------------------------------------------------------------------------------------------
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Proposes a wallet KYC tier change; a different operations administrator approves it in Maker-Checker. */
+function CustomerKyc() {
+  const [customerId, setCustomerId] = useState("");
+  const [tier, setTier] = useState("2");
+  const [evidence, setEvidence] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMsg(null);
+    const id = customerId.trim();
+    if (!UUID_PATTERN.test(id)) {
+      setError("Enter the customer's wallet ID.");
+      return;
+    }
+    if (!evidence.trim() || !reason.trim()) {
+      setError("Evidence and reason are both required.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api<Record<string, unknown>>(`/v1/ops/customers/${id}/kyc-tier`, {
+        method: "PUT",
+        body: { tier: Number(tier), evidence: evidence.trim(), reason: reason.trim() },
+      });
+      setMsg(formatDualControlOutcome(res, `Wallet moved to Tier ${tier}.`));
+      setEvidence("");
+      setReason("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2>Change a wallet's KYC tier</h2>
+      <p className="muted small">
+        Tier 1: GHS 1,000 balance and daily limit. Tier 2: GHS 10,000 balance, GHS 5,000 a day.
+        Tier 3: GHS 50,000 balance, GHS 20,000 a day. A different operations administrator must approve the change.
+      </p>
+      {error && <p className="notice error" role="alert">{error}</p>}
+      {msg && <p className="notice ok">{msg}</p>}
+      <form onSubmit={(e) => void submit(e)} className="stack">
+        <label>Customer wallet ID
+          <input value={customerId} onChange={(e) => setCustomerId(e.target.value)} placeholder="UUID" />
+        </label>
+        <label>New tier
+          <select value={tier} onChange={(e) => setTier(e.target.value)}>
+            <option value="1">Tier 1</option>
+            <option value="2">Tier 2</option>
+            <option value="3">Tier 3</option>
+          </select>
+        </label>
+        <label>Evidence (e.g. Ghana Card number and how it was checked)
+          <input value={evidence} maxLength={500} onChange={(e) => setEvidence(e.target.value)} />
+        </label>
+        <label>Reason
+          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </label>
+        <button type="submit" disabled={busy}>{busy ? "Submitting…" : "Propose tier change"}</button>
+      </form>
+    </section>
+  );
+}
+
 export function formatDualControlOutcome(res: unknown, completedMessage: string): string {
   if (res && typeof res === "object") {
     const record = res as Record<string, unknown>;
@@ -953,6 +1034,8 @@ export const ACTION_LABELS: Record<string, string> = {
   VELOCITY_CEILING_CHANGE: "Velocity Ceiling Change",
   PHONE_CHANGE: "Phone Number Change",
   REVENUE_SWEEP: "Platform Earned-Revenue Sweep",
+  OPERATING_ACCOUNT_REGISTER: "Operating Bank Account Registration",
+  KYC_TIER_CHANGE: "Customer KYC Tier Change",
 };
 
 function MakerChecker({ canApprove }: { canApprove: boolean }) {

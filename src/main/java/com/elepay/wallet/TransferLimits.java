@@ -157,7 +157,7 @@ public class TransferLimits {
                 SELECT status = 'active', kyc_tier FROM customer WHERE id = :recipient FOR UPDATE
                 """)
                 .param("recipient", recipient)
-                .query((rs, i) -> new RecipientInfo(rs.getBoolean(1), rs.getInt(2), ledger.balance(CustomerDirectory.available(recipient))))
+                .query((rs, i) -> new RecipientInfo(rs.getBoolean(1), rs.getInt(2), heldBalance(recipient)))
                 .optional()
                 .orElseThrow(() -> ApiException.conflict("wallet_unavailable", "Recipient wallet is unavailable"));
 
@@ -191,11 +191,24 @@ public class TransferLimits {
             throw ApiException.conflict("tier_balance_limit",
                     "Amount exceeds the maximum balance for KYC tier " + status.kycTier());
         }
-        long balance = ledger.balance(CustomerDirectory.available(customer));
+        long balance = heldBalance(customer);
         if (Math.addExact(balance, amount) > tier.maxBalance()) {
             throw ApiException.conflict("tier_balance_limit",
                     "The credit would exceed the maximum balance for KYC tier " + status.kycTier());
         }
+    }
+
+    /**
+     * Everything the customer holds with ELEPAY: available plus any pending or reserved (for example savings)
+     * balance. The BoG tier maximum applies to the total, so moving money between buckets cannot get round it.
+     */
+    private long heldBalance(UUID customer) {
+        long total = 0;
+        for (String bucket : java.util.List.of("available", "pending", "reserved")) {
+            total = Math.addExact(total, ledger.balance(com.elepay.ledger.Ledger.code("customer", customer, bucket,
+                    com.elepay.ledger.Ledger.GHS)));
+        }
+        return total;
     }
 
     private record Usage(BigDecimal daily, BigDecimal monthly, long recent) {}
