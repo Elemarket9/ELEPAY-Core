@@ -248,12 +248,13 @@ public class RuleEngineService {
         }
 
         // Rule 8: Gradient-Boosted Model Fraud Prediction
-        boolean shadowModel = context.mlResult() != null && context.mlResult().isExperimental();
+        boolean checkout = context.actionType() != null && context.actionType().startsWith("CHECKOUT_");
+        boolean shadowModel = checkout && context.mlResult() != null && context.mlResult().isExperimental();
         boolean mlHighFraud = context.mlResult() != null && !shadowModel
                 && context.mlResult().fraudProbability() >= 0.70;
         treeTrace.add(new DecisionTreeNode(
                 "Check_ML_Fraud_Model",
-                "non-experimental mlResult.fraudProbability >= 0.70",
+                "mlResult.fraudProbability >= 0.70 and not shadowed for checkout",
                 mlHighFraud,
                 mlHighFraud ? "Add score +40, apply ML decision"
                         : (shadowModel ? "Experimental prediction logged only" : "Pass")
