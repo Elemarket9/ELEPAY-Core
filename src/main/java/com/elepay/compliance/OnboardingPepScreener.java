@@ -2,6 +2,7 @@ package com.elepay.compliance;
 
 import com.elepay.common.OpsQueue;
 import com.elepay.common.SubjectOnboarded;
+import com.elepay.common.SubjectScreeningFlagged;
 import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -25,6 +26,12 @@ class OnboardingPepScreener {
     private final PepScreeningService pep;
     private final OpsQueue ops;
     private final TransactionTemplate tx;
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEvents(org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
+    }
 
     OnboardingPepScreener(PepScreeningService pep, OpsQueue ops, PlatformTransactionManager tm) {
         this.pep = pep;
@@ -44,6 +51,7 @@ class OnboardingPepScreener {
                         "pepCaseId", hit.caseId().toString(),
                         "confidence", String.format("%.2f", hit.matchConfidence()),
                         "subjectType", event.subjectType()));
+                flag(event, "pep_match");
             }
         } catch (RuntimeException e) {
             log.error("PEP screening failed for {}: {}", subject, e.getMessage(), e);
@@ -54,6 +62,16 @@ class OnboardingPepScreener {
             } catch (RuntimeException alert) {
                 log.error("Could not raise pep_screening_failed for {}: {}", subject, alert.getMessage());
             }
+            flag(event, "pep_screening_failed");
+        }
+    }
+
+    private void flag(SubjectOnboarded event, String reason) {
+        if (events == null) return;
+        try {
+            events.publishEvent(new SubjectScreeningFlagged(event.subjectType(), event.subjectId(), reason));
+        } catch (RuntimeException e) {
+            log.error("Could not act on {} for {}:{}: {}", reason, event.subjectType(), event.subjectId(), e.getMessage(), e);
         }
     }
 }

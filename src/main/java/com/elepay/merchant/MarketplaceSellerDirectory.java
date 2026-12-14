@@ -61,6 +61,10 @@ class MarketplaceSellerDirectory {
     private SellerSyncResult syncOne(UUID marketplace, SellerSyncEntry entry, String actor) {
         if (entry == null || !validation.validate(entry).isEmpty())
             throw ApiException.badRequest("invalid_entry", "Check the seller ID and evidence reference");
+        if (Boolean.TRUE.equals(entry.marketplaceApproved())
+                && (entry.evidenceReference() == null || entry.evidenceReference().isBlank()))
+            throw ApiException.badRequest("evidence_required",
+                    "Supply an evidence reference for the KYC check behind marketplaceApproved");
         // Serialize concurrent creation and retries for this external identity.
         db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
                 .param("key", marketplace + ":" + entry.externalSellerId()).query((rs,i) -> true).single();
@@ -122,7 +126,11 @@ class MarketplaceSellerDirectory {
                     JOIN marketplace_seller r USING (marketplace_id,seller_id)
                     JOIN merchant parent ON parent.id=d.marketplace_id
                     WHERE d.marketplace_id=:m AND d.seller_id=:s AND d.managed AND r.status='active'
-                    AND parent.kind='marketplace' AND parent.status='active')""")
+                    AND parent.kind='marketplace' AND parent.status='active')
+                AND NOT EXISTS (SELECT 1 FROM pep_screening_case c
+                    WHERE c.customer_id=:s AND c.status IN ('SENIOR_REVIEW_REQUIRED','REJECTED'))
+                AND NOT EXISTS (SELECT 1 FROM ops_item o
+                    WHERE o.subject='merchant:' || CAST(:s AS text) AND o.kind='pep_screening_failed' AND o.status='open')""")
                 .param("by", "partner-attestation:" + marketplace).param("s", seller).param("m", marketplace).update();
         if (activated == 1) {
             db.sql("""

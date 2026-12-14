@@ -94,17 +94,49 @@ class PlatformApiIT extends PostgresTestBase {
         String path = "/v1/merchants/" + marketplace + "/seller-directory/sync";
         String credential = key(marketplace, mpOwner, "seller_sync");
         var profile = Map.of("kind","merchant","legalName","Test Seller","tradingName","Test Seller","contactPhone","0241234567");
-        var batch = List.of(Map.of("externalSellerId","verified","profile",profile,"marketplaceApproved",true),
+        var missingEvidence = withKey("POST", path, credential, null,
+                List.of(Map.of("externalSellerId","no-evidence","profile",profile,"marketplaceApproved",true))).body().get(0);
+        assertThat(missingEvidence.get("status").asString()).isEqualTo("evidence_required");
+        var batch = List.of(Map.of("externalSellerId","verified","profile",profile,"marketplaceApproved",true,"evidenceReference","kyc-001"),
                 Map.of("externalSellerId","pending","profile",profile));
         var result = withKey("POST", path, credential, null, batch);
         assertThat(result.status()).as(result.body().toString()).isEqualTo(200);
         assertThat(result.body().get(0).get("status").asString()).isEqualTo("active");
         assertThat(result.body().get(1).get("status").asString()).isEqualTo("pending_review");
-        var approval = List.of(Map.of("externalSellerId","pending","marketplaceApproved",true));
+        var approval = List.of(Map.of("externalSellerId","pending","marketplaceApproved",true,"evidenceReference","kyc-002"));
         var enrolled = withKey("POST", path, credential, null, approval).body().get(0);
         assertThat(enrolled.get("merchantId")).isEqualTo(result.body().get(1).get("merchantId"));
         assertThat(enrolled.get("status").asString()).isEqualTo("active");
         assertThat(withKey("POST", path, credential, null, approval).body().get(0)).isEqualTo(enrolled);
+    }
+
+    @Test
+    void pepFlaggedMarketplaceSellerIsSuspendedAndCannotBeAttested() {
+        String pepName = "Kwame Flagged Seller " + UUID.randomUUID().toString().substring(0, 6);
+        db.sql("""
+                INSERT INTO pep_directory (id, full_name, position_title, jurisdiction, pep_tier, soundex_code, active)
+                VALUES (:id, :n, 'Minister', 'GH', 'TIER_1', :sdx, true)""")
+                .param("id", UUID.randomUUID()).param("n", pepName)
+                .param("sdx", com.elepay.compliance.SanctionsScreeningService.computeSoundex(pepName)).update();
+        String path = "/v1/merchants/" + marketplace + "/seller-directory/sync";
+        String credential = key(marketplace, mpOwner, "seller_sync");
+        var profile = Map.of("kind","merchant","legalName",pepName,"tradingName","Flagged","contactPhone","0241234567");
+
+        // Auto-onboarding still activates instantly; screening then suspends the flagged seller.
+        var enrolled = withKey("POST", path, credential, null, List.of(Map.of("externalSellerId","pep-auto",
+                "profile",profile,"marketplaceApproved",true,"evidenceReference","kyc-pep-1"))).body().get(0);
+        UUID autoId = UUID.fromString(enrolled.get("merchantId").asString());
+        assertThat(db.sql("SELECT status FROM merchant WHERE id=:id").param("id", autoId).query(String.class).single())
+                .isEqualTo("suspended");
+
+        // A flagged seller left pending cannot be activated by a later attestation.
+        var pending = withKey("POST", path, credential, null,
+                List.of(Map.of("externalSellerId","pep-later","profile",profile))).body().get(0);
+        UUID laterId = UUID.fromString(pending.get("merchantId").asString());
+        withKey("POST", path, credential, null, List.of(Map.of("externalSellerId","pep-later",
+                "marketplaceApproved",true,"evidenceReference","kyc-pep-2")));
+        assertThat(db.sql("SELECT status FROM merchant WHERE id=:id").param("id", laterId).query(String.class).single())
+                .isEqualTo("pending_review");
     }
 
     @Test

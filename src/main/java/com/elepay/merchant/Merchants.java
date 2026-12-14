@@ -256,7 +256,8 @@ class Merchants {
         if (!"pending_review".equals(currentStatus)) {
             dualControl.hold("FEE_SCHEDULE_CHANGE", "merchant", id.toString(), id,
                     Map.of("decision", request.decision(), "feeBps", String.valueOf(request.feeBps()),
-                            "feeFixed", String.valueOf(request.feeFixed())),
+                            "feeFixed", String.valueOf(request.feeFixed()),
+                            "settlementDelayHours", String.valueOf(request.settlementDelayHours())),
                     request.note(), actor);
         }
         String status = switch (request.decision()) {
