@@ -1,0 +1,25 @@
+.portal-home { max-width: 1100px; margin-inline: auto; padding: clamp(22px, 5vw, 57px) clamp(16px, 4vw, 42px) 30px; }
+.portal-intro { margin-bottom: clamp(20px, 4vw, 32px); }
+.portal-intro h1 { margin: 0 0 9px; letter-spacing: -.035em; line-height: 1.1; font-size: clamp(2rem, 5vw, 3.7rem); }
+.portal-intro > p:last-child, .portal-muted { color: var(--ink-secondary); margin: 0; }
+.portal-kicker { font-size: .7rem; letter-spacing: .085em; text-transform: uppercase; color: var(--green); font-weight: 800; margin: 0 0 8px; }
+.portal-home-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 15px; }
+.portal-panel { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); padding: clamp(16px, 3vw, 26px); background: var(--surface); box-shadow: var(--shadow-sm); }
+.portal-panel h2 { margin: 0 0 8px; font-size: 1.4rem; letter-spacing: -.02em; }
+.portal-panel form { display: grid; gap: 6px; margin-top: 16px; }
+.portal-panel label { margin: 0; font-weight: 750; }
+.portal-panel input { min-height: 46px; margin: 0; }
+.portal-panel input:focus, .portal-home :is(button,a):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-color: var(--green); }
+.portal-hint { color: var(--muted); font-size: .78rem; margin: 0 0 6px; }
+.portal-pay { width: 100%; min-height: 45px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--green); cursor: pointer; margin: 0; }
+.portal-pay:hover { background: var(--green-hover); }
+.portal-workspaces { list-style: none; padding: 0; display: grid; gap: 8px; margin: 12px 0 0; }
+.portal-workspaces a { display: grid; grid-template-columns: 36px minmax(0,1fr) auto; align-items: center; gap: 10px; border: 1px solid var(--line); background: var(--surface-alt); border-radius: var(--radius-md); padding: 8px 10px; color: var(--ink); text-decoration: none; }
+.portal-workspaces a:hover { background: var(--green-subtle); border-color: var(--green-hover); }
+.portal-workspace-icon { display: grid; width: 36px; height: 36px; place-items: center; border-radius: var(--radius-sm); color: var(--green); background: var(--green-soft); }
+.portal-workspaces a strong { display: block; }
+.portal-workspaces a strong + span { display: block; color: var(--muted); font-size: .77rem; }
+.portal-arrow { color: var(--green); font-size: 1.2rem; }
+.portal-staff { font-size: .8rem; color: var(--muted); margin: 12px 0 0; }
+.portal-staff a { color: var(--green); text-underline-offset: 2px; }
+@media (max-width: 700px) { .portal-home-grid { grid-template-columns: 1fr; } }
