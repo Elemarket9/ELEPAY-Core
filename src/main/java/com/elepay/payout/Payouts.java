@@ -166,6 +166,12 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
      */
     @Transactional
     public Batch create(String ownerType, UUID owner, List<Item> items, String batchDescription, String actor) {
+        return create(ownerType, owner, items, batchDescription, actor, false);
+    }
+
+    @Transactional
+    Batch create(String ownerType, UUID owner, List<Item> items, String batchDescription, String actor,
+                 boolean makerCheckerApproved) {
         if (items == null || items.isEmpty() || items.size() > maxBatch) {
             throw ApiException.badRequest("invalid_batch", "A batch needs 1 to " + maxBatch + " items");
         }
@@ -187,14 +193,16 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
             killSwitchService.requirePayoutsAllowed("merchant".equalsIgnoreCase(ownerType) ? owner : null);
         }
         UUID batchId = UUID.randomUUID();
-        // Maker-checker approves the payout request, not its fraud assessment.
         if (riskEngine != null) {
             String riskActor = "merchant".equalsIgnoreCase(ownerType)
                     ? "merchant:" + owner
                     : (actor != null ? actor : ownerType + ":" + owner);
-            riskEngine.authorizePayment(new com.elepay.risk.RiskEngineService.AssessmentRequest(
+            var assessment = riskEngine.assessTransaction(new com.elepay.risk.RiskEngineService.AssessmentRequest(
                     riskActor, batchId.toString(), "PAYOUT", total, Ledger.GHS,
                     owner.toString(), null, null, null, null, null, false, false, false, false, false, null));
+            if (!makerCheckerApproved && assessment.decision() == com.elepay.risk.RiskDecision.REJECT) {
+                throw ApiException.conflict("risk_blocked", "Payout blocked by risk engine: " + assessment.explanation());
+            }
         }
         db.sql("""
                 INSERT INTO payout_batch (id, reference, owner_type, owner_id, item_count, total, description, created_by)

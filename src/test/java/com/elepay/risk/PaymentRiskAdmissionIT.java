@@ -34,7 +34,7 @@ class PaymentRiskAdmissionIT extends PostgresTestBase {
         assertThat(order.status()).isEqualTo(200);
         String reference = order.body().get("reference").asString();
         var payment = api.call("POST","/v1/public/checkouts/"+reference+"/pay",null,UUID.randomUUID().toString(),
-                Map.of("method","momo","phone",TestApi.uniquePhone(),"network","mtn"));
+                Map.of("method","momo","phone","0240000009","network","mtn"));
         assertThat(payment.status()).isEqualTo(409);
         assertThat(payment.body().get("code").asString()).isEqualTo("risk_review_required");
         assertThat(db.sql("SELECT status FROM checkout WHERE reference=:ref")

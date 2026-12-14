@@ -29,8 +29,8 @@ public class NetworkTokenService {
 
     @Autowired(required = false)
     void setTokenBins(
-            @Value("${elepay.cards.token-bin.visa:480001}") String visaTokenBin,
-            @Value("${elepay.cards.token-bin.default:580001}") String defaultTokenBin
+            @Value("${elepay.cards.token-bin.visa:}") String visaTokenBin,
+            @Value("${elepay.cards.token-bin.default:}") String defaultTokenBin
     ) {
         if (visaTokenBin != null && visaTokenBin.matches("\\d{6}")) this.visaTokenBin = visaTokenBin;
         if (defaultTokenBin != null && defaultTokenBin.matches("\\d{6}")) this.defaultTokenBin = defaultTokenBin;
