@@ -28,9 +28,11 @@ class MarketplaceSellerDirectory {
     private final Validator validation;
     private final Audit audit;
     private final TransactionTemplate tx;
+    private final com.elepay.common.OnboardingScreeningStatus screening;
 
     MarketplaceSellerDirectory(JdbcClient db, MerchantAccess access, Merchants merchants, Validator validation,
-            Audit audit, PlatformTransactionManager tm) {
+            Audit audit, PlatformTransactionManager tm, com.elepay.common.OnboardingScreeningStatus screening) {
+        this.screening = screening;
         this.db = db;
         this.access = access;
         this.merchants = merchants;
@@ -61,6 +63,10 @@ class MarketplaceSellerDirectory {
     private SellerSyncResult syncOne(UUID marketplace, SellerSyncEntry entry, String actor) {
         if (entry == null || !validation.validate(entry).isEmpty())
             throw ApiException.badRequest("invalid_entry", "Check the seller ID and evidence reference");
+        if (Boolean.TRUE.equals(entry.marketplaceApproved())
+                && (entry.evidenceReference() == null || entry.evidenceReference().isBlank()))
+            throw ApiException.badRequest("evidence_required",
+                    "Supply an evidence reference for the KYC check behind marketplaceApproved");
         // Serialize concurrent creation and retries for this external identity.
         db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
                 .param("key", marketplace + ":" + entry.externalSellerId()).query((rs,i) -> true).single();
@@ -115,6 +121,8 @@ class MarketplaceSellerDirectory {
     }
 
     private void attestManagedSeller(UUID marketplace, UUID seller, String evidence, String actor) {
+        // Auto-onboarding never activates a seller whose onboarding screening is unresolved.
+        if (screening.blocksActivation("merchant", seller)) return;
         int activated = db.sql("""
                 UPDATE merchant SET status='active', reviewed_by=:by, reviewed_at=now()
                 WHERE id=:s AND status='pending_review' AND reviewed_at IS NULL
