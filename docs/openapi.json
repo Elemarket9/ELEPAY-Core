@@ -1,6 +1,19 @@
 {
   "components" : {
     "schemas" : {
+      "Accepted" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Account" : {
         "properties" : {
           "allowNegative" : {
@@ -3602,6 +3615,38 @@
         },
         "type" : "object"
       },
+      "Issue" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "email" : {
+            "format" : "email",
+            "maxLength" : 254,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "branchId", "email" ],
+        "type" : "object"
+      },
+      "Issued" : {
+        "properties" : {
+          "expiresAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "token" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Item" : {
         "properties" : {
           "createdAt" : {
@@ -5797,6 +5842,26 @@
         },
         "type" : "object"
       },
+      "Pending" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "email" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "PepDecision" : {
         "properties" : {
           "decision" : {
@@ -6986,6 +7051,17 @@
             "type" : "integer"
           }
         },
+        "type" : "object"
+      },
+      "Redeem" : {
+        "properties" : {
+          "token" : {
+            "minLength" : 1,
+            "pattern" : "[A-Za-z0-9_-]{43}",
+            "type" : "string"
+          }
+        },
+        "required" : [ "token" ],
         "type" : "object"
       },
       "RedeemRequest" : {
@@ -12861,6 +12937,34 @@
         "tags" : [ "merchants" ]
       }
     },
+    "/v1/merchants/waiter-invites/accept" : {
+      "post" : {
+        "operationId" : "accept_1",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Redeem"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Accepted"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-invites" ]
+      }
+    },
     "/v1/merchants/{id}" : {
       "get" : {
         "operationId" : "get_1",
@@ -15249,6 +15353,99 @@
           }
         },
         "tags" : [ "checkouts" ]
+      }
+    },
+    "/v1/merchants/{merchantId}/waiter-invites" : {
+      "get" : {
+        "operationId" : "pending",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/Pending"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-invites" ]
+      },
+      "post" : {
+        "operationId" : "issue",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Issue"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Issued"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-invites" ]
+      }
+    },
+    "/v1/merchants/{merchantId}/waiter-invites/{inviteId}" : {
+      "delete" : {
+        "operationId" : "revoke",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "inviteId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-invites" ]
       }
     },
     "/v1/merchants/{merchantId}/withdrawals" : {
