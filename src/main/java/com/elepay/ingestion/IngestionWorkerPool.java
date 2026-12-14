@@ -76,21 +76,40 @@ public class IngestionWorkerPool implements SmartLifecycle {
     private volatile Thread pollerThread;
     private volatile Thread reaperThread;
 
+    /** Spring constructor: retry backoff comes from {@link IngestionProperties} (elepay.ingestion.retry-base-ms / retry-max-ms). */
     @Autowired
     public IngestionWorkerPool(
             JdbcClient db,
             PlatformTransactionManager transactionManager,
             List<IngestionHandler> handlers,
             IngestionMetrics metrics,
+            IngestionProperties properties,
             @Value("${elepay.ingestion.workers.enabled:true}") boolean enabled,
             @Value("${elepay.ingestion.workers.max-concurrency:16}") int maxConcurrency,
             @Value("${elepay.ingestion.workers.claim-batch-size:32}") int claimBatchSize,
             @Value("${elepay.ingestion.workers.poll-ms:50}") long pollIntervalMs,
             @Value("${elepay.ingestion.workers.lease-seconds:60}") int leaseSeconds,
             @Value("${elepay.ingestion.workers.stale-recovery-ms:15000}") long staleRecoveryIntervalMs,
-            @Value("${elepay.ingestion.workers.base-backoff-ms:1000}") long baseBackoffMs,
-            @Value("${elepay.ingestion.workers.max-backoff-ms:300000}") long maxBackoffMs,
             @Value("${elepay.ingestion.workers.drain-timeout-ms:10000}") long drainTimeoutMs) {
+        this(db, transactionManager, handlers, metrics, enabled, maxConcurrency, claimBatchSize, pollIntervalMs,
+                leaseSeconds, staleRecoveryIntervalMs, properties.getRetryBaseMs(), properties.getRetryMaxMs(),
+                drainTimeoutMs);
+    }
+
+    public IngestionWorkerPool(
+            JdbcClient db,
+            PlatformTransactionManager transactionManager,
+            List<IngestionHandler> handlers,
+            IngestionMetrics metrics,
+            boolean enabled,
+            int maxConcurrency,
+            int claimBatchSize,
+            long pollIntervalMs,
+            int leaseSeconds,
+            long staleRecoveryIntervalMs,
+            long baseBackoffMs,
+            long maxBackoffMs,
+            long drainTimeoutMs) {
         this.db = db;
         this.claimTx = new TransactionTemplate(transactionManager);
         this.updateTx = new TransactionTemplate(transactionManager);
@@ -380,10 +399,46 @@ public class IngestionWorkerPool implements SmartLifecycle {
             } catch (RejectedExecutionException rejected) {
                 inFlight.decrementAndGet();
                 concurrencySemaphore.release(claimed.size() - i);
+                // These rows are already PROCESSING with attempts+1. Hand them straight back so they
+                // don't sit until the lease expires and get charged an attempt for work that never ran.
+                releaseUnstartedClaims(claimed.subList(i, claimed.size()));
                 break;
             }
         }
         return futures;
+    }
+
+    /**
+     * Returns claimed-but-never-started rows to {@code PENDING}, keeping them due and
+     * refunding the attempt that the claim charged. Only touches rows this worker still holds.
+     */
+    private void releaseUnstartedClaims(List<ClaimedItem> unstarted) {
+        if (unstarted.isEmpty()) {
+            return;
+        }
+        List<UUID> ids = unstarted.stream().map(item -> item.record().id()).toList();
+        try {
+            Integer released = updateTx.execute(status -> db.sql("""
+                    UPDATE ingestion_event
+                    SET status = 'PENDING',
+                        attempts = GREATEST(attempts - 1, 0),
+                        locked_by = NULL,
+                        locked_at = NULL,
+                        lease_expires_at = NULL,
+                        updated_at = now()
+                    WHERE id IN (:ids)
+                      AND status = 'PROCESSING'
+                      AND locked_by = :workerId""")
+                    .param("ids", ids)
+                    .param("workerId", workerId)
+                    .update());
+            log.warn("IngestionWorkerPool {} executor rejected {} claimed rows; released {} back to PENDING",
+                    workerId, ids.size(), released == null ? 0 : released);
+        } catch (RuntimeException e) {
+            // Lease recovery remains the fallback if this release itself fails.
+            log.error("IngestionWorkerPool {} failed to release {} rejected claims {}: {}",
+                    workerId, ids.size(), ids, e.toString());
+        }
     }
 
     private int acquireAvailablePermits(int maxWanted) {
@@ -399,6 +454,7 @@ public class IngestionWorkerPool implements SmartLifecycle {
         if (registeredTypes.isEmpty()) {
             return List.of();
         }
+        deadLetterUnroutableKeyHeads(registeredTypes, batchLimit);
         List<ClaimedItem> result = claimTx.execute(status -> {
             record CandidateRow(ClaimedItem item, String orderingKey) {}
             List<CandidateRow> candidates = db.sql("""
@@ -470,6 +526,57 @@ public class IngestionWorkerPool implements SmartLifecycle {
             return claimedRows;
         });
         return result == null ? List.of() : result;
+    }
+
+    /**
+     * A due row whose event_type has no handler is never claimed, so it would block every later
+     * event on its ordering_key forever. Dead-letter it, but only when it is the head of its key:
+     * if any earlier row on the key is still PENDING or PROCESSING (due or not), that predecessor
+     * still holds the line and nothing here is touched. Rows without an ordering_key block nothing
+     * and are left alone.
+     */
+    private void deadLetterUnroutableKeyHeads(java.util.Set<String> registeredTypes, int batchLimit) {
+        Integer dead = updateTx.execute(status -> db.sql("""
+                UPDATE ingestion_event
+                SET status = 'DEAD',
+                    last_error = 'No IngestionHandler registered for event_type=' || event_type,
+                    locked_by = NULL,
+                    locked_at = NULL,
+                    lease_expires_at = NULL,
+                    updated_at = now()
+                WHERE status = 'PENDING'
+                  AND id IN (
+                      SELECT e.id
+                      FROM ingestion_event e
+                      WHERE e.status = 'PENDING'
+                        AND e.next_attempt_at <= now()
+                        AND e.ordering_key IS NOT NULL
+                        AND e.event_type NOT IN (:types)
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM ingestion_event earlier
+                            WHERE earlier.ordering_key = e.ordering_key
+                              AND earlier.status IN ('PENDING', 'PROCESSING')
+                              AND (
+                                  earlier.created_at < e.created_at
+                                  OR (earlier.created_at = e.created_at AND earlier.id::text < e.id::text)
+                              )
+                        )
+                      ORDER BY e.next_attempt_at, e.created_at, e.id
+                      FOR UPDATE OF e SKIP LOCKED
+                      LIMIT :batch
+                  )""")
+                .param("types", registeredTypes)
+                .param("batch", batchLimit)
+                .update());
+        int count = dead == null ? 0 : dead;
+        if (count > 0) {
+            log.error("IngestionWorkerPool {} dead-lettered {} ordering-key head(s) with no registered handler",
+                    workerId, count);
+            for (int i = 0; i < count; i++) {
+                metrics.recordDead();
+            }
+        }
     }
 
     private static boolean isPermanentClientError(Exception e) {

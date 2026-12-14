@@ -234,6 +234,14 @@ class IngestionBatchWriterTest {
         assertThat(truncated.length()).isLessThanOrEqualTo(2000);
     }
 
+    @Test
+    @DisplayName("worker retry backoff defaults stay at the production values (1s base, 300s cap)")
+    void workerBackoffDefaultsMatchProduction() {
+        IngestionProperties props = new IngestionProperties();
+        assertThat(props.getRetryBaseMs()).isEqualTo(1_000L);
+        assertThat(props.getRetryMaxMs()).isEqualTo(300_000L);
+    }
+
     private static final class StubJdbcTemplate extends JdbcTemplate {
         private final AtomicInteger batchCalls;
         private final Runnable beforeReturn;

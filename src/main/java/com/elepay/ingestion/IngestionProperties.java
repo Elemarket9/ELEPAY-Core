@@ -24,8 +24,10 @@ public class IngestionProperties {
     private long pollIntervalMs = 25;
     private long leaseDurationSeconds = 60;
     private long staleLeaseScanMs = 15_000;
-    private long retryBaseMs = 500;
-    private long retryMaxMs = 60_000;
+    // Worker-pool retry backoff. These are the values production has been running with
+    // (the pool used to hard-code them); change them deliberately, not as part of a refactor.
+    private long retryBaseMs = 1_000;
+    private long retryMaxMs = 300_000;
     private long shutdownDrainTimeoutMs = 15_000;
 
     private Redis redis = new Redis();
