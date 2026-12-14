@@ -6,7 +6,12 @@ import { completeSignIn, getToken, signOut } from "./auth";
 import { config } from "./config";
 import { LoginScreen } from "./LoginScreen";
 import { PublicPortal } from "./PublicPortal";
+import { captureWaiterInvite } from "./restaurantSetupLinks";
 import { BrandMark } from "./ui/Icons";
+
+captureWaiterInvite();
+const WaiterInvite = lazy(() => import("./WaiterInvite").then(m=>({default:m.WaiterInvite})));
+const WaiterWorkspace = lazy(() => import("./WaiterWorkspace").then(m=>({default:m.WaiterWorkspace})));
 
 // Dashboards load on demand so the checkout page stays small on slow connections.
 const MerchantDashboard = lazy(() => import("./Merchant").then((m) => ({ default: m.MerchantDashboard })));
@@ -227,6 +232,10 @@ function App() {
       </nav>
     </header>
   );
+  if (path === "/merchant/waiter-invite") return <>{header}<SignedIn onAuthChange={setSessionProfile}><WaiterInvite subject={sessionProfile?.subject} /></SignedIn></>;
+  if (path === "/merchant/waiter") return <>{header}<SignedIn onAuthChange={setSessionProfile}>{sessionProfile?.subject && sessionProfile.subject !== "authenticated"
+    ? <WaiterWorkspace key={sessionProfile.subject} subject={sessionProfile.subject} />
+    : <main className="narrow"><p role="alert">Could not load your waiter account. Reload or sign in again.</p></main>}</SignedIn></>;
   if (path.startsWith("/merchant")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><MerchantDashboard /></SignedIn></>;
   if (path.startsWith("/developer")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><DeveloperPortal /></SignedIn></>;
   if (path.startsWith("/ops")) return <>{header}<SignedIn roles={["ops"]} onAuthChange={setSessionProfile}><OpsConsole /></SignedIn></>;

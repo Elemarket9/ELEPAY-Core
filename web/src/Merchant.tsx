@@ -1,3 +1,5 @@
+import { RestaurantSetup } from "./RestaurantSetup";
+import { kitchenPairingLink } from "./restaurantSetupLinks";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { api, newKey } from "./api";
@@ -168,6 +170,15 @@ export function MerchantDashboard() {
     }).catch(() => {});
   }
 
+  if (merchant?.role === "waiter") return <main className="narrow">
+    <h1>Restaurant team</h1>
+    {merchants.length>1&&<label>Workspace<select value={merchant.id} onChange={e=>setCurrent(e.target.value)}>
+      {merchants.map(m=><option key={m.id} value={m.id}>{m.tradingName} ({m.role})</option>)}
+    </select></label>}
+    <p>You’re assigned as a waiter at {merchant.tradingName}.</p>
+    <a href={`/merchant/waiter?shop=${encodeURIComponent(merchant.id)}`}>Open waiter workspace</a>
+  </main>;
+
   return (
     <main className="workspace-main">
       {error && <p className="notice error" role="alert">{error}</p>}
@@ -261,7 +272,8 @@ export function MerchantDashboard() {
             {tab === "End of Day" && <EndOfDayReconciliation merchantId={merchant.id} />}
             {tab === "Traction" && <TractionReportView merchantId={merchant.id} />}
             {tab === "Inventory & Stock" && <InventoryAndStock merchantId={merchant.id} />}
-            {tab === "Restaurant & KDS" && <RestaurantAndKds merchantId={merchant.id} />}
+            {tab === "Restaurant & KDS" && <RestaurantAndKds key={merchant.id} merchantId={merchant.id}
+              canManage={merchant.role === "owner" || merchant.role === "admin"} openRegister={() => setTab("POS Register")} />}
             {tab === "Invoices & Quotes" && <InvoicesAndQuotes merchantId={merchant.id} />}
             {tab === "Payroll & Employees" && <PayrollAndEmployees merchantId={merchant.id} />}
             {tab === "Customers & Loyalty" && <CustomersAndLoyalty merchantId={merchant.id} />}
@@ -712,13 +724,14 @@ function OrdersAndReceipts({ merchantId }: { merchantId: string }) {
 // 4. Restaurant Floor & KDS View
 // -------------------------------------------------------------------------------------------------
 
-function RestaurantAndKds({ merchantId }: { merchantId: string }) {
-  const [subTab, setSubTab] = useState<"floor" | "kds">("floor");
+function RestaurantAndKds({ merchantId, canManage, openRegister }: { merchantId: string; canManage: boolean; openRegister: () => void }) {
+  const [subTab, setSubTab] = useState<"setup" | "floor" | "kds">(canManage ? "setup" : "floor");
 
   return (
     <div>
       <div className="flex-between" style={{ marginBottom: "1rem" }}>
-        <div className="segmented" role="tablist">
+        <div className="segmented" aria-label="Restaurant tools">
+          {canManage && <button type="button" aria-pressed={subTab === "setup"} className={subTab === "setup" ? "active" : ""} onClick={() => setSubTab("setup")}>Restaurant setup</button>}
           <button type="button" className={subTab === "floor" ? "active" : ""} onClick={() => setSubTab("floor")}>
             <IconUtensils size={14} /> Table Floor Plan
           </button>
@@ -731,7 +744,8 @@ function RestaurantAndKds({ merchantId }: { merchantId: string }) {
         </a>
       </div>
 
-      {subTab === "floor" && <FloorPlanView merchantId={merchantId} />}
+      {subTab === "setup" && canManage && <RestaurantSetup merchantId={merchantId} openFloor={() => setSubTab("floor")} openKitchen={() => setSubTab("kds")} openRegister={openRegister} />}
+      {subTab === "floor" && <FloorPlanView merchantId={merchantId} canManageBranches={canManage} />}
 
       {subTab === "kds" && <KitchenSetup merchantId={merchantId} />}
     </div>
@@ -753,14 +767,28 @@ function KitchenSetup({ merchantId }: { merchantId: string }) {
   const [devices, setDevices] = useState<KitchenDevice[]>([]);
   const [pairing, setPairing] = useState<{ code: string; merchantCode: string; expiresAt: string } | null>(null);
   const [pairStation, setPairStation] = useState("");
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const pairingInFlight = useRef(false);
+  const [pairingQr, setPairingQr] = useState("");
+  useEffect(() => {
+    if (!pairing) return;
+    let live = true;
+    QRCode.toDataURL(kitchenPairingLink(window.location.origin,pairing.merchantCode,pairing.code), {width:220,margin:3})
+      .then(qr=>{ if(live)setPairingQr(qr); }).catch(()=>{});
+    const timer=window.setTimeout(()=>{ setPairing(null);setPairingQr(""); },
+      Math.max(0,Date.parse(pairing.expiresAt)-Date.now()));
+    return()=>{live=false;window.clearTimeout(timer);};
+  },[pairing]);
   const loadDevices = () => api<KitchenDevice[]>(`/v1/restaurant/kds/devices/merchant/${merchantId}`).then(setDevices).catch(() => setDevices([]));
   useEffect(() => { void loadDevices(); }, [merchantId]);
 
   async function newPairingCode() {
-    setError(null);
+    if(pairingInFlight.current)return;
+    pairingInFlight.current=true;setPairingBusy(true);setError(null);setPairing(null);setPairingQr("");
     try {
       setPairing(await api("/v1/restaurant/kds/devices/pairing-codes", { body: { merchantId, stationId: pairStation || null } }));
     } catch (err) { setError(String((err as Error).message ?? err)); }
+    finally{pairingInFlight.current=false;setPairingBusy(false);}
   }
 
   async function revokeDevice(id: string) {
@@ -821,11 +849,12 @@ function KitchenSetup({ merchantId }: { merchantId: string }) {
             <option value="">Station: choose on the device</option>
             {stations.map((s) => <option key={s.id} value={s.id}>Station: {s.name}</option>)}
           </select>
-          <button type="button" style={{ margin: 0 }} onClick={() => void newPairingCode()}>Pair a kitchen device</button>
+          <button type="button" style={{ margin: 0 }} onClick={() => void newPairingCode()} disabled={pairingBusy}>{pairingBusy?"Creating code…":"Pair a kitchen device"}</button>
         </div>
         {pairing && (
           <div className="kitchen-pair-codes">
-            <p style={{ marginBottom: "0.5rem" }}>On the device, open <strong>{window.location.origin}/kitchen</strong> and enter:</p>
+            {pairingQr && <><p>Scan this QR code with the kitchen tablet, then confirm pairing on the tablet.</p><img src={pairingQr} width={220} height={220} alt="One-time kitchen device pairing QR code" /></>}
+            <p style={{ marginBottom: "0.5rem" }}>Can’t scan? On the tablet, open <strong>{window.location.origin}/kitchen</strong> and enter:</p>
             <dl className="confirm" style={{ maxWidth: "360px" }}>
               <dt>Merchant code</dt><dd className="big-code" style={{ textAlign: "left" }}>{pairing.merchantCode}</dd>
               <dt>Pairing code</dt><dd className="big-code" style={{ textAlign: "left" }}>{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</dd>
