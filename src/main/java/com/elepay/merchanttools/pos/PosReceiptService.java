@@ -18,6 +18,22 @@ public class PosReceiptService {
     private final com.elepay.merchant.MerchantAccess merchants;
     private final String defaultCurrency;
     private final String receiptFooter;
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business values are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private com.elepay.common.SettingValues settingValues() {
+        return liveSettings != null ? liveSettings : com.elepay.common.SettingValues.DEFAULTS;
+    }
+
+    /** Receipt footer wording (Settings → POS and kitchen). */
+    private String receiptFooter() {
+        return liveSettings != null ? liveSettings.get(com.elepay.merchanttools.PosSettings.POS_RECEIPT_FOOTER) : receiptFooter;
+    }
 
     public PosReceiptService(JdbcClient db, PosOrderService orderService, com.elepay.merchant.MerchantAccess merchants) {
         this(db, orderService, merchants, "GHS", "THANK YOU FOR YOUR PATRONAGE");
@@ -28,8 +44,16 @@ public class PosReceiptService {
             JdbcClient db,
             PosOrderService orderService,
             com.elepay.merchant.MerchantAccess merchants,
-            @org.springframework.beans.factory.annotation.Value("${elepay.pos.receipt.default-currency:GHS}") String defaultCurrency,
-            @org.springframework.beans.factory.annotation.Value("${elepay.pos.receipt.footer:THANK YOU FOR YOUR PATRONAGE}") String receiptFooter) {
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.receipt.default-currency:GHS}") String defaultCurrency) {
+        this(db, orderService, merchants, defaultCurrency, com.elepay.merchanttools.PosSettings.POS_RECEIPT_FOOTER.defaultValue());
+    }
+
+    public PosReceiptService(
+            JdbcClient db,
+            PosOrderService orderService,
+            com.elepay.merchant.MerchantAccess merchants,
+            String defaultCurrency,
+            String receiptFooter) {
         this.merchants = merchants;
         this.db = db;
         this.orderService = orderService;
@@ -126,8 +150,9 @@ public class PosReceiptService {
             sb.append(digitalReceiptUrl).append("\n");
         }
         sb.append("========================================\n");
-        int pad = Math.max(0, (40 - receiptFooter.length()) / 2);
-        sb.append(" ".repeat(pad)).append(receiptFooter).append("\n");
+        String footer = receiptFooter();
+        int pad = Math.max(0, (40 - footer.length()) / 2);
+        sb.append(" ".repeat(pad)).append(footer).append("\n");
         sb.append("========================================\n");
 
         String escposText = sb.toString();

@@ -59,6 +59,15 @@ public record SettingDefinition(String key, String area, String label, String de
         return new SettingDefinition(key, area, label, description, unit, dflt, decimalBetween(min, max));
     }
 
+    /** On or off. */
+    public static SettingDefinition flag(String key, String area, String label, String description, boolean dflt) {
+        return new SettingDefinition(key, area, label, description, "flag", Boolean.toString(dflt), (value, current) -> {
+            String v = value.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!v.equals("true") && !v.equals("false")) throw new IllegalArgumentException("Enter true or false");
+            return v;
+        });
+    }
+
     /** Free text of 1 to {@code maxLength} characters, for wording such as receipt footers. */
     public static SettingDefinition text(String key, String area, String label, String description, String dflt,
                                          int maxLength) {
@@ -131,6 +140,28 @@ public record SettingDefinition(String key, String area, String label, String de
             String other = current.apply(otherKey);
             if (other != null && new BigDecimal(value).compareTo(new BigDecimal(other)) >= 0) {
                 throw new IllegalArgumentException("Must be below " + other + " (" + otherName + ")");
+            }
+            return value;
+        };
+    }
+
+    /** The value must not exceed another setting's current value. */
+    public static Validator notAbove(String otherKey, String otherName) {
+        return (value, current) -> {
+            String other = current.apply(otherKey);
+            if (other != null && new BigDecimal(value).compareTo(new BigDecimal(other)) > 0) {
+                throw new IllegalArgumentException("Must not be above " + other + " (" + otherName + ")");
+            }
+            return value;
+        };
+    }
+
+    /** The value must not fall below another setting's current value. */
+    public static Validator notBelow(String otherKey, String otherName) {
+        return (value, current) -> {
+            String other = current.apply(otherKey);
+            if (other != null && new BigDecimal(value).compareTo(new BigDecimal(other)) < 0) {
+                throw new IllegalArgumentException("Must not be below " + other + " (" + otherName + ")");
             }
             return value;
         };

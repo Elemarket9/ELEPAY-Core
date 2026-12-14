@@ -19,17 +19,41 @@ public class EwaEligibilityService {
     private final double maxAdvanceRatioCap;
     private final long minAdvancePesewas;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private int minDaysWorked() {
+        return liveSettings != null ? (int) liveSettings.getLong(CreditSettings.EWA_MIN_DAYS) : minDaysWorked;
+    }
+
+    private double defaultAdvanceRatio() {
+        return liveSettings != null ? liveSettings.getDouble(CreditSettings.EWA_DEFAULT_RATIO) : defaultAdvanceRatio;
+    }
+
+    private double maxAdvanceRatioCap() {
+        return liveSettings != null ? liveSettings.getDouble(CreditSettings.EWA_MAX_RATIO) : maxAdvanceRatioCap;
+    }
+
+    private long minAdvancePesewas() {
+        return liveSettings != null ? liveSettings.getLong(CreditSettings.EWA_MIN_ADVANCE) : minAdvancePesewas;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public EwaEligibilityService(JdbcClient db) {
         this(db, 5, 0.50, 0.80, 5_000L);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public EwaEligibilityService(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.credit.ewa.min-days-worked:5}") int minDaysWorked,
-            @org.springframework.beans.factory.annotation.Value("${elepay.credit.ewa.default-advance-ratio:0.50}") double defaultAdvanceRatio,
-            @org.springframework.beans.factory.annotation.Value("${elepay.credit.ewa.max-advance-ratio:0.80}") double maxAdvanceRatioCap,
-            @org.springframework.beans.factory.annotation.Value("${elepay.credit.ewa.min-advance-pesewas:5000}") long minAdvancePesewas) {
+            int minDaysWorked,
+            double defaultAdvanceRatio,
+            double maxAdvanceRatioCap,
+            long minAdvancePesewas) {
         this.db = db;
         this.minDaysWorked = minDaysWorked >= 0 ? minDaysWorked : 5;
         this.defaultAdvanceRatio = defaultAdvanceRatio > 0.0 ? defaultAdvanceRatio : 0.50;
@@ -54,7 +78,7 @@ public class EwaEligibilityService {
     public EwaAssessment calculateEligibility(UUID employeeId, UUID employerId, long monthlySalaryPesewas,
                                               int daysWorked, int totalDaysInCycle, long activeAdvancesPesewas,
                                               double maxAdvanceRatio) {
-        if (daysWorked < minDaysWorked) {
+        if (daysWorked < minDaysWorked()) {
             return saveAndReturn(employeeId, employerId, monthlySalaryPesewas, daysWorked, 0L, 0L, activeAdvancesPesewas, 0L, "INELIGIBLE_MINIMUM_DAYS_NOT_MET");
         }
 
@@ -67,13 +91,13 @@ public class EwaEligibilityService {
         long accruedSalary = (long) Math.floor(dailyRate * daysWorked);
 
         // Max advance limit per employer policy
-        double ratio = (maxAdvanceRatio > 0 && maxAdvanceRatio <= maxAdvanceRatioCap) ? maxAdvanceRatio : defaultAdvanceRatio;
+        double ratio = (maxAdvanceRatio > 0 && maxAdvanceRatio <= maxAdvanceRatioCap()) ? maxAdvanceRatio : defaultAdvanceRatio();
         long maxAdvanceLimit = (long) Math.floor(accruedSalary * ratio);
 
         // Net eligible advance
         long eligibleAmount = Math.max(0L, maxAdvanceLimit - activeAdvancesPesewas);
 
-        String status = eligibleAmount >= minAdvancePesewas ? "ELIGIBLE" : "INELIGIBLE_BELOW_MINIMUM_ADVANCE";
+        String status = eligibleAmount >= minAdvancePesewas() ? "ELIGIBLE" : "INELIGIBLE_BELOW_MINIMUM_ADVANCE";
 
         return saveAndReturn(employeeId, employerId, monthlySalaryPesewas, daysWorked, accruedSalary, maxAdvanceLimit, activeAdvancesPesewas, eligibleAmount, status);
     }

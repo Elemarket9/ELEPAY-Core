@@ -48,12 +48,37 @@ public class TransferLimits {
     private final long perDay;
     private final int perMinute;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business values are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private long perTransfer() {
+        return liveSettings != null ? liveSettings.getLong(WalletSettings.MAX_TRANSFER) : perTransfer;
+    }
+
+    private long perDay() {
+        return liveSettings != null ? liveSettings.getLong(WalletSettings.MAX_DAILY) : perDay;
+    }
+
+    private int perMinute() {
+        return liveSettings != null ? liveSettings.getInt(WalletSettings.MAX_PER_MINUTE) : perMinute;
+    }
+
     @org.springframework.beans.factory.annotation.Autowired
     public TransferLimits(JdbcClient db, com.elepay.ledger.Ledger ledger,
-                          @org.springframework.beans.factory.annotation.Autowired(required = false) PersonalizedLimitProvider personalizedLimitProvider,
-                          @Value("${elepay.wallet.limits.transfer-pesewas:0}") long perTransfer,
-                          @Value("${elepay.wallet.limits.daily-pesewas:0}") long perDay,
-                          @Value("${elepay.wallet.limits.transfers-per-minute:0}") int perMinute) {
+                          @org.springframework.beans.factory.annotation.Autowired(required = false) PersonalizedLimitProvider personalizedLimitProvider) {
+        this(db, ledger, personalizedLimitProvider, 0L, 0L, 0);
+    }
+
+    public TransferLimits(JdbcClient db, com.elepay.ledger.Ledger ledger,
+                          PersonalizedLimitProvider personalizedLimitProvider,
+                          long perTransfer,
+                          long perDay,
+                          int perMinute) {
         if (perTransfer < 0 || perDay < 0 || perMinute < 0) {
             throw new IllegalArgumentException("Wallet transfer limits must be non-negative");
         }
@@ -66,9 +91,9 @@ public class TransferLimits {
     }
 
     public TransferLimits(JdbcClient db, com.elepay.ledger.Ledger ledger,
-                          @Value("${elepay.wallet.limits.transfer-pesewas:0}") long perTransfer,
-                          @Value("${elepay.wallet.limits.daily-pesewas:0}") long perDay,
-                          @Value("${elepay.wallet.limits.transfers-per-minute:0}") int perMinute) {
+                          long perTransfer,
+                          long perDay,
+                          int perMinute) {
         this(db, ledger, null, perTransfer, perDay, perMinute);
     }
 
@@ -77,6 +102,7 @@ public class TransferLimits {
         if (amount <= 0) {
             throw ApiException.badRequest("invalid_amount", "Transfer amount must be positive");
         }
+        long perTransfer = perTransfer();
         if (perTransfer > 0 && amount > perTransfer) {
             throw ApiException.conflict("transfer_limit", "Amount exceeds the limit for one transfer");
         }
@@ -121,6 +147,7 @@ public class TransferLimits {
                 .query((row, index) -> new Usage(row.getBigDecimal(1), row.getBigDecimal(2), row.getLong(3)))
                 .single();
 
+        int perMinute = perMinute();
         if (perMinute > 0 && usage.recent() >= perMinute) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,
                     "transfer_rate_limit", "Too many recent transfers. Wait a minute and try again.");
@@ -129,6 +156,7 @@ public class TransferLimits {
         // Check sender daily limit (personalized if present, strictly clamped to BoG statutory tier ceiling & perDay)
         long personalizedDaily = personalized.map(PersonalizedLimitProvider.Limit::maxDailyPesewas).orElse(tierLimit.dailyLimit());
         long dailyBaseline = Math.min(tierLimit.dailyLimit(), personalizedDaily);
+        long perDay = perDay();
         long effectiveDailyLimit = perDay > 0 ? Math.min(perDay, dailyBaseline) : dailyBaseline;
         if (usage.daily().add(BigDecimal.valueOf(amount)).compareTo(BigDecimal.valueOf(effectiveDailyLimit)) > 0) {
             throw ApiException.conflict("daily_transfer_limit",

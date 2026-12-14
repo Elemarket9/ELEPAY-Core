@@ -20,19 +20,47 @@ public class LoanApplicationService {
     private final long mediumRiskApprovalPct;
     private final long highRiskApprovalPct;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private int lowRiskMinScore() {
+        return liveSettings != null ? (int) liveSettings.getLong(LendingSettings.LOW_RISK_MIN) : lowRiskMinScore;
+    }
+
+    private int mediumRiskMinScore() {
+        return liveSettings != null ? (int) liveSettings.getLong(LendingSettings.MEDIUM_RISK_MIN) : mediumRiskMinScore;
+    }
+
+    private int highRiskMinScore() {
+        return liveSettings != null ? (int) liveSettings.getLong(LendingSettings.HIGH_RISK_MIN) : highRiskMinScore;
+    }
+
+    private long mediumRiskApprovalPct() {
+        return liveSettings != null ? liveSettings.getLong(LendingSettings.MEDIUM_APPROVAL_PCT) : mediumRiskApprovalPct;
+    }
+
+    private long highRiskApprovalPct() {
+        return liveSettings != null ? liveSettings.getLong(LendingSettings.HIGH_APPROVAL_PCT) : highRiskApprovalPct;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public LoanApplicationService(JdbcClient db, LoanProductService productService) {
         this(db, productService, 700, 600, 500, 85L, 60L);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public LoanApplicationService(
             JdbcClient db,
             LoanProductService productService,
-            @org.springframework.beans.factory.annotation.Value("${elepay.lending.scorecard.low-risk-min-score:700}") int lowRiskMinScore,
-            @org.springframework.beans.factory.annotation.Value("${elepay.lending.scorecard.medium-risk-min-score:600}") int mediumRiskMinScore,
-            @org.springframework.beans.factory.annotation.Value("${elepay.lending.scorecard.high-risk-min-score:500}") int highRiskMinScore,
-            @org.springframework.beans.factory.annotation.Value("${elepay.lending.scorecard.medium-risk-approval-pct:85}") long mediumRiskApprovalPct,
-            @org.springframework.beans.factory.annotation.Value("${elepay.lending.scorecard.high-risk-approval-pct:60}") long highRiskApprovalPct) {
+            int lowRiskMinScore,
+            int mediumRiskMinScore,
+            int highRiskMinScore,
+            long mediumRiskApprovalPct,
+            long highRiskApprovalPct) {
         this.db = db;
         this.productService = productService;
         this.lowRiskMinScore = lowRiskMinScore;
@@ -131,23 +159,23 @@ public class LoanApplicationService {
         String decision;
         String reason;
 
-        if (finalScore >= lowRiskMinScore) {
+        if (finalScore >= lowRiskMinScore()) {
             riskBand = "LOW";
             maxApproved = Math.min(product.maxAmountPesewas(), sub.requestedAmountPesewas());
             decision = "APPROVED";
             reason = "Excellent cash-flow profile, approved for 100% of requested amount";
-        } else if (finalScore >= mediumRiskMinScore) {
+        } else if (finalScore >= mediumRiskMinScore()) {
             riskBand = "MEDIUM";
             maxApproved = Math.min(product.maxAmountPesewas(),
-                    BigInteger.valueOf(sub.requestedAmountPesewas()).multiply(BigInteger.valueOf(mediumRiskApprovalPct)).divide(BigInteger.valueOf(100L)).longValueExact());
+                    BigInteger.valueOf(sub.requestedAmountPesewas()).multiply(BigInteger.valueOf(mediumRiskApprovalPct())).divide(BigInteger.valueOf(100L)).longValueExact());
             decision = "APPROVED";
-            reason = "Satisfactory cash-flow profile, approved with " + (100L - mediumRiskApprovalPct) + "% debt containment cushion";
-        } else if (finalScore >= highRiskMinScore) {
+            reason = "Satisfactory cash-flow profile, approved with " + (100L - mediumRiskApprovalPct()) + "% debt containment cushion";
+        } else if (finalScore >= highRiskMinScore()) {
             riskBand = "HIGH";
             maxApproved = Math.min(product.maxAmountPesewas(),
-                    BigInteger.valueOf(sub.requestedAmountPesewas()).multiply(BigInteger.valueOf(highRiskApprovalPct)).divide(BigInteger.valueOf(100L)).longValueExact());
+                    BigInteger.valueOf(sub.requestedAmountPesewas()).multiply(BigInteger.valueOf(highRiskApprovalPct())).divide(BigInteger.valueOf(100L)).longValueExact());
             decision = "APPROVED";
-            reason = "High debt-to-turnover ratio, approved with " + (100L - highRiskApprovalPct) + "% risk-adjusted reduction";
+            reason = "High debt-to-turnover ratio, approved with " + (100L - highRiskApprovalPct()) + "% risk-adjusted reduction";
         } else {
             riskBand = "REJECT";
             maxApproved = 0L;

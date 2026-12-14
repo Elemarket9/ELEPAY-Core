@@ -21,20 +21,52 @@ public class AgentOnboardingService {
     private final long tier3DailyLimitPesewas;
     private final String defaultCurrency;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private long tier1MaxSinglePesewas() {
+        return liveSettings != null ? liveSettings.getLong(AgentSettings.TIER1_SINGLE) : tier1MaxSinglePesewas;
+    }
+
+    private long tier1DailyLimitPesewas() {
+        return liveSettings != null ? liveSettings.getLong(AgentSettings.TIER1_DAILY) : tier1DailyLimitPesewas;
+    }
+
+    private long tier2MaxSinglePesewas() {
+        return liveSettings != null ? liveSettings.getLong(AgentSettings.TIER2_SINGLE) : tier2MaxSinglePesewas;
+    }
+
+    private long tier2DailyLimitPesewas() {
+        return liveSettings != null ? liveSettings.getLong(AgentSettings.TIER2_DAILY) : tier2DailyLimitPesewas;
+    }
+
+    private long tier3MaxSinglePesewas() {
+        return liveSettings != null ? liveSettings.getLong(AgentSettings.TIER3_SINGLE) : tier3MaxSinglePesewas;
+    }
+
+    private long tier3DailyLimitPesewas() {
+        return liveSettings != null ? liveSettings.getLong(AgentSettings.TIER3_DAILY) : tier3DailyLimitPesewas;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public AgentOnboardingService(JdbcClient db) {
         this(db, 100_000L, 1_000_000L, 500_000L, 5_000_000L, 2_000_000L, 20_000_000L, "GHS");
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public AgentOnboardingService(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier1.max-single-pesewas:100000}") long tier1MaxSinglePesewas,
-            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier1.daily-limit-pesewas:1000000}") long tier1DailyLimitPesewas,
-            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier2.max-single-pesewas:500000}") long tier2MaxSinglePesewas,
-            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier2.daily-limit-pesewas:5000000}") long tier2DailyLimitPesewas,
-            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier3.max-single-pesewas:2000000}") long tier3MaxSinglePesewas,
-            @org.springframework.beans.factory.annotation.Value("${elepay.agents.tier3.daily-limit-pesewas:20000000}") long tier3DailyLimitPesewas,
-            @org.springframework.beans.factory.annotation.Value("${elepay.agents.default-currency:GHS}") String defaultCurrency) {
+            long tier1MaxSinglePesewas,
+            long tier1DailyLimitPesewas,
+            long tier2MaxSinglePesewas,
+            long tier2DailyLimitPesewas,
+            long tier3MaxSinglePesewas,
+            long tier3DailyLimitPesewas,
+            String defaultCurrency) {
         this.db = db;
         this.tier1MaxSinglePesewas = tier1MaxSinglePesewas > 0 ? tier1MaxSinglePesewas : 100_000L;
         this.tier1DailyLimitPesewas = tier1DailyLimitPesewas > 0 ? tier1DailyLimitPesewas : 1_000_000L;
@@ -94,19 +126,19 @@ public class AgentOnboardingService {
 
         switch (tier) {
             case "TIER_3" -> {
-                maxCashIn = tier3MaxSinglePesewas;
-                maxCashOut = tier3MaxSinglePesewas;
-                dailyLimit = tier3DailyLimitPesewas;
+                maxCashIn = tier3MaxSinglePesewas();
+                maxCashOut = tier3MaxSinglePesewas();
+                dailyLimit = tier3DailyLimitPesewas();
             }
             case "TIER_2" -> {
-                maxCashIn = tier2MaxSinglePesewas;
-                maxCashOut = tier2MaxSinglePesewas;
-                dailyLimit = tier2DailyLimitPesewas;
+                maxCashIn = tier2MaxSinglePesewas();
+                maxCashOut = tier2MaxSinglePesewas();
+                dailyLimit = tier2DailyLimitPesewas();
             }
             default -> { // TIER_1
-                maxCashIn = tier1MaxSinglePesewas;
-                maxCashOut = tier1MaxSinglePesewas;
-                dailyLimit = tier1DailyLimitPesewas;
+                maxCashIn = tier1MaxSinglePesewas();
+                maxCashOut = tier1MaxSinglePesewas();
+                dailyLimit = tier1DailyLimitPesewas();
             }
         }
 

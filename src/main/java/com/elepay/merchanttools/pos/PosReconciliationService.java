@@ -37,16 +37,32 @@ public class PosReconciliationService {
     private final int maxAgeDays;
     private final long maxTolerancePesewas;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private int maxAgeDays() {
+        return liveSettings != null ? (int) liveSettings.getLong(com.elepay.merchanttools.PosSettings.RECON_MAX_AGE_DAYS) : maxAgeDays;
+    }
+
+    private long maxTolerancePesewas() {
+        return liveSettings != null ? liveSettings.getLong(com.elepay.merchanttools.PosSettings.RECON_MAX_TOLERANCE) : maxTolerancePesewas;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public PosReconciliationService(JdbcClient db, Audit audit) {
         this(db, audit, MAX_AGE_DAYS, MAX_TOLERANCE_PESEWAS);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public PosReconciliationService(
             JdbcClient db,
             Audit audit,
-            @org.springframework.beans.factory.annotation.Value("${elepay.pos.reconciliation.max-age-days:400}") int maxAgeDays,
-            @org.springframework.beans.factory.annotation.Value("${elepay.pos.reconciliation.max-tolerance-pesewas:10000}") long maxTolerancePesewas) {
+            int maxAgeDays,
+            long maxTolerancePesewas) {
         this.db = db;
         this.audit = audit;
         this.maxAgeDays = maxAgeDays > 0 ? maxAgeDays : MAX_AGE_DAYS;
@@ -76,14 +92,14 @@ public class PosReconciliationService {
         if (day.isAfter(today)) {
             throw ApiException.badRequest("future_business_date", "A business day in the future cannot be reconciled");
         }
-        if (day.isBefore(today.minusDays(maxAgeDays))) {
+        if (day.isBefore(today.minusDays(maxAgeDays()))) {
             throw ApiException.badRequest("business_date_too_old",
-                    "Reconcile within " + maxAgeDays + " days of the business day");
+                    "Reconcile within " + maxAgeDays() + " days of the business day");
         }
         long tolerance = req.tolerancePesewas() != null ? req.tolerancePesewas() : 0L;
-        if (tolerance < 0 || tolerance > maxTolerancePesewas) {
+        if (tolerance < 0 || tolerance > maxTolerancePesewas()) {
             throw ApiException.badRequest("invalid_tolerance",
-                    "Tolerance must be between 0 and " + maxTolerancePesewas + " pesewas");
+                    "Tolerance must be between 0 and " + maxTolerancePesewas() + " pesewas");
         }
         String notes = req.notes() == null || req.notes().isBlank() ? null : req.notes().trim();
         if (notes != null && notes.length() > 1000) {

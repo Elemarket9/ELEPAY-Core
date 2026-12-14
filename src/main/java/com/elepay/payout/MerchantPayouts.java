@@ -35,8 +35,22 @@ public class MerchantPayouts {
     @org.springframework.beans.factory.annotation.Value("${elepay.payouts.enforce-batch-destination-allowlist:true}")
     private volatile boolean enforceBatchDestinationAllowlist = true;
 
-    @org.springframework.beans.factory.annotation.Value("${elepay.security.large-payout-pesewas:5000000}")
-    private long largePayoutPesewas = 5_000_000L;
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business values are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private com.elepay.common.SettingValues settingValues() {
+        return liveSettings != null ? liveSettings : com.elepay.common.SettingValues.DEFAULTS;
+    }
+
+    /** Payouts at or above this need a second administrator (Settings → Payouts). */
+    private long largePayoutPesewas() {
+        return settingValues().getLong(PayoutSettings.LARGE_PAYOUT);
+    }
 
     MerchantPayouts(Payouts payouts, MerchantAccess access, Idempotency idempotency, JdbcClient db,
                     PlatformTransactionManager tm, DualControl dualControl) {
@@ -84,7 +98,7 @@ public class MerchantPayouts {
                     "payout_key_required",
                     "Secret keys (sk_live) cannot initiate payouts or withdrawals alone; use a dedicated payout_live key");
         }
-        if (request.amount() >= largePayoutPesewas) {
+        if (request.amount() >= largePayoutPesewas()) {
             dualControl.hold("LARGE_PAYOUT", "withdrawal", merchantId.toString(), merchantId,
                     Map.of("merchantId", merchantId.toString(), "amount", request.amount(),
                             "destinationId", request.destinationId().toString(), "idempotencyKey", key),
@@ -150,7 +164,8 @@ public class MerchantPayouts {
                 maxItem = item.amount();
             }
         }
-        if (maxItem >= largePayoutPesewas || batchTotal >= largePayoutPesewas) {
+        long largePayout = largePayoutPesewas();
+        if (maxItem >= largePayout || batchTotal >= largePayout) {
             dualControl.hold("LARGE_PAYOUT", "payout-batch", merchantId.toString(), merchantId,
                     Map.of("merchantId", merchantId.toString(),
                             "totalAmount", batchTotal,
@@ -311,7 +326,7 @@ public class MerchantPayouts {
             validateDestinationAllowlist(merchantId, row.type(), row.network(), row.accountNumber(),
                     row.accountName(), java.time.OffsetDateTime.now());
         }
-        if (row.amount() >= largePayoutPesewas) {
+        if (row.amount() >= largePayoutPesewas()) {
             dualControl.hold("LARGE_PAYOUT", "payout-retry", merchantId.toString(), merchantId,
                     Map.of("merchantId", merchantId.toString(),
                             "reference", reference,

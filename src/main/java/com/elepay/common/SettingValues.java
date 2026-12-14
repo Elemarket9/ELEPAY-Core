@@ -24,6 +24,10 @@ public interface SettingValues {
         return Double.parseDouble(get(definition));
     }
 
+    default boolean getFlag(SettingDefinition definition) {
+        return Boolean.parseBoolean(get(definition));
+    }
+
     default BigDecimal getDecimal(SettingDefinition definition) {
         return new BigDecimal(get(definition));
     }

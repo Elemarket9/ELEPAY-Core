@@ -18,14 +18,25 @@ public class DynamicCreditLimitService {
     private final JdbcClient db;
     private final long expansionCooldownHours;
 
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business thresholds are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    private long expansionCooldownHours() {
+        return liveSettings != null ? liveSettings.getLong(CreditSettings.LIMIT_COOLDOWN_HOURS) : expansionCooldownHours;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public DynamicCreditLimitService(JdbcClient db) {
         this(db, 24L);
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
     public DynamicCreditLimitService(
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.credit.dynamic-limit.expansion-cooldown-hours:24}")
             long expansionCooldownHours) {
         this.db = db;
         this.expansionCooldownHours = Math.max(1L, expansionCooldownHours);
@@ -121,7 +132,7 @@ public class DynamicCreditLimitService {
         long policyMaxCeiling = Math.min(hardCeilingPesewas, Math.multiplyExact(profile.baselineLimitPesewas(), 5L));
 
         boolean recentlyExpanded = locked.lastAdjustedAt() != null
-                && locked.lastAdjustedAt().isAfter(java.time.OffsetDateTime.now().minusHours(expansionCooldownHours))
+                && locked.lastAdjustedAt().isAfter(java.time.OffsetDateTime.now().minusHours(expansionCooldownHours()))
                 && profile.reason() != null
                 && (profile.reason().startsWith("Expanded limit")
                     || profile.reason().contains("expansion cooldown active"));

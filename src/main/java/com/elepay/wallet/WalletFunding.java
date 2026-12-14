@@ -49,8 +49,18 @@ class WalletFunding {
     @org.springframework.beans.factory.annotation.Value("${elepay.wallet.topup-own-msisdn-only:true}")
     private boolean ownMsisdnOnly = true;
 
-    @org.springframework.beans.factory.annotation.Value("${elepay.wallet.topup.max-pesewas:100000000}")
-    private long maxTopupPesewas = 1_000_000_00L;
+    private com.elepay.common.SettingValues liveSettings;
+
+    /** Business values are console settings (maker-checker), not environment variables. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.liveSettings = platformSettings;
+    }
+
+    /** Largest single top-up (Settings → Wallets). */
+    private long maxTopupPesewas() {
+        return (liveSettings != null ? liveSettings : com.elepay.common.SettingValues.DEFAULTS).getLong(WalletSettings.MAX_TOPUP);
+    }
 
     private Set<String> momoNetworks = NETWORKS;
 
@@ -93,6 +103,7 @@ class WalletFunding {
                            @RequestHeader(value = "X-Elepay-Channel", required = false) String channel,
                            HttpServletRequest http,
                            @Valid @RequestBody TopUp request) {
+        long maxTopupPesewas = maxTopupPesewas();
         if (maxTopupPesewas > 0 && request.amount() > maxTopupPesewas) {
             throw ApiException.badRequest("amount_too_large", "Top-up amount exceeds configured limit");
         }
