@@ -47,7 +47,13 @@ public class EnterpriseItemRefundCalculator {
         long merchantReversal;
         final int maxPlatformFeeBps = 1000; // Hard cap: platform fee clawback cannot exceed 10% of item gross
 
-        if (item.customMerchantReversalPesewas() != null && item.customCommissionReversalPesewas() != null) {
+        boolean custom = item.customMerchantReversalPesewas() != null || item.customCommissionReversalPesewas() != null
+                || item.customPlatformFeeReversalPesewas() != null || item.customReserveReversalPesewas() != null;
+        if (custom && (item.customMerchantReversalPesewas() == null || item.customCommissionReversalPesewas() == null)) {
+            // A partial custom split must not silently fall back to the basis-point calculation.
+            throw new IllegalArgumentException("Custom refund requires merchant and commission reversals");
+        }
+        if (custom) {
             commissionReversal = item.customCommissionReversalPesewas();
             platformFeeReversal = item.customPlatformFeeReversalPesewas() != null ? item.customPlatformFeeReversalPesewas() : 0L;
             reserveReversal = item.customReserveReversalPesewas() != null ? item.customReserveReversalPesewas() : 0L;

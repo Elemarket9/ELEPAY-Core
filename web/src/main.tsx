@@ -5,16 +5,9 @@ import { api } from "./api";
 import { completeSignIn, getToken, signOut } from "./auth";
 import { config } from "./config";
 import { LoginScreen } from "./LoginScreen";
+import { PublicPortal } from "./PublicPortal";
 import { captureWaiterInvite } from "./restaurantSetupLinks";
-import {
-  BrandMark,
-  IconActivity,
-  IconChefHat,
-  IconKey,
-  IconMonitor,
-  IconQrCode,
-  IconWallet,
-} from "./ui/Icons";
+import { BrandMark } from "./ui/Icons";
 
 captureWaiterInvite();
 const WaiterInvite = lazy(() => import("./WaiterInvite").then(m=>({default:m.WaiterInvite})));
@@ -247,67 +240,7 @@ function App() {
   if (path.startsWith("/developer")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><DeveloperPortal /></SignedIn></>;
   if (path.startsWith("/ops")) return <>{header}<SignedIn roles={["ops"]} onAuthChange={setSessionProfile}><OpsConsole /></SignedIn></>;
   if (path.startsWith("/app")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><Wallet /></SignedIn></>;
-  return (
-    <>
-      {header}
-      <div className="auth-shell">
-        <div className="auth-card">
-          <div className="auth-brand-row">
-            <BrandMark size={32} />
-            <div>
-              <h1 style={{ fontSize: "1.35rem", margin: 0 }}>Pay a Merchant</h1>
-              <p className="small muted" style={{ margin: 0 }}>Wallets, payments and payouts for Ghana</p>
-            </div>
-          </div>
-          <p className="small muted">
-            Enter a 6-digit ELEPAY merchant code to pay directly with MoMo, Card, GhQR, or your ELEPAY Wallet.
-          </p>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const code = new FormData(e.currentTarget).get("code");
-              window.location.assign(`/pay/m/${code}`);
-            }}
-          >
-            <label>
-              Merchant code
-              <input
-                name="code"
-                className="mono"
-                inputMode="numeric"
-                pattern="\d{6}"
-                maxLength={6}
-                placeholder="123456"
-                required
-              />
-            </label>
-            <button type="submit" className="large full-width" style={{ marginTop: "0.5rem" }}>
-              <IconQrCode size={17} />
-              Continue to Pay
-            </button>
-          </form>
-
-          <div className="portal-links-grid">
-            <a href="/merchant" className="portal-link-tile">
-              <IconMonitor size={16} /> Merchant &amp; POS
-            </a>
-            <a href="/kitchen" className="portal-link-tile">
-              <IconChefHat size={16} /> Kitchen Display
-            </a>
-            <a href="/app" className="portal-link-tile">
-              <IconWallet size={16} /> Customer Wallet
-            </a>
-            <a href="/ops" className="portal-link-tile">
-              <IconActivity size={16} /> Ops Console
-            </a>
-            <a href="/developer" className="portal-link-tile" style={{ gridColumn: "1 / -1" }}>
-              <IconKey size={16} /> Developer API &amp; Webhooks
-            </a>
-          </div>
-        </div>
-      </div>
-    </>
-  );
+  return <>{header}<PublicPortal /></>;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
