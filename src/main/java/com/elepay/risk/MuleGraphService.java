@@ -25,6 +25,14 @@ public class MuleGraphService {
     private final double highDrainRatio;
     private final int suspectScoreThreshold;
 
+    // Funnel rule: many senders consolidating into few recipients above a minimum outflow.
+    @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.funnel.min-in-degree:4}")
+    private int funnelMinInDegree = 4;
+    @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.funnel.max-out-degree:2}")
+    private int funnelMaxOutDegree = 2;
+    @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.funnel.min-outflow-minor-units:50000}")
+    private long funnelMinOutflow = 50_000L;
+
     public MuleGraphService(JdbcClient db) {
         this(db, 100_000L, 0.95, 0.85, 50);
     }
@@ -164,7 +172,8 @@ public class MuleGraphService {
         }
 
         // Funnel pattern: high in-degree to low out-degree
-        if (inStats.inDegree >= 4 && outStats.outDegree <= 2 && outStats.totalOutflow >= 50_000L) {
+        if (inStats.inDegree >= funnelMinInDegree && outStats.outDegree <= funnelMaxOutDegree
+                && outStats.totalOutflow >= funnelMinOutflow) {
             score += 35;
             factors.add(String.format("FUNNEL_CONSOLIDATION_PATTERN (In-degree %d -> Out-degree %d)", inStats.inDegree, outStats.outDegree));
         }
