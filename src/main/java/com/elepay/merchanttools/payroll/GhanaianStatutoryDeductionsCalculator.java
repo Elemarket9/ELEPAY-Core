@@ -1,31 +1,90 @@
 package com.elepay.merchanttools.payroll;
 
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
  * Domain 6: Ghanaian Statutory Deductions Calculator.
  * Implements:
  * 1. Social Security and National Insurance Trust (SSNIT) Act 766:
- *    - Tier 1 (Employer Mandatory): 13.5% of basic salary
- *    - Tier 2 (Employee Mandatory): 5.5% of basic salary
+ *    - Tier 1 (Employer Mandatory): 13.5% of basic salary by default
+ *    - Tier 2 (Employee Mandatory): 5.5% of basic salary by default
  *    - Tier 3 (Voluntary Provident Fund): Optional employee/employer contribution (tax-exempt up to 16.5%)
- * 2. Ghana Revenue Authority (GRA) PAYE (Pay-As-You-Earn) Graduated Monthly Tax Bands (Income Tax Act 2024/2025).
+ * 2. Ghana Revenue Authority (GRA) PAYE (Pay-As-You-Earn) graduated monthly tax bands.
+ *
+ * <p>Rates and bands change by statute, so they are configuration ({@code elepay.payroll.gh.*}), not code.
+ * The defaults are the bands in force when this was written (Income Tax Act 2024/2025).
  */
 @Component
 public class GhanaianStatutoryDeductionsCalculator {
 
-    public static final int SSNIT_TIER1_EMPLOYER_BPS = 1350; // 13.5%
-    public static final int SSNIT_TIER2_EMPLOYEE_BPS = 550;  // 5.5%
-    public static final int MAX_TIER3_TAX_EXEMPT_BPS = 1650; // 16.5%
+    /** Default GRA monthly bands: width in pesewas and rate in basis points; {@code *} is the open top band. */
+    public static final String DEFAULT_PAYE_BANDS =
+            "49000:0,11000:500,13000:1000,316667:1750,1600000:2500,3052000:3000,*:3500";
 
-    // GRA Monthly PAYE Tax Bands (in pesewas)
-    public static final long BAND_1_LIMIT_PESEWAS = 49_000;    // First GHS 490 @ 0%
-    public static final long BAND_2_CHUNK_PESEWAS = 11_000;    // Next GHS 110 @ 5%
-    public static final long BAND_3_CHUNK_PESEWAS = 13_000;    // Next GHS 130 @ 10%
-    public static final long BAND_4_CHUNK_PESEWAS = 316_667;   // Next GHS 3,166.67 @ 17.5%
-    public static final long BAND_5_CHUNK_PESEWAS = 1_600_000; // Next GHS 16,000 @ 25%
-    public static final long BAND_6_CHUNK_PESEWAS = 3_052_000; // Next GHS 30,520 @ 30%
-    // Remaining balance @ 35%
+    /** One PAYE band: {@code widthPesewas} of income taxed at {@code bps}; the last band is unbounded. */
+    public record PayeBand(long widthPesewas, int bps) {}
+
+    private final int ssnitTier1EmployerBps;
+    private final int ssnitTier2EmployeeBps;
+    private final int maxTier3TaxExemptBps;
+    private final List<PayeBand> payeBands;
+
+    public GhanaianStatutoryDeductionsCalculator() {
+        this(1350, 550, 1650, DEFAULT_PAYE_BANDS);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public GhanaianStatutoryDeductionsCalculator(
+            @Value("${elepay.payroll.gh.ssnit-tier1-employer-bps:1350}") int ssnitTier1EmployerBps,
+            @Value("${elepay.payroll.gh.ssnit-tier2-employee-bps:550}") int ssnitTier2EmployeeBps,
+            @Value("${elepay.payroll.gh.tier3-tax-exempt-max-bps:1650}") int maxTier3TaxExemptBps,
+            @Value("${elepay.payroll.gh.paye-bands:" + DEFAULT_PAYE_BANDS + "}") String payeBands) {
+        this.ssnitTier1EmployerBps = checkBps("ssnit-tier1-employer-bps", ssnitTier1EmployerBps);
+        this.ssnitTier2EmployeeBps = checkBps("ssnit-tier2-employee-bps", ssnitTier2EmployeeBps);
+        this.maxTier3TaxExemptBps = checkBps("tier3-tax-exempt-max-bps", maxTier3TaxExemptBps);
+        this.payeBands = parseBands(payeBands);
+    }
+
+    private static int checkBps(String name, int bps) {
+        if (bps < 0 || bps > 10_000) {
+            throw new IllegalStateException("elepay.payroll.gh." + name + " must be between 0 and 10000");
+        }
+        return bps;
+    }
+
+    /** Parses {@code width:bps,...,*:bps}. Fails at startup on a malformed schedule rather than mis-taxing pay. */
+    static List<PayeBand> parseBands(String spec) {
+        if (spec == null || spec.isBlank()) {
+            throw new IllegalStateException("elepay.payroll.gh.paye-bands must not be blank");
+        }
+        String[] parts = spec.split(",");
+        List<PayeBand> bands = new ArrayList<>(parts.length);
+        for (int i = 0; i < parts.length; i++) {
+            String[] kv = parts[i].trim().split(":");
+            boolean last = i == parts.length - 1;
+            try {
+                if (kv.length != 2) throw new NumberFormatException(parts[i]);
+                boolean open = "*".equals(kv[0].trim());
+                if (open != last) {
+                    throw new IllegalStateException("elepay.payroll.gh.paye-bands: only the last band may be '*', and it must be");
+                }
+                long width = open ? Long.MAX_VALUE : Long.parseLong(kv[0].trim());
+                int bps = checkBps("paye-bands rate", Integer.parseInt(kv[1].trim()));
+                if (width <= 0) throw new IllegalStateException("elepay.payroll.gh.paye-bands widths must be positive");
+                bands.add(new PayeBand(width, bps));
+            } catch (NumberFormatException e) {
+                throw new IllegalStateException("elepay.payroll.gh.paye-bands entry is not width:bps: " + parts[i].trim(), e);
+            }
+        }
+        return List.copyOf(bands);
+    }
+
+    public List<PayeBand> payeBands() {
+        return payeBands;
+    }
 
     public record StatutoryDeductionsResult(
             long baseSalaryPesewas,
@@ -62,15 +121,15 @@ public class GhanaianStatutoryDeductionsCalculator {
         long grossSalary = Math.addExact(baseSalaryPesewas, allowancesPesewas);
 
         // SSNIT Tier 1 & Tier 2 calculated strictly on base salary
-        long ssnitTier2Employee = basisPoints(baseSalaryPesewas, SSNIT_TIER2_EMPLOYEE_BPS);
-        long ssnitTier1Employer = basisPoints(baseSalaryPesewas, SSNIT_TIER1_EMPLOYER_BPS);
+        long ssnitTier2Employee = basisPoints(baseSalaryPesewas, ssnitTier2EmployeeBps);
+        long ssnitTier1Employer = basisPoints(baseSalaryPesewas, ssnitTier1EmployerBps);
 
         // Tier 3 voluntary
         long tier3Employee = basisPoints(baseSalaryPesewas, employeeTier3Bps);
         long tier3Employer = basisPoints(baseSalaryPesewas, employerTier3Bps);
 
         // Tax exempt portion of Tier 3 (capped at 16.5% of basic salary)
-        long tier3TaxExemptMax = basisPoints(baseSalaryPesewas, MAX_TIER3_TAX_EXEMPT_BPS);
+        long tier3TaxExemptMax = basisPoints(baseSalaryPesewas, maxTier3TaxExemptBps);
         long taxDeductibleTier3 = Math.min(tier3Employee, tier3TaxExemptMax);
 
         // Taxable income = Gross Salary - Employee SSNIT Tier 2 - Tax Deductible Tier 3 - Reliefs
@@ -114,49 +173,17 @@ public class GhanaianStatutoryDeductionsCalculator {
     }
 
     /**
-     * Computes GRA PAYE graduated monthly income tax.
+     * Computes GRA PAYE graduated monthly income tax over the configured bands.
      */
     public long calculateGraPayeTax(long taxableIncomePesewas) {
-        if (taxableIncomePesewas <= BAND_1_LIMIT_PESEWAS) {
-            return 0; // First GHS 490 is tax-free (0%)
-        }
-
-        long remaining = taxableIncomePesewas - BAND_1_LIMIT_PESEWAS;
+        long remaining = Math.max(0L, taxableIncomePesewas);
         long tax = 0;
-
-        // Band 2: Next GHS 110 (11,000 pesewas) @ 5%
-        long inBand2 = Math.min(remaining, BAND_2_CHUNK_PESEWAS);
-        tax = Math.addExact(tax, basisPoints(inBand2, 500)); // 5%
-        remaining -= inBand2;
-        if (remaining <= 0) return tax;
-
-        // Band 3: Next GHS 130 (13,000 pesewas) @ 10%
-        long inBand3 = Math.min(remaining, BAND_3_CHUNK_PESEWAS);
-        tax = Math.addExact(tax, basisPoints(inBand3, 1000)); // 10%
-        remaining -= inBand3;
-        if (remaining <= 0) return tax;
-
-        // Band 4: Next GHS 3,166.67 (316,667 pesewas) @ 17.5%
-        long inBand4 = Math.min(remaining, BAND_4_CHUNK_PESEWAS);
-        tax = Math.addExact(tax, basisPoints(inBand4, 1750)); // 17.5%
-        remaining -= inBand4;
-        if (remaining <= 0) return tax;
-
-        // Band 5: Next GHS 16,000 (1,600,000 pesewas) @ 25%
-        long inBand5 = Math.min(remaining, BAND_5_CHUNK_PESEWAS);
-        tax = Math.addExact(tax, basisPoints(inBand5, 2500)); // 25%
-        remaining -= inBand5;
-        if (remaining <= 0) return tax;
-
-        // Band 6: Next GHS 30,520 (3,052,000 pesewas) @ 30%
-        long inBand6 = Math.min(remaining, BAND_6_CHUNK_PESEWAS);
-        tax = Math.addExact(tax, basisPoints(inBand6, 3000)); // 30%
-        remaining -= inBand6;
-        if (remaining <= 0) return tax;
-
-        // Band 7: Exceeding amount @ 35%
-        tax = Math.addExact(tax, basisPoints(remaining, 3500));
-
+        for (PayeBand band : payeBands) {
+            if (remaining <= 0) break;
+            long inBand = Math.min(remaining, band.widthPesewas());
+            tax = Math.addExact(tax, basisPoints(inBand, band.bps()));
+            remaining -= inBand;
+        }
         return tax;
     }
 }

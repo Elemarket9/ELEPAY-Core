@@ -24,8 +24,6 @@ import org.springframework.stereotype.Service;
  */
 @Service
 class CheckoutService {
-    static final int MAX_ALLOCATIONS = 50;
-    static final long MAX_TOTAL = 5_000_000_00L;
     static final Pattern CATEGORY = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
 
     private final CheckoutStore store;

@@ -59,7 +59,7 @@ public class MerchantPayouts {
                      @NotBlank @Size(max = 34) String accountNumber, @NotBlank @Size(max = 150) String accountName,
                      @Pattern(regexp = "bolt|yango|x|tiktok") String platform) {}
 
-    record BatchInput(@NotEmpty @Size(max = Payouts.MAX_BATCH) List<@Valid ItemInput> items,
+    record BatchInput(@NotEmpty List<@Valid ItemInput> items,
                       @Size(max = 200) String description) {}
 
     private void submitAfterCommit(UUID batchId) {
@@ -171,9 +171,9 @@ public class MerchantPayouts {
     public Payouts.Batch batchFromPain001(@PathVariable UUID merchantId, @RequestHeader("Idempotency-Key") String key,
                                           @RequestBody String pain001) {
         var file = com.elepay.rails.iso20022.Pain001Reader.read(pain001);
-        if (file.instructions().size() > Payouts.MAX_BATCH) {
+        if (file.instructions().size() > payouts.maxBatch()) {
             throw ApiException.badRequest("batch_too_large",
-                    "A batch holds at most " + Payouts.MAX_BATCH + " payouts; split the pain.001 file");
+                    "A batch holds at most " + payouts.maxBatch() + " payouts; split the pain.001 file");
         }
         java.util.Set<String> seen = new java.util.HashSet<>();
         List<ItemInput> items = new java.util.ArrayList<>();

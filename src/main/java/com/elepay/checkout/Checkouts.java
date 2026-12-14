@@ -69,7 +69,8 @@ class Checkouts {
                           @Min(1) @Max(10080) Integer expiresInMinutes,
                           @Size(max = 100) @Pattern(regexp = "[A-Za-z0-9._:-]+") String orderReference,
                           @Size(max = 40) String payerPhone) {
-        static final int MAX = CheckoutService.MAX_ALLOCATIONS;
+        // Request-size guard only. The business limit is elepay.checkout.max-allocations, enforced by the service.
+        static final int MAX = 1000;
     }
 
     record CheckoutCreated(String reference, String orderReference, String status, long subtotal, String payUrl,

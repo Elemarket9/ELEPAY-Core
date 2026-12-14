@@ -68,6 +68,11 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
     }
 
     private int maxBatch = MAX_BATCH;
+
+    /** Configured payout batch ceiling ({@code elepay.payouts.max-batch-size}). */
+    public int maxBatch() {
+        return maxBatch;
+    }
     private Set<String> momoNetworks = MOMO;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)

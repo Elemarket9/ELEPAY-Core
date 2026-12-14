@@ -18,8 +18,44 @@ public class PersonalizedLimitService implements TransferLimits.PersonalizedLimi
 
     private final JdbcClient db;
 
+    private final java.util.Map<Integer, TierBaseline> baselines;
+
     public PersonalizedLimitService(JdbcClient db) {
+        this(db, "", "", "");
+    }
+
+    /**
+     * Per-tier baseline and regulatory ceiling are policy settings ({@code elepay.limits.personalized.tierN}
+     * = "baseDaily,ceilingDaily,basePerTxn" in pesewas); blank keeps the built-in default.
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    public PersonalizedLimitService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.limits.personalized.tier1:}") String tier1,
+            @org.springframework.beans.factory.annotation.Value("${elepay.limits.personalized.tier2:}") String tier2,
+            @org.springframework.beans.factory.annotation.Value("${elepay.limits.personalized.tier3:}") String tier3) {
         this.db = db;
+        this.baselines = java.util.Map.of(
+                1, baseline(1, tier1, new TierBaseline(30_000L, 100_000L, 10_000L)),
+                2, baseline(2, tier2, new TierBaseline(200_000L, 500_000L, 100_000L)),
+                3, baseline(3, tier3, new TierBaseline(1_000_000L, 2_000_000L, 500_000L)));
+    }
+
+    static TierBaseline baseline(int tier, String spec, TierBaseline fallback) {
+        if (spec == null || spec.isBlank()) return fallback;
+        String[] p = spec.split(",");
+        try {
+            if (p.length != 3) throw new NumberFormatException(spec);
+            var b = new TierBaseline(Long.parseLong(p[0].trim()), Long.parseLong(p[1].trim()), Long.parseLong(p[2].trim()));
+            if (b.baseDaily() <= 0 || b.ceilingDaily() < b.baseDaily() || b.basePerTxn() <= 0 || b.basePerTxn() > b.baseDaily()) {
+                throw new IllegalStateException("elepay.limits.personalized.tier" + tier
+                        + " must satisfy 0 < basePerTxn <= baseDaily <= ceilingDaily");
+            }
+            return b;
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException("elepay.limits.personalized.tier" + tier
+                    + " must be baseDaily,ceilingDaily,basePerTxn in pesewas", e);
+        }
     }
 
     public record LimitProfile(
@@ -49,19 +85,16 @@ public class PersonalizedLimitService implements TransferLimits.PersonalizedLimi
             long policyCeilingDailyPesewas
     ) {}
 
-    // Statutory daily limits and absolute ceilings per KYC tier (in pesewas) aligned with Bank of Ghana
+    // Default daily limits and absolute ceilings per KYC tier (in pesewas), aligned with Bank of Ghana;
+    // override with elepay.limits.personalized.tierN.
     // Tier 1: Base 30,000 (300 GHS), Ceiling 100,000 (1,000 GHS)
     // Tier 2: Base 200,000 (2,000 GHS), Ceiling 500,000 (5,000 GHS)
     // Tier 3: Base 1,000,000 (10,000 GHS), Ceiling 2,000,000 (20,000 GHS)
     public record TierBaseline(long baseDaily, long ceilingDaily, long basePerTxn) {}
 
     private TierBaseline getTierBaseline(int tier) {
-        return switch (tier) {
-            case 1 -> new TierBaseline(30_000L, 100_000L, 10_000L);
-            case 2 -> new TierBaseline(200_000L, 500_000L, 100_000L);
-            case 3 -> new TierBaseline(1_000_000L, 2_000_000L, 500_000L);
-            default -> new TierBaseline(30_000L, 100_000L, 10_000L);
-        };
+        // Unknown tiers get the most restrictive (tier 1) policy.
+        return baselines.getOrDefault(tier, baselines.get(1));
     }
 
     public java.util.Optional<ActiveLimit> getActiveLimit(UUID customerId) {
