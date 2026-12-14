@@ -9,6 +9,7 @@ import com.elepay.ledger.Ledger.Leg;
 import com.elepay.operations.EmtechCapture;
 import com.elepay.outbox.Outbox;
 import com.elepay.rails.NameVerifications;
+import com.elepay.rails.PayoutMerchantResolver;
 import com.elepay.rails.RailEvents;
 import com.elepay.rails.RailTransactions;
 import java.time.OffsetDateTime;
@@ -30,7 +31,7 @@ import tools.jackson.databind.ObjectMapper;
  * be created once, so a recipient is never paid twice for the same item.
  */
 @Service
-public class Payouts {
+public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyControlsReport {
     private static final Set<String> MOMO = Set.of("mtn", "telecel", "airteltigo");
     public static final int MAX_BATCH = 500;
 
@@ -46,6 +47,7 @@ public class Payouts {
     private final PayoutVelocityService velocityService;
     private com.elepay.common.SanctionsScreener sanctionsScreening;
     private com.elepay.risk.RiskEngineService riskEngine;
+    private com.elepay.merchant.MerchantAccess merchantAccess;
 
     private final org.springframework.context.ApplicationEventPublisher events;
     private final EmtechCapture regulatory;
@@ -58,6 +60,29 @@ public class Payouts {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setRiskEngine(com.elepay.risk.RiskEngineService riskEngine) {
         this.riskEngine = riskEngine;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMerchantAccess(com.elepay.merchant.MerchantAccess merchantAccess) {
+        this.merchantAccess = merchantAccess;
+    }
+
+    private int maxBatch = MAX_BATCH;
+    private Set<String> momoNetworks = MOMO;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPayoutLimits(
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.max-batch-size:500}") int maxBatch,
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.momo-networks:mtn,telecel,airteltigo}") String momoNetworksCsv
+    ) {
+        if (maxBatch > 0) this.maxBatch = maxBatch;
+        if (momoNetworksCsv != null && !momoNetworksCsv.isBlank()) {
+            Set<String> parsed = java.util.Arrays.stream(momoNetworksCsv.split(","))
+                    .map(s -> s.trim().toLowerCase(java.util.Locale.ROOT))
+                    .filter(s -> !s.isEmpty())
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            if (!parsed.isEmpty()) this.momoNetworks = parsed;
+        }
     }
 
     Payouts(JdbcClient db, Ledger ledger, RailTransactions rails, NameVerifications verifications, Outbox outbox,
@@ -77,6 +102,25 @@ public class Payouts {
         this.json = json;
         this.killSwitchService = killSwitchService;
         this.velocityService = velocityService;
+    }
+
+    /**
+     * Names of the money-movement controls this bean was built without. Empty in a correctly wired application;
+     * the production boot check refuses to start otherwise, because payouts
+     * skip a control whose bean is absent.
+     */
+    @Override
+    public String moneyComponentName() {
+        return "Payouts";
+    }
+
+    @Override
+    public java.util.List<String> missingMoneyControls() {
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        if (killSwitchService == null) missing.add("KillSwitchService");
+        if (riskEngine == null) missing.add("RiskEngineService");
+        if (sanctionsScreening == null) missing.add("SanctionsScreener");
+        return missing;
     }
 
     public record Destination(String type, String network, String accountNumber, String accountName) {}
@@ -101,7 +145,7 @@ public class Payouts {
         if (d.accountName() == null || d.accountName().isBlank()) throw ApiException.badRequest("invalid_destination", "Account name is required");
         return switch (d.type()) {
             case "momo" -> {
-                if (!MOMO.contains(d.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+                if (d.network() == null || !momoNetworks.contains(d.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
                 yield new Destination("momo", d.network(), References.msisdn(d.accountNumber()), d.accountName());
             }
             case "bank" -> {
@@ -128,8 +172,8 @@ public class Payouts {
     @Transactional
     Batch create(String ownerType, UUID owner, List<Item> items, String batchDescription, String actor,
                  boolean makerCheckerApproved) {
-        if (items == null || items.isEmpty() || items.size() > MAX_BATCH) {
-            throw ApiException.badRequest("invalid_batch", "A batch needs 1 to " + MAX_BATCH + " items");
+        if (items == null || items.isEmpty() || items.size() > maxBatch) {
+            throw ApiException.badRequest("invalid_batch", "A batch needs 1 to " + maxBatch + " items");
         }
         Set<String> refs = new HashSet<>();
         long total = 0;
@@ -138,8 +182,13 @@ public class Payouts {
             if (item.clientReference() == null || item.clientReference().isBlank() || !refs.add(item.clientReference())) {
                 throw ApiException.badRequest("invalid_reference", "Each item needs a unique reference");
             }
-            total = Math.addExact(total, item.amount());
+            try {
+                total = Math.addExact(total, item.amount());
+            } catch (ArithmeticException e) {
+                throw ApiException.badRequest("amount_overflow", "Batch total amount exceeds maximum supported value");
+            }
         }
+        requireActiveMerchant(ownerType, owner);
         if (killSwitchService != null) {
             killSwitchService.requirePayoutsAllowed("merchant".equalsIgnoreCase(ownerType) ? owner : null);
         }
@@ -184,9 +233,9 @@ public class Payouts {
         }
         String verification;
         String verifiedName = null;
-        if (item.confirmedName() != null) {
+        if (item.confirmedName() != null && !item.confirmedName().isBlank()) {
             verification = "confirmed";
-            verifiedName = item.confirmedName();
+            verifiedName = item.confirmedName().trim();
         } else {
             var v = verifications.verify(d.type(), d.network(), d.accountNumber());
             verification = switch (v.outcome()) {
@@ -195,6 +244,11 @@ public class Payouts {
                 case UNAVAILABLE -> "unverified";
             };
             verifiedName = v.name();
+        }
+        if (sanctionsScreening != null && verifiedName != null && !verifiedName.isBlank()
+                && sanctionsScreening.isSanctionedName(verifiedName)) {
+            throw ApiException.conflict("sanctions_match",
+                    "Verified payout beneficiary failed sanctions screening: " + verifiedName);
         }
         UUID id = UUID.randomUUID();
         String reference = References.next("PO");
@@ -297,6 +351,7 @@ public class Payouts {
         long already = db.sql("SELECT count(*) FROM payout WHERE retry_of = :id").param("id", original[0])
                 .query(Long.class).single();
         if (already > 0) throw ApiException.conflict("already_retried", "This payout was already retried");
+        requireActiveMerchant(ownerType, owner);
         if (killSwitchService != null) {
             killSwitchService.requirePayoutsAllowed("merchant".equalsIgnoreCase(ownerType) ? owner : null);
         }
@@ -316,15 +371,26 @@ public class Payouts {
         return batch(batchId);
     }
 
+    private void requireActiveMerchant(String ownerType, UUID owner) {
+        if ("merchant".equalsIgnoreCase(ownerType) && merchantAccess != null) {
+            var merchantOpt = merchantAccess.find(owner);
+            if (merchantOpt.isPresent() && !"active".equalsIgnoreCase(merchantOpt.get().status())) {
+                throw ApiException.conflict("merchant_not_active",
+                        "The merchant account is " + merchantOpt.get().status());
+            }
+        }
+    }
+
     // ---- rail outcomes ----------------------------------------------------------------------
 
     private record Locked(UUID id, String reference, String ownerType, UUID owner, long amount, String status,
-                          UUID batch) {}
+                          UUID batch, OffsetDateTime createdAt) {}
 
     private Optional<Locked> lock(UUID id) {
-        return db.sql("SELECT id, reference, owner_type, owner_id, amount, status, batch_id FROM payout WHERE id = :id FOR UPDATE")
+        return db.sql("SELECT id, reference, owner_type, owner_id, amount, status, batch_id, created_at FROM payout WHERE id = :id FOR UPDATE")
                 .param("id", id).query((rs, i) -> new Locked(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                        rs.getObject(4, UUID.class), rs.getLong(5), rs.getString(6), rs.getObject(7, UUID.class))).optional();
+                        rs.getObject(4, UUID.class), rs.getLong(5), rs.getString(6), rs.getObject(7, UUID.class),
+                        rs.getObject(8, OffsetDateTime.class))).optional();
     }
 
     @EventListener
@@ -354,6 +420,9 @@ public class Payouts {
                 Leg.credit(bucket(p.ownerType(), p.owner(), "available"), p.amount()))).describedAs(p.reference()));
         db.sql("UPDATE payout SET status = 'failed', completion_tx = :tx, completed_at = now(), failure_reason = :r WHERE id = :id")
                 .param("tx", posted.transactionId()).param("r", event.reason()).param("id", p.id()).update();
+        if (velocityService != null) {
+            velocityService.releaseOutflow(p.amount(), p.createdAt());
+        }
         publish(p, "payout.failed", event.reason());
         regulatory.payout(p.id());
     }
@@ -373,6 +442,9 @@ public class Payouts {
                 Leg.credit(bucket(p.ownerType(), p.owner(), "available"), p.amount()))).describedAs(p.reference()));
         db.sql("UPDATE payout SET status = 'returned', return_tx = :tx, failure_reason = :r WHERE id = :id")
                 .param("tx", posted.transactionId()).param("r", event.reason()).param("id", p.id()).update();
+        if (velocityService != null) {
+            velocityService.releaseOutflow(p.amount(), p.createdAt());
+        }
         ops.raise("payout_returned", "medium", "payout:" + p.reference(), Map.of("amount", p.amount(),
                 "reason", String.valueOf(event.reason()), "note", "Funds are back in the owner's available balance"));
         publish(p, "payout.returned", event.reason());
@@ -412,6 +484,19 @@ public class Payouts {
                 .param("t", ownerType).param("o", owner).param("l", Math.max(1, Math.min(limit, 500))).query(this::map).list();
     }
 
+    public Optional<Payout> forOwnerByReference(String ownerType, UUID owner, String reference) {
+        return db.sql(SELECT + " WHERE owner_type = :t AND owner_id = :o AND reference = :r")
+                .param("t", ownerType).param("o", owner).param("r", reference).query(this::map).optional();
+    }
+
+    public List<Payout> withdrawalsForOwner(String ownerType, UUID owner) {
+        return db.sql(SELECT + " " + """
+                 WHERE owner_type = :t AND owner_id = :o
+                   AND (starts_with(client_reference, 'withdrawal-') OR starts_with(client_reference, 'auto-withdrawal-'))
+                 ORDER BY created_at DESC, reference DESC LIMIT 500""")
+                .param("t", ownerType).param("o", owner).query(this::map).list();
+    }
+
     private List<Payout> list(String where, Object value, int limit) {
         return db.sql(SELECT + " WHERE " + where + " ORDER BY created_at, reference LIMIT :l")
                 .param("x", value).param("l", limit).query(this::map).list();
@@ -431,6 +516,28 @@ public class Payouts {
 
     public Optional<Payout> payout(String reference) {
         return db.sql(SELECT + " WHERE reference = :r").param("r", reference).query(this::map).optional();
+    }
+
+    public Optional<String> findPayoutReference(UUID payoutId) {
+        if (payoutId == null) return Optional.empty();
+        return db.sql("SELECT reference FROM payout WHERE id = :id")
+                .param("id", payoutId).query(String.class).optional();
+    }
+
+    /** Who a payout pays out for: {@code merchant} or {@code customer}, and the owner's id. */
+    public record Owner(String type, UUID id) {}
+
+    public Optional<Owner> findOwner(UUID payoutId) {
+        if (payoutId == null) return Optional.empty();
+        return db.sql("SELECT owner_type, owner_id FROM payout WHERE id = :id").param("id", payoutId)
+                .query((rs, i) -> new Owner(rs.getString(1), rs.getObject(2, UUID.class))).optional();
+    }
+
+    @Override
+    public Optional<UUID> findMerchantOwner(UUID payoutId) {
+        if (payoutId == null) return Optional.empty();
+        return db.sql("SELECT owner_id FROM payout WHERE id = :id AND owner_type = 'merchant'")
+                .param("id", payoutId).query(UUID.class).optional();
     }
 
     public boolean isRetryEligible(String reference) {

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AmortizationScheduleEngineTest {
 
@@ -40,6 +41,26 @@ class AmortizationScheduleEngineTest {
         assertThat(sumPrincipal).isEqualTo(principal);
         assertThat(sumInterest).isEqualTo(schedule.totalInterestPesewas());
         assertThat(schedule.installments().get(11).remainingPrincipalPesewas()).isZero();
+    }
+
+    @Test
+    void rejectsInvalidTermsAndUnrepresentableTotals() {
+        var method = AmortizationScheduleEngine.AmortizationMethod.BULLET_BALLOON;
+        LocalDate date = LocalDate.of(2026, 1, 1);
+        assertThatThrownBy(() -> engine.generateSchedule(100_000, -1, 12, date, method))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> engine.generateSchedule(100_000, 100, 601, date, method))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> engine.generateSchedule(Long.MAX_VALUE, 1200, 1, date, method))
+                .isInstanceOf(ArithmeticException.class);
+        for (var m : AmortizationScheduleEngine.AmortizationMethod.values()) {
+            var schedule = engine.generateSchedule(100_003, 2400, 12, date, m);
+            assertThat(schedule.installments().stream().mapToLong(
+                    AmortizationScheduleEngine.InstallmentPlanItem::principalDuePesewas).sum()).isEqualTo(100_003L);
+            assertThat(schedule.totalRepaymentPesewas()).isEqualTo(
+                    Math.addExact(100_003L, schedule.totalInterestPesewas()));
+            assertThat(schedule.installments()).allMatch(i -> i.principalDuePesewas() >= 0 && i.interestDuePesewas() >= 0);
+        }
     }
 
     @Test

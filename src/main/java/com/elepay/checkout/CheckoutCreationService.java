@@ -6,6 +6,7 @@ import com.elepay.checkout.CheckoutService.Checkout;
 import com.elepay.checkout.CheckoutService.FeeRule;
 import com.elepay.checkout.CheckoutService.FeeSchedule;
 import com.elepay.common.ApiException;
+import com.elepay.common.PaymentCustody;
 import com.elepay.common.Audit;
 import com.elepay.common.References;
 import com.elepay.merchant.MerchantAccess;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 class CheckoutCreationService {
+    private final PaymentCustody custody;
     private final JdbcClient db;
     private final MerchantAccess merchants;
     private final Outbox outbox;
@@ -28,10 +30,22 @@ class CheckoutCreationService {
     private final CheckoutConfigService config;
     private final CheckoutStore store;
     private final CrossCellGuard crossCellGuard;
+    private int maxExpiryMinutes = 7 * 24 * 60;
+    private int maxReserveBps = 5000;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCreationLimits(
+            @org.springframework.beans.factory.annotation.Value("${elepay.checkout.max-expiry-minutes:10080}") int maxExpiryMinutes,
+            @org.springframework.beans.factory.annotation.Value("${elepay.checkout.max-reserve-bps:5000}") int maxReserveBps
+    ) {
+        if (maxExpiryMinutes >= 1) this.maxExpiryMinutes = maxExpiryMinutes;
+        if (maxReserveBps >= 0 && maxReserveBps <= 10_000) this.maxReserveBps = maxReserveBps;
+    }
 
     CheckoutCreationService(JdbcClient db, MerchantAccess merchants, Outbox outbox, Audit audit,
                             CheckoutConfigService config, CheckoutStore store,
-                            CrossCellGuard crossCellGuard) {
+                            CrossCellGuard crossCellGuard, PaymentCustody custody) {
+        this.custody = custody;
         this.db = db;
         this.merchants = merchants;
         this.outbox = outbox;
@@ -70,6 +84,15 @@ class CheckoutCreationService {
                 .param("m", collectorId).param("o", orderReference).query(Long.class).single() > 0) {
             throw ApiException.conflict("order_exists", "A payment order already exists for this order reference");
         }
+        // An ELEPAY checkout collects funds into ELEPAY's ledger: never for a non-custodial merchant.
+        custody.requireCustodial(collectorId, "ELEPAY checkout");
+        if (requested != null) {
+            for (AllocationRequest a : requested) {
+                if (a != null && a.merchantId() != null && !a.merchantId().equals(collectorId)) {
+                    custody.requireCustodial(a.merchantId(), "ELEPAY checkout allocation");
+                }
+            }
+        }
         var collector = merchants.find(collectorId).orElseThrow();
         if (!collector.status().equals("active")) throw ApiException.conflict("merchant_not_active", "Merchant is not active");
         int maxAllocations = config.maxAllocations();
@@ -77,8 +100,8 @@ class CheckoutCreationService {
         if (requested == null || requested.isEmpty() || requested.size() > maxAllocations) {
             throw ApiException.badRequest("invalid_allocations", "A checkout needs 1 to " + maxAllocations + " allocations");
         }
-        if (expiresInMinutes < 1 || expiresInMinutes > 7 * 24 * 60) {
-            throw ApiException.badRequest("invalid_expiry", "Expiry must be between 1 minute and 7 days");
+        if (expiresInMinutes < 1 || expiresInMinutes > maxExpiryMinutes) {
+            throw ApiException.badRequest("invalid_expiry", "Expiry must be between 1 minute and " + maxExpiryMinutes + " minutes");
         }
         long subtotal = 0;
         List<long[]> fees = new ArrayList<>();
@@ -111,8 +134,8 @@ class CheckoutCreationService {
             long commission = 0;
             long processing = 0;
             long reserve = 0;
-            if (a.reserveBps() != null && (a.reserveBps() < 0 || a.reserveBps() > 5000)) {
-                throw ApiException.badRequest("invalid_reserve_bps", "Reserve must be 0 to 50%");
+            if (a.reserveBps() != null && (a.reserveBps() < 0 || a.reserveBps() > maxReserveBps)) {
+                throw ApiException.badRequest("invalid_reserve_bps", "Reserve must be 0 to " + (maxReserveBps / 100) + "%");
             }
             if (marketplaceLine && kind.equals("sale")) {
                 FeeRule rule = feeRule(collectorId, category);

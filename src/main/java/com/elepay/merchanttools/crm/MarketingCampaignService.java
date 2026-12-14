@@ -175,47 +175,24 @@ public class MarketingCampaignService {
         )).single();
 
         String segmentFilter = camp.targetSegment();
-        List<CustomerProfile> targets;
-
-        if ("ALL".equalsIgnoreCase(segmentFilter)) {
-            targets = db.sql("""
-                SELECT id, merchant_id, customer_code, full_name, phone, email,
-                       total_spend_pesewas, transaction_count, rfm_segment, loyalty_tier
-                FROM crm_customer WHERE merchant_id = ?
-                ORDER BY customer_code ASC
-            """).param(merchantId)
-            .query((rs, rowNum) -> new CustomerProfile(
-                    rs.getObject("id", UUID.class),
-                    merchantId,
-                    rs.getString("customer_code"),
-                    rs.getString("full_name"),
-                    rs.getString("phone"),
-                    rs.getString("email"),
-                    rs.getLong("total_spend_pesewas"),
-                    rs.getInt("transaction_count"),
-                    rs.getString("rfm_segment"),
-                    rs.getString("loyalty_tier")
-            )).list();
-        } else {
-            targets = db.sql("""
-                SELECT id, merchant_id, customer_code, full_name, phone, email,
-                       total_spend_pesewas, transaction_count, rfm_segment, loyalty_tier
-                FROM crm_customer WHERE merchant_id = ? AND rfm_segment = ?
-                ORDER BY customer_code ASC
-            """).params(merchantId, segmentFilter)
-            .query((rs, rowNum) -> new CustomerProfile(
-                    rs.getObject("id", UUID.class),
-                    merchantId,
-                    rs.getString("customer_code"),
-                    rs.getString("full_name"),
-                    rs.getString("phone"),
-                    rs.getString("email"),
-                    rs.getLong("total_spend_pesewas"),
-                    rs.getInt("transaction_count"),
-                    rs.getString("rfm_segment"),
-                    rs.getString("loyalty_tier")
-            )).list();
-        }
+        OffsetDateTime scoringTime = OffsetDateTime.now();
+        // Recalculate time-dependent segments from source metrics at selection time.
+        List<CustomerProfile> targets = db.sql("""
+            SELECT id, merchant_id, customer_code, full_name, phone, email,
+                   total_spend_pesewas, transaction_count, last_purchase_at, loyalty_tier
+            FROM crm_customer WHERE merchant_id = ?
+            ORDER BY customer_code ASC
+        """).param(merchantId)
+        .query((rs, rowNum) -> {
+            long spend = rs.getLong("total_spend_pesewas");
+            int count = rs.getInt("transaction_count");
+            String segment = RfmSegmentationService.calculateRfmAt(
+                    rs.getObject("last_purchase_at", OffsetDateTime.class), count, spend, scoringTime).segment();
+            return new CustomerProfile(rs.getObject("id", UUID.class), merchantId,
+                    rs.getString("customer_code"), rs.getString("full_name"), rs.getString("phone"),
+                    rs.getString("email"), spend, count, segment, rs.getString("loyalty_tier"));
+        }).list().stream().filter(c -> "ALL".equalsIgnoreCase(segmentFilter)
+                || c.rfmSegment().equals(segmentFilter)).toList();
 
         List<OutboundMessage> outbound = new ArrayList<>();
         int sent = 0;
@@ -250,6 +227,7 @@ public class MarketingCampaignService {
                               long pointsBalance, java.time.OffsetDateTime lastPurchaseAt) {}
 
     public List<CustomerRow> listCustomers(UUID merchantId) {
+        OffsetDateTime scoringTime = OffsetDateTime.now();
         return db.sql("""
             SELECT c.id, c.customer_code, c.full_name, c.phone, c.email, c.total_spend_pesewas, c.transaction_count,
                    c.rfm_segment, COALESCE(l.current_tier, c.loyalty_tier) AS loyalty_tier,
@@ -258,7 +236,12 @@ public class MarketingCampaignService {
             LEFT JOIN crm_loyalty_account l ON l.customer_id = c.id AND l.merchant_id = c.merchant_id
             WHERE c.merchant_id = ?
             ORDER BY c.full_name
-            """).param(merchantId).query(CustomerRow.class).list();
+            """).param(merchantId).query(CustomerRow.class).list().stream()
+                .map(c -> new CustomerRow(c.id(), c.customerCode(), c.fullName(), c.phone(), c.email(),
+                        c.totalSpendPesewas(), c.transactionCount(),
+                        RfmSegmentationService.calculateRfmAt(c.lastPurchaseAt(), c.transactionCount(),
+                                c.totalSpendPesewas(), scoringTime).segment(),
+                        c.loyaltyTier(), c.pointsBalance(), c.lastPurchaseAt())).toList();
     }
 
     public String nextCustomerCode(UUID merchantId) {

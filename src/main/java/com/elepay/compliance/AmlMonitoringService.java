@@ -64,13 +64,52 @@ public class AmlMonitoringService {
     private final JdbcClient db;
     private final Map<UUID, AmlCase> cases = new ConcurrentHashMap<>();
     private static final Set<String> HIGH_RISK_JURISDICTIONS = Set.of("IR", "KP", "MM", "SY", "YE");
+    private final long dormancyDaysThreshold;
+    private final long dormancyMinAmountPesewas;
+    private final int velocitySpikeMultiplier;
+    private final long rapidMovementWindowMinutes;
+    private final double rapidMovementRatio;
 
     public AmlMonitoringService(JdbcClient db) {
+        this(db, 180L, 1_000_000L, 4, 15L, 0.80);
+    }
+
+    public AmlMonitoringService(
+            JdbcClient db,
+            long dormancyDaysThreshold,
+            long dormancyMinAmountPesewas,
+            int velocitySpikeMultiplier,
+            long rapidMovementWindowMinutes,
+            double rapidMovementRatio) {
         this.db = db;
+        this.dormancyDaysThreshold = dormancyDaysThreshold > 0 ? dormancyDaysThreshold : 180L;
+        this.dormancyMinAmountPesewas = dormancyMinAmountPesewas >= 0 ? dormancyMinAmountPesewas : 1_000_000L;
+        this.velocitySpikeMultiplier = velocitySpikeMultiplier > 0 ? velocitySpikeMultiplier : 4;
+        this.rapidMovementWindowMinutes = rapidMovementWindowMinutes > 0 ? rapidMovementWindowMinutes : 15L;
+        this.rapidMovementRatio = rapidMovementRatio > 0.0 ? rapidMovementRatio : 0.80;
     }
 
     public List<AmlCase> evaluateTransaction(AmlEvent event, List<AmlEvent> recentCustomerEvents) {
+        return evaluateTransaction(event, recentCustomerEvents, "customer");
+    }
+
+    /**
+     * Evaluates one movement for a subject ({@code customer}, {@code merchant} or {@code enterprise}).
+     * A rule that already has an open case for the subject in the last 24 hours does not open another.
+     */
+    public List<AmlCase> evaluateTransaction(AmlEvent event, List<AmlEvent> recentCustomerEvents, String subjectType) {
         Objects.requireNonNull(event, "event cannot be null");
+        currentSubjectType.set(subjectType == null ? "customer" : subjectType);
+        try {
+            return evaluate(event, recentCustomerEvents).stream().filter(Objects::nonNull).toList();
+        } finally {
+            currentSubjectType.remove();
+        }
+    }
+
+    private final ThreadLocal<String> currentSubjectType = new ThreadLocal<>();
+
+    private List<AmlCase> evaluate(AmlEvent event, List<AmlEvent> recentCustomerEvents) {
         List<AmlCase> generated = new ArrayList<>();
 
         // Rule 1: High-risk jurisdiction
@@ -86,10 +125,10 @@ public class AmlMonitoringService {
             ));
         }
 
-        // Rule 2: Dormant account reactivation (> 180 days inactive with txn > 10,000 GHS = 1,000,000 pesewas)
+        // Rule 2: Dormant account reactivation
         if (event.lastActivityTimestamp() != null) {
             long daysInactive = Duration.between(event.lastActivityTimestamp(), event.timestamp()).toDays();
-            if (daysInactive >= 180 && event.amountPesewas() >= 1_000_000L) {
+            if (daysInactive >= dormancyDaysThreshold && event.amountPesewas() >= dormancyMinAmountPesewas) {
                 generated.add(createCase(
                         event.customerId(),
                         AmlRule.DORMANT_ACTIVATION,
@@ -102,9 +141,9 @@ public class AmlMonitoringService {
             }
         }
 
-        // Rule 3: Velocity Spike (> 4x average daily baseline)
+        // Rule 3: Velocity Spike
         if (event.averageDailyBaselinePesewas() > 0) {
-            if (event.amountPesewas() >= event.averageDailyBaselinePesewas() * 4) {
+            if (event.amountPesewas() >= event.averageDailyBaselinePesewas() * velocitySpikeMultiplier) {
                 generated.add(createCase(
                         event.customerId(),
                         AmlRule.VELOCITY_SPIKE,
@@ -117,12 +156,12 @@ public class AmlMonitoringService {
             }
         }
 
-        // Rule 4: Rapid Movement of Funds (Inflow followed by > 80% outflow within 15 minutes)
+        // Rule 4: Rapid Movement of Funds
         if ("OUTFLOW".equalsIgnoreCase(event.direction()) && recentCustomerEvents != null) {
-            Instant fifteenMinutesAgo = event.timestamp().minus(Duration.ofMinutes(15));
+            Instant windowAgo = event.timestamp().minus(Duration.ofMinutes(rapidMovementWindowMinutes));
             for (AmlEvent prior : recentCustomerEvents) {
-                if ("INFLOW".equalsIgnoreCase(prior.direction()) && prior.timestamp().isAfter(fifteenMinutesAgo)) {
-                    if (event.amountPesewas() >= (long) (prior.amountPesewas() * 0.80)) {
+                if ("INFLOW".equalsIgnoreCase(prior.direction()) && prior.timestamp().isAfter(windowAgo)) {
+                    if (event.amountPesewas() >= (long) (prior.amountPesewas() * rapidMovementRatio)) {
                         generated.add(createCase(
                                 event.customerId(),
                                 AmlRule.RAPID_MOVEMENT,
@@ -143,7 +182,7 @@ public class AmlMonitoringService {
     }
 
     public AmlCase updateCaseStatus(UUID caseId, CaseStatus newStatus, UUID analystId) {
-        AmlCase existing = cases.get(caseId);
+        AmlCase existing = db != null ? loadCase(caseId) : cases.get(caseId);
         if (existing == null) {
             throw ApiException.notFound("AML case not found: " + caseId);
         }
@@ -165,38 +204,104 @@ public class AmlMonitoringService {
                 now
         );
 
-        cases.put(caseId, updated);
+        if (db == null) cases.put(caseId, updated);
 
         if (db != null) {
-            try {
-                db.sql("UPDATE compliance_case SET status = ?, assigned_to = ?, updated_at = ? WHERE id = ?")
-                        .params(newStatus.name(), analystId, now, caseId)
-                        .update();
-            } catch (Exception ignored) {}
+            db.sql("UPDATE compliance_case SET status = ?, assigned_to = COALESCE(?, assigned_to), updated_at = ? WHERE id = ?")
+                    .params(newStatus.name(), analystId, java.sql.Timestamp.from(now), caseId)
+                    .update();
         }
 
         return updated;
     }
 
     private AmlCase createCase(UUID customerId, AmlRule rule, String priority, double priorityScore, long exposure, double confidence, String evidence) {
+        if (db != null) {
+            // One open case per subject and rule per 24 hours; further hits are evidence for that case.
+            boolean open = db.sql("""
+                    SELECT EXISTS (SELECT 1 FROM compliance_case
+                                   WHERE customer_id = ? AND triggered_rule = ? AND status IN ('OPEN', 'INVESTIGATING')
+                                     AND created_at > now() - interval '24 hours')""")
+                    .params(customerId, rule.name()).query(Boolean.class).single();
+            if (open) return null;
+        }
         UUID id = UUID.randomUUID();
-        String caseNumber = "AML-" + rule.name().substring(0, 4) + "-" + System.currentTimeMillis() % 1_000_000;
+        String caseNumber = CaseNumbers.next(db, "AML-" + rule.name().substring(0, 4));
         Instant now = Instant.now();
         AmlCase c = new AmlCase(id, caseNumber, customerId, rule, priority, priorityScore, exposure, confidence, CaseStatus.OPEN, evidence, null, now, now);
-        cases.put(id, c);
+        if (db == null) cases.put(id, c); // in-memory store is only for database-less unit tests
 
         if (db != null) {
-            try {
-                db.sql("""
-                    INSERT INTO compliance_case
-                    (id, case_number, case_type, customer_id, priority, priority_score, exposure_amount_pesewas, confidence_score, triggered_rule, status, evidence_payload, created_at, updated_at)
-                    VALUES (?, ?, 'AML_MONITORING', ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)
-                    """)
-                    .params(id, caseNumber, customerId, priority, priorityScore, exposure, confidence, rule.name(), evidence, now, now)
-                    .update();
-            } catch (Exception ignored) {}
+            // No catch: a case that was not stored must not look as if it was.
+            String subjectType = currentSubjectType.get() == null ? "customer" : currentSubjectType.get();
+            db.sql("""
+                INSERT INTO compliance_case
+                (id, case_number, case_type, customer_id, subject_type, priority, priority_score, exposure_amount_pesewas, confidence_score, triggered_rule, status, evidence_payload, created_at, updated_at)
+                VALUES (?, ?, 'AML_MONITORING', ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)
+                """)
+                .params(id, caseNumber, customerId, subjectType, priority, priorityScore, exposure, confidence, rule.name(), evidence,
+                        java.sql.Timestamp.from(now), java.sql.Timestamp.from(now))
+                .update();
         }
 
         return c;
+    }
+
+    /** Open and in-progress compliance cases (AML and structuring), most urgent first. */
+    public List<Map<String, Object>> listCases(String status, int limit) {
+        if (db == null) return List.of();
+        return db.sql("""
+                SELECT id, case_number, case_type, customer_id, subject_type, priority, priority_score,
+                       exposure_amount_pesewas, confidence_score, triggered_rule, status, evidence_payload,
+                       assigned_to, created_at, updated_at
+                FROM compliance_case
+                WHERE (CAST(:status AS text) IS NULL AND status IN ('OPEN', 'INVESTIGATING', 'ESCALATED_STR'))
+                   OR status = :status
+                ORDER BY priority_score DESC, created_at DESC
+                LIMIT :limit""")
+                .param("status", status).param("limit", Math.max(1, Math.min(limit, 500)))
+                .query((rs, i) -> {
+                    Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    m.put("id", rs.getObject("id", UUID.class));
+                    m.put("caseNumber", rs.getString("case_number"));
+                    m.put("caseType", rs.getString("case_type"));
+                    m.put("subjectId", rs.getObject("customer_id", UUID.class));
+                    m.put("subjectType", rs.getString("subject_type"));
+                    m.put("priority", rs.getString("priority"));
+                    m.put("priorityScore", rs.getDouble("priority_score"));
+                    m.put("exposurePesewas", rs.getLong("exposure_amount_pesewas"));
+                    m.put("confidence", rs.getDouble("confidence_score"));
+                    m.put("rule", rs.getString("triggered_rule"));
+                    m.put("status", rs.getString("status"));
+                    m.put("evidence", rs.getString("evidence_payload"));
+                    m.put("assignedTo", rs.getObject("assigned_to", UUID.class));
+                    m.put("createdAt", rs.getObject("created_at", java.time.OffsetDateTime.class));
+                    m.put("updatedAt", rs.getObject("updated_at", java.time.OffsetDateTime.class));
+                    return m;
+                })
+                .list();
+    }
+
+    private AmlCase loadCase(UUID caseId) {
+        return db.sql("""
+                SELECT id, case_number, customer_id, triggered_rule, priority, priority_score, exposure_amount_pesewas,
+                       confidence_score, status, evidence_payload, assigned_to, created_at, updated_at
+                FROM compliance_case WHERE id = :id""")
+                .param("id", caseId)
+                .query((rs, i) -> {
+                    AmlRule rule;
+                    try {
+                        rule = AmlRule.valueOf(rs.getString("triggered_rule"));
+                    } catch (IllegalArgumentException e) {
+                        rule = null; // structuring and other case types share the table
+                    }
+                    return new AmlCase(rs.getObject("id", UUID.class), rs.getString("case_number"),
+                            rs.getObject("customer_id", UUID.class), rule, rs.getString("priority"),
+                            rs.getDouble("priority_score"), rs.getLong("exposure_amount_pesewas"),
+                            rs.getDouble("confidence_score"), CaseStatus.valueOf(rs.getString("status")),
+                            rs.getString("evidence_payload"), rs.getObject("assigned_to", UUID.class),
+                            rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant());
+                })
+                .optional().orElse(null);
     }
 }

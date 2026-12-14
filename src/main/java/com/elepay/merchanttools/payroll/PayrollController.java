@@ -156,7 +156,8 @@ public class PayrollController {
 
         long failedCount = statusCounts.getOrDefault("failed", 0L)
                 + statusCounts.getOrDefault("rejected", 0L)
-                + statusCounts.getOrDefault("returned", 0L);
+                + statusCounts.getOrDefault("returned", 0L)
+                + statusCounts.getOrDefault("cancelled", 0L);
         if (failedCount == 0L) {
             failedCount = items.stream()
                     .filter(Objects::nonNull)
@@ -165,19 +166,21 @@ public class PayrollController {
         }
         if (failedCount > 0) {
             throw ApiException.unprocessable("payout_batch_failed",
-                    "Cannot link a payout batch that has failed items (" + failedCount + " failed)");
+                    "Cannot link a payout batch that has failed or cancelled items (" + failedCount + " failed)");
         }
 
         int totalItems = batch.itemCount();
-        long succeededCount = statusCounts.getOrDefault("succeeded", 0L)
+        long linkableCount = statusCounts.getOrDefault("submitted", 0L)
+                + statusCounts.getOrDefault("processing", 0L)
+                + statusCounts.getOrDefault("succeeded", 0L)
                 + statusCounts.getOrDefault("completed", 0L);
-        boolean allSucceeded = totalItems > 0
+        boolean allLinkable = totalItems > 0
                 && items.size() == totalItems
-                && succeededCount == totalItems
-                && items.stream().allMatch(p -> p != null && isSucceededStatus(p.status()));
-        if (!allSucceeded) {
+                && linkableCount == totalItems
+                && items.stream().allMatch(p -> p != null && isLinkableStatus(p.status()));
+        if (!allLinkable) {
             throw ApiException.unprocessable("payout_batch_incomplete",
-                    "Cannot link a payout batch until all items have succeeded (" + succeededCount + " of " + totalItems + " succeeded)");
+                    "Cannot link a payout batch until all items are submitted or completed (" + linkableCount + " of " + totalItems + ")");
         }
 
         long net = slips.stream().mapToLong(PayrollManagementService.PayslipItem::netPayPesewas).sum();
@@ -215,13 +218,14 @@ public class PayrollController {
     private static boolean isFailedStatus(String status) {
         if (status == null) return false;
         String s = status.strip().toLowerCase(Locale.ROOT);
-        return "failed".equals(s) || "rejected".equals(s) || "returned".equals(s);
+        return "failed".equals(s) || "rejected".equals(s) || "returned".equals(s) || "cancelled".equals(s);
     }
 
-    private static boolean isSucceededStatus(String status) {
+    private static boolean isLinkableStatus(String status) {
         if (status == null) return false;
         String s = status.strip().toLowerCase(Locale.ROOT);
-        return "succeeded".equals(s) || "completed".equals(s);
+        return "submitted".equals(s) || "processing".equals(s)
+                || "succeeded".equals(s) || "completed".equals(s);
     }
 
     private static String normalizePayslipDestination(String paymentMethod, String destinationAccount) {

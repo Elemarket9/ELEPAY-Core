@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class FxTreasuryRevaluationTest extends PostgresTestBase {
 
@@ -96,6 +97,11 @@ class FxTreasuryRevaluationTest extends PostgresTestBase {
         // Re-run with identical parameters: must be idempotent (no second posting)
         var second = revalService.recordDailyPositionSnapshot(valDate, "GBP", 100_00L, 195_000L, 180_000L);
         assertThat(second.unrealizedGainLoss()).isEqualTo(15_000L);
+        assertThat(second).isEqualTo(first);
+        assertThatThrownBy(() -> revalService.recordDailyPositionSnapshot(
+                valDate, "GBP", 100_00L, 180_000L, 180_000L))
+                .isInstanceOf(com.elepay.common.ApiException.class);
+        assertThat(revalService.getSnapshot(valDate, "GBP")).isEqualTo(first);
         assertThat(ledger.balance(gbpRevalAccount)).isEqualTo(baseGbp + 15_000L);
         assertThat(ledger.integrity().ok()).isTrue();
     }

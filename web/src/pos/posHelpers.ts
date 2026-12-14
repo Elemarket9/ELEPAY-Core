@@ -1,11 +1,12 @@
 import { ApiError } from "../api";
+import { config } from "../config";
 
-export type OrderType = "RETAIL" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
+export type OrderType = "STANDARD" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
 export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
 export type TenderMode = "CASH" | "MOMO" | "GHQR" | "NFC_CARD";
 
 export const ORDER_TYPES: { value: OrderType; label: string }[] = [
-  { value: "RETAIL", label: "Retail" },
+  { value: "STANDARD", label: "Counter" },
   { value: "DINE_IN", label: "Dine-In" },
   { value: "TAKEAWAY", label: "Takeaway" },
   { value: "DELIVERY", label: "Delivery" },
@@ -71,7 +72,8 @@ export interface DiningTable {
   sectionId: string;
   tableNumber: string;
   capacity: number;
-  status: "AVAILABLE" | "OCCUPIED" | "RESERVED" | "DIRTY";
+  status: "AVAILABLE" | "OCCUPIED" | "RESERVED" | "DIRTY" | "BILL_PRINTED";
+  currentOrderId?: string | null;
 }
 
 export interface PosOrder {
@@ -245,6 +247,26 @@ export interface HeldCartPayload {
   tableId: string | null;
 }
 
+/** Server response of GET /v1/pos/payment-options. */
+export interface PaymentOptionsResponse {
+  merchantId: string;
+  custodyMode: "NON_CUSTODIAL" | "CUSTODIAL";
+  tenders: { tenderType: string; label: string; settlementChannel: string; requiresReference: boolean }[];
+}
+
+/**
+ * ELEPAY-collected tenders (ELEPAY MoMo, GhQR, card) are shown only when the server confirms the merchant is
+ * custodial. Fails closed: no answer yet, an error, or a non-custodial merchant all hide them.
+ */
+export function allowsElepayTenders(options: PaymentOptionsResponse | null | undefined): boolean {
+  return options?.custodyMode === "CUSTODIAL";
+}
+
+/** True when the server refused a payment because ELEPAY runs non-custodially for this merchant. */
+export function isCustodialModeRequired(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "custodial_mode_required";
+}
+
 export function isFeatureNotEnabled(err: unknown): boolean {
   return err instanceof ApiError && err.code === "FEATURE_NOT_ENABLED";
 }
@@ -277,6 +299,9 @@ export function buildPosOrderPayload(params: {
   lines: PosCartLine[];
   discountPesewas: number;
   taxPesewas: number;
+  discountReason?: string | null;
+  managerBadgeNumber?: string | null;
+  managerPin?: string | null;
 }) {
   return {
     merchantId: params.merchantId,
@@ -300,6 +325,13 @@ export function buildPosOrderPayload(params: {
     taxPesewas: params.taxPesewas,
     tipPesewas: 0,
     orderType: params.orderType,
+    ...(params.discountPesewas > 0
+      ? {
+          discountReason: params.discountReason?.trim() || null,
+          managerBadgeNumber: params.managerBadgeNumber?.trim() || null,
+          managerPin: params.managerPin?.trim() || null,
+        }
+      : {}),
   };
 }
 
@@ -347,11 +379,29 @@ export function parseHeldCartPayload(json: string): HeldCartPayload | null {
     return {
       items: parsed.items,
       discount: typeof parsed.discount === "string" ? parsed.discount : "",
-      taxPercent: typeof parsed.taxPercent === "string" ? parsed.taxPercent : "0",
-      orderType: parsed.orderType ?? "RETAIL",
+      taxPercent: typeof parsed.taxPercent === "string" ? parsed.taxPercent : config.defaultTaxPercent,
+      orderType: (parsed.orderType as string | undefined) === "RETAIL" ? "STANDARD" : (parsed.orderType ?? "STANDARD"),
       tableId: parsed.tableId ?? null,
     };
   } catch {
     return null;
   }
+}
+
+
+/** Payment methods the till may offer (GET /v1/pos/tenders/available), driven by admin switches. */
+export interface AvailableTenders {
+  tenders: string[];
+  elepayPayments: boolean;
+  recordedPayments: boolean;
+}
+
+/** What the till offers until the server answers, or when it cannot be reached. */
+export const CASH_ONLY_TENDERS: AvailableTenders = { tenders: ["CASH"], elepayPayments: false, recordedPayments: false };
+
+/** Whether a panel button may be shown. The panel's NFC_CARD button is the server's CARD tender; cash is always shown. */
+export function isTenderModeAllowed(mode: string, available: AvailableTenders | null): boolean {
+  if (mode === "CASH") return true;
+  const serverType = mode === "NFC_CARD" ? "CARD" : mode;
+  return (available ?? CASH_ONLY_TENDERS).tenders.includes(serverType);
 }

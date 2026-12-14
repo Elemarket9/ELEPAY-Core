@@ -9,7 +9,8 @@ services:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
     ports:
-      - "9091:9090"
+      # Finding 6.4: loopback only. Prometheus has no authentication; reach it over SSH or a VPN tunnel.
+      - "127.0.0.1:9091:9090"
 
   grafana:
     image: grafana/grafana:11.2.0
@@ -20,7 +21,9 @@ services:
       - grafanadata:/var/lib/grafana
       - ./deploy/monitoring:/etc/grafana/provisioning/dashboards
     ports:
-      - "3000:3000"
+      # Finding 6.4: loopback only, no plaintext login over the internet. Use an SSH tunnel
+      # (ssh -L 3000:127.0.0.1:3000 host) or put it behind the TLS edge with SSO.
+      - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
 

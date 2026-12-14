@@ -1,4 +1,5 @@
 import { ApiError } from "./api";
+import { getMobileConfig } from "./config";
 import type { CatalogRow } from "./types";
 
 export type OrderType = "RETAIL" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
@@ -94,6 +95,27 @@ export interface PosCartLine {
   unitPricePesewas: number;
   qty: number;
   seatNumber?: number | null;
+  course?: string | null;
+}
+
+export interface KdsTicketPayloadItem {
+  orderItemId: string;
+  itemName: string;
+  quantity: number;
+  modifiers: string | null;
+  course: string;
+}
+
+export interface KdsTicketPayload {
+  merchantId: string;
+  orderId: string;
+  tableId: string | null;
+  diningMode: string;
+  serverName: string | null;
+  course: string;
+  items: KdsTicketPayloadItem[];
+  notes: string | null;
+  clientRef: string;
 }
 
 export interface EvenSplitResult {
@@ -146,6 +168,21 @@ export function catalogItemLabel(r: CatalogRow): string {
   return r.variantName && r.variantName !== "Standard" ? `${r.productName} (${r.variantName})` : r.productName;
 }
 
+/** Server response of GET /v1/pos/payment-options. */
+export interface PaymentOptionsResponse {
+  merchantId: string;
+  custodyMode: "NON_CUSTODIAL" | "CUSTODIAL";
+  tenders: { tenderType: string; label: string; settlementChannel: string; requiresReference: boolean }[];
+}
+
+/**
+ * ELEPAY-collected tenders (ELEPAY MoMo, GhQR, card) are offered only when the server confirms the merchant
+ * is custodial (licensed). Fails closed: no answer yet, an error, or a non-custodial merchant hide them.
+ */
+export function allowsElepayTenders(options: PaymentOptionsResponse | null | undefined): boolean {
+  return options?.custodyMode === "CUSTODIAL";
+}
+
 export function isFeatureNotEnabled(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404 && err.code === "FEATURE_NOT_ENABLED";
 }
@@ -189,6 +226,47 @@ export function computeCartTotals(
   return { subtotal, effectiveDiscount, tax, total: taxableBase + tax };
 }
 
+export function normalizeCourse(course?: string | null): string {
+  const trimmed = course?.trim();
+  return trimmed ? trimmed.toUpperCase() : "MAIN";
+}
+
+export function resolveTicketCourse(items: { course?: string | null }[]): string {
+  if (items.length === 0) return "MAIN";
+  const unique = new Set(items.map((it) => normalizeCourse(it.course)));
+  return unique.size === 1 ? Array.from(unique)[0] : "ALL";
+}
+
+export function buildKdsTicketPayload(args: {
+  merchantId: string;
+  orderId: string;
+  tableId: string | null;
+  orderType: OrderType;
+  serverName: string | null;
+  orderItems: PosOrderItem[];
+  notes?: string | null;
+  clientRef?: string | null;
+}): KdsTicketPayload {
+  const items: KdsTicketPayloadItem[] = args.orderItems.map((it) => ({
+    orderItemId: it.id,
+    itemName: it.itemName,
+    quantity: it.quantity,
+    modifiers: it.modifiersJson && it.modifiersJson !== "[]" ? it.modifiersJson : null,
+    course: normalizeCourse(it.course),
+  }));
+  return {
+    merchantId: args.merchantId,
+    orderId: args.orderId,
+    tableId: args.orderType === "DINE_IN" && args.tableId ? args.tableId : null,
+    diningMode: args.orderType === "TAKEAWAY" ? "TAKEOUT" : args.orderType,
+    serverName: args.serverName,
+    course: resolveTicketCourse(items),
+    items,
+    notes: args.notes ?? null,
+    clientRef: args.clientRef ?? `pos:${args.orderId}`,
+  };
+}
+
 export function buildPosOrderPayload(args: {
   merchantId: string;
   branchId: string | null;
@@ -198,7 +276,13 @@ export function buildPosOrderPayload(args: {
   lines: PosCartLine[];
   discountPesewas: number;
   taxPesewas: number;
+  discountReason?: string | null;
+  managerBadgeNumber?: string | null;
+  managerPin?: string | null;
 }) {
+  const trimmedDiscountReason = args.discountReason?.trim();
+  const trimmedManagerBadge = args.managerBadgeNumber?.trim();
+  const trimmedManagerPin = args.managerPin?.trim();
   return {
     merchantId: args.merchantId,
     branchId: args.branchId,
@@ -213,9 +297,14 @@ export function buildPosOrderPayload(args: {
       discountPesewas: 0,
       taxPesewas: 0,
       seatNumber: args.orderType === "DINE_IN" ? (c.seatNumber ?? null) : null,
+      course: c.course?.trim() ? c.course.trim().toUpperCase() : null,
     })),
     discountPesewas: args.discountPesewas,
     taxPesewas: args.taxPesewas,
+    tipPesewas: 0,
+    ...(args.discountPesewas > 0 && trimmedDiscountReason ? { discountReason: trimmedDiscountReason } : {}),
+    ...(args.discountPesewas > 0 && trimmedManagerBadge ? { managerBadgeNumber: trimmedManagerBadge } : {}),
+    ...(args.discountPesewas > 0 && trimmedManagerPin ? { managerPin: trimmedManagerPin } : {}),
   };
 }
 
@@ -232,7 +321,7 @@ export function parseHeldCartPayload(payloadJson: string): {
     return {
       items: parsed.items as PosCartLine[],
       discount: typeof parsed.discount === "string" ? parsed.discount : "",
-      taxPercent: typeof parsed.taxPercent === "string" ? parsed.taxPercent : "0",
+      taxPercent: typeof parsed.taxPercent === "string" ? parsed.taxPercent : getMobileConfig().defaultTaxPercent,
       orderType:
         parsed.orderType === "DINE_IN" ||
         parsed.orderType === "TAKEAWAY" ||

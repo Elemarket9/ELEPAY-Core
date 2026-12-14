@@ -123,8 +123,32 @@ class FxService {
     }
 
     void upsertCorridor(Corridor c, String actor) {
+        if (c.feeBps() < 0 || c.feeBps() >= 10_000) {
+            throw ApiException.badRequest("invalid_margin", "Corridor fee basis points must be between 0 and 9999");
+        }
+        if (c.minAmount() > c.maxAmount()) {
+            throw ApiException.badRequest("invalid_amount_bounds", "Minimum amount cannot exceed maximum amount");
+        }
+        if (c.sourceCurrency().equals(c.destinationCurrency())) {
+            throw ApiException.badRequest("invalid_currency_pair", "Source and destination currencies must differ");
+        }
         exponent(c.sourceCurrency());
         exponent(c.destinationCurrency());
+        var existingOpt = db.sql("SELECT * FROM fx_corridor WHERE code = :c").param("c", c.code())
+                .query(FxService::corridor).optional();
+        if (existingOpt.isPresent()) {
+            Corridor existing = existingOpt.get();
+            if (!Objects.equals(existing.direction(), c.direction())
+                    || !Objects.equals(existing.sendingCountry(), c.sendingCountry())
+                    || !Objects.equals(existing.receivingCountry(), c.receivingCountry())
+                    || !Objects.equals(existing.sourceCurrency(), c.sourceCurrency())
+                    || !Objects.equals(existing.destinationCurrency(), c.destinationCurrency())
+                    || !Objects.equals(existing.fundingMethod(), c.fundingMethod())
+                    || !Objects.equals(existing.deliveryMethod(), c.deliveryMethod())) {
+                throw ApiException.conflict("corridor_immutable_field",
+                        "Corridor direction, countries, currencies, funding method, and delivery method cannot be modified");
+            }
+        }
         db.sql("""
                 INSERT INTO fx_corridor (code, direction, sending_country, receiving_country, source_currency,
                     destination_currency, funding_method, delivery_method, partner, fee_fixed, fee_bps, min_amount,
@@ -219,17 +243,43 @@ class FxService {
                     .query(String.class).single();
             boolean submitted = db.sql("SELECT partner_reference IS NOT NULL FROM fx_transfer WHERE reference = :r")
                     .param("r", reference).query(Boolean.class).single();
-            FxPartner.Execution e = partner(partnerName).query(reference);
-            if (e.status() == FxPartner.Status.NOT_FOUND && !submitted) {
-                // Legacy record only: international payout resubmission is disabled.
-                ops.raise("fx_legacy_unsubmitted", "high", "fx:" + reference,
-                        Map.of("note", "Manual investigation required; foreign recipient payout is out of scope"));
-                continue;
+            try {
+                FxPartner.Execution e = partner(partnerName).query(reference);
+                if (e.status() == FxPartner.Status.NOT_FOUND && !submitted) {
+                    // Legacy record only: international payout resubmission is disabled.
+                    ops.raise("fx_legacy_unsubmitted", "high", "fx:" + reference,
+                            Map.of("note", "Manual investigation required; foreign recipient payout is out of scope"));
+                    continue;
+                }
+                apply(reference, e.status(), e.partnerReference(), e.message());
+                resolved++;
+            } catch (RuntimeException failure) {
+                // One partner outage or bad record must not stop recovery of every transfer after it.
+                org.slf4j.LoggerFactory.getLogger(FxService.class)
+                        .warn("FX recovery failed for {}: {}", reference, failure.getMessage());
+                ops.raise("fx_recovery_failed", "medium", "fx:" + reference, Map.of(
+                        "partner", String.valueOf(partnerName),
+                        "error", failure.getClass().getSimpleName(),
+                        "message", String.valueOf(failure.getMessage())));
             }
-            apply(reference, e.status(), e.partnerReference(), e.message());
-            resolved++;
         }
         return resolved;
+    }
+
+    private com.elepay.common.ScheduledJobLock jobLock;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setJobLock(com.elepay.common.ScheduledJobLock jobLock) {
+        this.jobLock = jobLock;
+    }
+
+    /** Follows up pending outbound transfers automatically once an FX partner is connected. */
+    @org.springframework.scheduling.annotation.Scheduled(
+            fixedDelayString = "${elepay.fx.recover-ms:300000}", initialDelayString = "${elepay.fx.recover-ms:300000}")
+    void scheduledRecover() {
+        if (partners.isEmpty()) return;
+        if (jobLock != null) jobLock.runIfLeader("fx-recover", this::recover);
+        else recover();
     }
 
     Transfer transfer(UUID id) {

@@ -91,7 +91,8 @@ class SecurityConfig {
 
     @Bean
     CorsConfigurationSource corsConfigurationSource(
-            @Value("${elepay.cors.allowed-origins:}") String allowedOrigins) {
+            @Value("${elepay.cors.allowed-origins:}") String allowedOrigins,
+            @Value("${elepay.cors.max-age-seconds:3600}") long corsMaxAgeSeconds) {
         CorsConfiguration config = new CorsConfiguration();
         List<String> origins = allowedOrigins == null || allowedOrigins.isBlank()
                 ? List.of()
@@ -108,7 +109,7 @@ class SecurityConfig {
         ));
         config.setExposedHeaders(List.of("X-Trace-Id", "X-Span-Id", "Retry-After"));
         config.setAllowCredentials(false);
-        config.setMaxAge(3600L);
+        config.setMaxAge(Math.max(0L, corsMaxAgeSeconds));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);
         return source;
@@ -137,13 +138,17 @@ class SecurityConfig {
                             Stage1KillSwitchFilter stage1KillSwitchFilter,
                             RateLimitFilter rateLimitFilter,
                             RequestSigningFilter requestSigningFilter,
+                            @Autowired(required = false) DistributedSessionService sessionService,
                             @Qualifier("cellRoutingFilter") @Autowired(required = false) OncePerRequestFilter cellRoutingFilter,
                             Environment env,
                             @Value("${management.server.port:0}") int managementPort,
                             @Value("${elepay.security.trusted-proxies:}") String trustedProxies,
-                            @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri:}") String issuerUri)
+                            @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri:}") String issuerUri,
+                            @Value("${elepay.security.hsts-max-age-seconds:31536000}") long hstsMaxAgeSeconds)
             throws Exception {
-        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production"));
+        boolean allowDevSandbox = env != null
+                && env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"))
+                && !env.acceptsProfiles(Profiles.of("prod", "production", "pilot"));
         String issuerOrigin = extractOrigin(issuerUri);
         String connectSrc = issuerOrigin != null ? "connect-src 'self' " + issuerOrigin : "connect-src 'self'";
 
@@ -166,7 +171,7 @@ class SecurityConfig {
                                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                                 + "img-src 'self' data:; " + connectSrc + "; font-src 'self'; object-src 'none'; "
                                 + "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"))
-                        .httpStrictTransportSecurity(hsts -> hsts.includeSubDomains(true).maxAgeInSeconds(31_536_000))
+                        .httpStrictTransportSecurity(hsts -> hsts.includeSubDomains(true).maxAgeInSeconds(Math.max(0L, hstsMaxAgeSeconds)))
                         .frameOptions(f -> f.deny())
                         .referrerPolicy(r -> r.policy(org.springframework.security.web.header.writers
                                 .ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
@@ -174,7 +179,7 @@ class SecurityConfig {
                                 "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(self)")))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> {
-                    if (isProd) {
+                    if (!allowDevSandbox) {
                         auth.requestMatchers("/sandbox/**", "/dev/token").denyAll();
                     } else {
                         auth.requestMatchers("/sandbox/**", "/dev/token").permitAll();
@@ -190,7 +195,7 @@ class SecurityConfig {
                             .requestMatchers("/actuator/**").hasAnyRole("ops", "ops_admin")
                             .requestMatchers("/v1/public/**").permitAll()
                             .requestMatchers(HttpMethod.POST,
-                                    "/v1/auth/register", "/v1/auth/login", "/v1/auth/verify",
+                                    "/v1/auth/register", "/v1/auth/login", "/v1/auth/verify", "/v1/auth/verify-security-key",
                                     "/v1/auth/resend", "/v1/auth/forgot-password", "/v1/auth/reset-password").permitAll()
                             .requestMatchers(HttpMethod.GET, "/v3/api-docs", "/v3/api-docs/**").permitAll()
                             .requestMatchers(HttpMethod.POST, "/v1/rails/*/callbacks/**").permitAll()
@@ -201,16 +206,30 @@ class SecurityConfig {
                                     "/kitchen", "/kitchen/**", "/kitchen-sw.js", "/kitchen.webmanifest").permitAll()
                             .anyRequest().authenticated();
                 })
-                .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(new RolesConverter())))
+                .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(new RolesConverter(sessionService))))
                 .addFilterBefore(preAuthFilters, BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(requestSigningFilter, BearerTokenAuthenticationFilter.class);
         return http.build();
     }
 
-    /** Maps the OIDC {@code roles} claim (and realm roles from Keycloak) to authorities. */
+    /** Maps the OIDC {@code roles} claim (and realm roles from Keycloak) to authorities, rejecting revoked JWTs. */
     static final class RolesConverter implements Converter<Jwt, AbstractAuthenticationToken> {
+        private final DistributedSessionService sessionService;
+
+        RolesConverter() {
+            this(null);
+        }
+
+        RolesConverter(DistributedSessionService sessionService) {
+            this.sessionService = sessionService;
+        }
+
         @Override
         public AbstractAuthenticationToken convert(Jwt jwt) {
+            if (sessionService != null && sessionService.isTokenRevoked(
+                    jwt.getId(), jwt.getClaimAsString("uid"), jwt.getSubject(), jwt.getIssuedAt())) {
+                throw new org.springframework.security.oauth2.server.resource.InvalidBearerTokenException("The token has been revoked");
+            }
             Collection<GrantedAuthority> authorities = new ArrayList<>();
             List<String> roles = jwt.getClaimAsStringList("roles");
             if (roles == null && jwt.getClaim("realm_access") instanceof java.util.Map<?, ?> realm

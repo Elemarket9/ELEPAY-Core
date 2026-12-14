@@ -136,4 +136,20 @@ class NetworkHealthAndRoutingTest {
         )).isInstanceOf(SafeFailoverRouter.UnsafeFailoverException.class)
           .hasMessageContaining("succeeded");
     }
+
+    @Test
+    @DisplayName("CHK-5: Smart router handles Long.MAX_VALUE without ArithmeticException overflow")
+    void selectsRouteWithoutLongOverflow() {
+        var route = router.selectRoute("momo", "mtn", Long.MAX_VALUE, "GHS");
+        assertThat(route.rail()).isEqualTo("mtn");
+        assertThat(route.estimatedFee()).isPositive();
+    }
+
+    @Test
+    @DisplayName("CHK-7: getHealth does not pollute internal railStates map for unknown rails")
+    void getHealthDoesNotMutateRailStates() {
+        var h = healthDetector.getHealth("nonexistent_phantom_rail");
+        assertThat(h.totalRequests()).isZero();
+        assertThat(healthDetector.hasRecordedRail("nonexistent_phantom_rail")).isFalse();
+    }
 }

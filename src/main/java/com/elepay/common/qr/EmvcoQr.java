@@ -178,9 +178,23 @@ public final class EmvcoQr {
         private String merchantName = "ELEPAY Merchant";
         private String merchantCity = DEFAULT_CITY;
         private String reference;
+        private String schemeId;
+        private String terminalLabel;
 
         public Builder pointOfInitiation(String poi) {
             this.pointOfInitiation = poi;
+            return this;
+        }
+
+        /** Tag 26 sub 00: the scheme identifier other apps route on (GhIPSS-assigned for GhQR). */
+        public Builder schemeId(String id) {
+            this.schemeId = id;
+            return this;
+        }
+
+        /** Tag 62 sub 07: terminal label, so the acquirer can tell tills apart. */
+        public Builder terminalLabel(String label) {
+            this.terminalLabel = label;
             return this;
         }
 
@@ -238,7 +252,7 @@ public final class EmvcoQr {
 
             // 26: Merchant Account Information
             StringBuilder tag26 = new StringBuilder();
-            tag26.append(tlv("00", REVERSE_DOMAIN));
+            tag26.append(tlv("00", schemeId != null && !schemeId.isBlank() ? schemeId : REVERSE_DOMAIN));
             String identifier = merchantCode != null ? merchantCode : (merchantId != null ? merchantId : "UNKNOWN");
             tag26.append(tlv("01", identifier));
             sb.append(tlv(TAG_MERCHANT_ACCOUNT_INFO, tag26.toString()));
@@ -265,10 +279,12 @@ public final class EmvcoQr {
             sb.append(tlv(TAG_MERCHANT_CITY, safeCity));
 
             // 62: Additional Data Field (reference)
-            if (reference != null && !reference.isBlank()) {
-                String sub62 = tlv("05", reference);
-                sb.append(tlv(TAG_ADDITIONAL_DATA, sub62));
+            StringBuilder sub62 = new StringBuilder();
+            if (reference != null && !reference.isBlank()) sub62.append(tlv("05", reference));
+            if (terminalLabel != null && !terminalLabel.isBlank()) {
+                sub62.append(tlv("07", terminalLabel.length() > 25 ? terminalLabel.substring(0, 25) : terminalLabel));
             }
+            if (sub62.length() > 0) sb.append(tlv(TAG_ADDITIONAL_DATA, sub62.toString()));
 
             // 63: CRC16
             String prefix = sb.toString() + TAG_CRC + "04";

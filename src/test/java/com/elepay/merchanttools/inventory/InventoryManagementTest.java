@@ -223,6 +223,11 @@ public class InventoryManagementTest extends PostgresTestBase {
         var issuedPo = poService.getPurchaseOrder(po.id()).orElseThrow();
         assertThat(issuedPo.status()).isEqualTo("ISSUED");
 
+        // An explicit receipt with no quantities must not receive any outstanding stock.
+        var emptyReceipt = poService.receivePoItems(po.id(), Map.of());
+        assertThat(emptyReceipt.status()).isEqualTo("PARTIAL_RECEIVED");
+        assertThat(stockService.getOrCreateStock(whSource.id(), variant.id()).quantityOnHand()).isEqualByComparingTo("35");
+
         // Receive full PO shipment
         var completedPo = poService.receivePoItems(po.id(), Map.of(variant.id(), BigDecimal.valueOf(100)));
         assertThat(completedPo.status()).isEqualTo("COMPLETED");

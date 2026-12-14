@@ -36,6 +36,23 @@ class PublicCheckouts {
     private static final Set<String> NETWORKS = Set.of("mtn", "telecel", "airteltigo");
     private static final int MAX_PAY_ATTEMPT_ENTRIES = 10_000;
 
+    private static final class AttemptWindow {
+        volatile long windowStartMs;
+        final AtomicInteger count = new AtomicInteger(0);
+
+        AttemptWindow(long windowStartMs) {
+            this.windowStartMs = windowStartMs;
+        }
+
+        synchronized int incrementAndGet(long nowMs, long windowMs) {
+            if (nowMs - windowStartMs >= windowMs) {
+                windowStartMs = nowMs;
+                count.set(0);
+            }
+            return count.incrementAndGet();
+        }
+    }
+
     private final CheckoutService checkouts;
     private final MerchantAccess merchants;
     private final RailTransactions rails;
@@ -44,22 +61,27 @@ class PublicCheckouts {
     private final JdbcClient db;
     private final TransactionTemplate tx;
     private final com.elepay.common.FinancialTxRetry txRetry;
-    private final Map<String, AtomicInteger> payAttempts = Collections.synchronizedMap(
+    private final Map<String, AttemptWindow> payAttempts = Collections.synchronizedMap(
             new LinkedHashMap<>(1024, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<String, AtomicInteger> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<String, AttemptWindow> eldest) {
                     return size() > MAX_PAY_ATTEMPT_ENTRIES;
                 }
             });
     private final String publicBaseUrl;
     private final com.elepay.identity.KillSwitchService killSwitchService;
     private final EmtechCapture regulatory;
+    private final long payAttemptWindowMs;
+    private final int maxPayAttemptsPerWindow;
 
+    @org.springframework.beans.factory.annotation.Autowired
     PublicCheckouts(CheckoutService checkouts, MerchantAccess merchants, RailTransactions rails,
                     CustomerDirectory customers, Idempotency idempotency, JdbcClient db, PlatformTransactionManager tm,
                     EmtechCapture regulatory,
                     @Value("${elepay.public-base-url}") String publicBaseUrl,
-                    @org.springframework.beans.factory.annotation.Autowired(required = false) com.elepay.identity.KillSwitchService killSwitchService) {
+                    @org.springframework.beans.factory.annotation.Autowired(required = false) com.elepay.identity.KillSwitchService killSwitchService,
+                    @Value("${elepay.checkout.pay-attempt-window-ms:60000}") long payAttemptWindowMs,
+                    @Value("${elepay.checkout.max-pay-attempts-per-window:8}") int maxPayAttemptsPerWindow) {
         this.checkouts = checkouts;
         this.merchants = merchants;
         this.rails = rails;
@@ -71,6 +93,8 @@ class PublicCheckouts {
         this.publicBaseUrl = publicBaseUrl;
         this.killSwitchService = killSwitchService;
         this.regulatory = regulatory;
+        this.payAttemptWindowMs = Math.max(1_000L, payAttemptWindowMs);
+        this.maxPayAttemptsPerWindow = Math.max(1, maxPayAttemptsPerWindow);
     }
 
     record PublicLine(String merchant, String kind, String description, long amount) {}
@@ -116,8 +140,12 @@ class PublicCheckouts {
     @GetMapping("/v1/public/fees/quote")
     public MethodTotal quote(@RequestParam long amount, @RequestParam String method) {
         if (amount <= 0) throw ApiException.badRequest("invalid_amount", "Amount must be positive");
-        long fee = checkouts.customerFee(method, amount);
-        return new MethodTotal(method, fee, amount + fee);
+        try {
+            long fee = checkouts.customerFee(method, amount);
+            return new MethodTotal(method, fee, Math.addExact(amount, fee));
+        } catch (ArithmeticException overflow) {
+            throw ApiException.badRequest("amount_too_large", "Amount exceeds maximum supported fee calculation");
+        }
     }
 
     @PostMapping("/v1/public/checkouts/{reference}/pay")
@@ -136,16 +164,19 @@ class PublicCheckouts {
             msisdn = References.msisdn(request.phone());
         }
         String phone = msisdn;
-        int attempts = payAttempts.computeIfAbsent(reference, r -> new AtomicInteger()).incrementAndGet();
-        if (attempts > 8) {
-            throw new com.elepay.common.ApiException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
-                    "checkout_rate_limited", "Too many payment attempts for this checkout");
-        }
         String caller = httpRequest.getRemoteAddr() == null ? "unknown" : httpRequest.getRemoteAddr();
         String payChannel = payChannel(channel);
         String coarseIp = "unknown".equals(caller) ? null : caller;
+        String rateLimitKey = reference + ":" + caller;
         var started = txRetry.execute(() -> idempotency.execute("checkout-pay:" + reference, key, request,
                 CheckoutService.PaymentResult.class, () -> {
+                    long nowMs = System.currentTimeMillis();
+                    int attempts = payAttempts.computeIfAbsent(rateLimitKey, k -> new AttemptWindow(nowMs))
+                            .incrementAndGet(nowMs, payAttemptWindowMs);
+                    if (attempts > maxPayAttemptsPerWindow) {
+                        throw new com.elepay.common.ApiException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,
+                                "checkout_rate_limited", "Too many payment attempts for this checkout");
+                    }
                     checkouts.noteChannel(reference, payChannel);
                     regulatory.rememberCheckout(checkouts.load(reference, false).id(), coarseIp);
                     return checkouts.startRailPayment(reference, request.method(), phone,

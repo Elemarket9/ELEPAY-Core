@@ -1,9 +1,13 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { api } from "./api";
+import { api, newKey } from "./api";
+import { config as appConfig } from "./config";
+import { SecurityKeysPanel } from "./SecurityKeysPanel";
 import { formatMoney, parseMoney } from "./money";
+import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
 import {
   IconActivity,
   IconAlertTriangle,
+  IconKey,
   IconArrowLeftRight,
   IconLandmark,
   IconLayoutGrid,
@@ -14,6 +18,7 @@ import {
   IconShieldCheck,
   IconSliders,
   IconUserCheck,
+  IconUsers,
   IconX,
 } from "./ui/Icons";
 
@@ -48,8 +53,8 @@ function useOpsPrompt() {
 }
 
 const ALL_TABS = [
-  "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Custodian Trust",
-  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health"
+  "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Customer KYC", "Custodian Trust",
+  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Security"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
 
@@ -58,12 +63,14 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   "Merchant Controls": <IconSliders size={15} />,
   "Maker-Checker": <IconShieldCheck size={15} />,
   "Kill Switches": <IconPower size={15} />,
+  "Customer KYC": <IconUsers size={15} />,
   "Custodian Trust": <IconLandmark size={15} />,
   Onboarding: <IconUserCheck size={15} />,
   Disputes: <IconShieldAlert size={15} />,
   Reconciliation: <IconArrowLeftRight size={15} />,
   Exceptions: <IconAlertTriangle size={15} />,
   "System Health": <IconActivity size={15} />,
+  Security: <IconKey size={15} />,
 };
 
 export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
@@ -72,8 +79,11 @@ export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
     if (t === "Overview" || t === "Merchant Controls" || t === "Exceptions" || t === "Disputes" || t === "System Health") return true;
     if (t === "Maker-Checker") return perms.canApproveMakerChecker || perms.canFreezeRisk || perms.canManageFinance;
     if (t === "Kill Switches") return perms.canFreezeRisk;
+    if (t === "Customer KYC") return perms.canFreezeRisk;
     if (t === "Custodian Trust" || t === "Reconciliation") return perms.canManageFinance || perms.canApproveMakerChecker;
     if (t === "Onboarding") return perms.canOnboardMerchants;
+    // Security keys are offered to ops_admin and finance_ops (the roles that move money or grant roles).
+    if (t === "Security") return perms.canManageFinance || perms.canApproveMakerChecker;
     return true;
   });
 }
@@ -205,15 +215,24 @@ export function OpsConsole() {
                   </div>
                 </div>
               )}
+              <DeploymentCustodyBanner />
               {bannerError && <p className="notice error" role="alert">{bannerError}</p>}
               {bannerMsg && <p className="notice ok">{bannerMsg}</p>}
 
               {tabs.includes(tab) && (
                 <>
-                  {tab === "Overview" && <Overview canManageFinance={me.permissions.canManageFinance ?? false} />}
-                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} />}
+                  {tab === "Overview" && (
+                    <>
+                      <Overview canManageFinance={me.permissions.canManageFinance ?? false} />
+                      <div style={{ marginTop: "1.25rem" }}>
+                        <TractionReportView platform />
+                      </div>
+                    </>
+                  )}
+                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} isOpsAdmin={me.roles.includes("ops_admin")} />}
                   {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} />}
                   {tab === "Kill Switches" && <KillSwitches />}
+                  {tab === "Customer KYC" && <CustomerKyc />}
                   {tab === "Custodian Trust" && <CustodianTrust canManageFinance={me.permissions.canManageFinance ?? false} />}
                   {tab === "System Health" && <SystemHealth />}
                   {tab === "Exceptions" && <Exceptions />}
@@ -225,6 +244,7 @@ export function OpsConsole() {
                     />
                   )}
                   {tab === "Reconciliation" && <Reconciliation />}
+                  {tab === "Security" && <SecurityKeysPanel adminTools={me.roles.includes("ops_admin")} />}
                 </>
               )}
             </section>
@@ -708,6 +728,83 @@ function Onboarding() {
   );
 }
 
+// -------------------------------------------------------------------------------------------------
+// Customer KYC
+// -------------------------------------------------------------------------------------------------
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Proposes a wallet KYC tier change; a different operations administrator approves it in Maker-Checker. */
+function CustomerKyc() {
+  const [customerId, setCustomerId] = useState("");
+  const [tier, setTier] = useState("2");
+  const [evidence, setEvidence] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMsg(null);
+    const id = customerId.trim();
+    if (!UUID_PATTERN.test(id)) {
+      setError("Enter the customer's wallet ID.");
+      return;
+    }
+    if (!evidence.trim() || !reason.trim()) {
+      setError("Evidence and reason are both required.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api<Record<string, unknown>>(`/v1/ops/customers/${id}/kyc-tier`, {
+        method: "PUT",
+        body: { tier: Number(tier), evidence: evidence.trim(), reason: reason.trim() },
+      });
+      setMsg(formatDualControlOutcome(res, `Wallet moved to Tier ${tier}.`));
+      setEvidence("");
+      setReason("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2>Change a wallet's KYC tier</h2>
+      <p className="muted small">
+        Tier 1: GHS 1,000 balance and daily limit. Tier 2: GHS 10,000 balance, GHS 5,000 a day.
+        Tier 3: GHS 50,000 balance, GHS 20,000 a day. A different operations administrator must approve the change.
+      </p>
+      {error && <p className="notice error" role="alert">{error}</p>}
+      {msg && <p className="notice ok">{msg}</p>}
+      <form onSubmit={(e) => void submit(e)} className="stack">
+        <label>Customer wallet ID
+          <input value={customerId} onChange={(e) => setCustomerId(e.target.value)} placeholder="UUID" />
+        </label>
+        <label>New tier
+          <select value={tier} onChange={(e) => setTier(e.target.value)}>
+            <option value="1">Tier 1</option>
+            <option value="2">Tier 2</option>
+            <option value="3">Tier 3</option>
+          </select>
+        </label>
+        <label>Evidence (e.g. Ghana Card number and how it was checked)
+          <input value={evidence} maxLength={500} onChange={(e) => setEvidence(e.target.value)} />
+        </label>
+        <label>Reason
+          <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        </label>
+        <button type="submit" disabled={busy}>{busy ? "Submitting…" : "Propose tier change"}</button>
+      </form>
+    </section>
+  );
+}
+
 export function formatDualControlOutcome(res: unknown, completedMessage: string): string {
   if (res && typeof res === "object") {
     const record = res as Record<string, unknown>;
@@ -756,7 +853,7 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
     const amount = parseMoney(form.amount);
     const line = Number(form.line);
     if (!form.checkout.trim() || !amount || amount <= 0 || !Number.isInteger(line) || line < 0 || !form.reason.trim()) {
-      setError("Enter a checkout reference, non-negative allocation line, valid GH₵ amount, and reason.");
+      setError(`Enter a checkout reference, non-negative allocation line, valid ${appConfig.defaultCurrencySymbol} amount, and reason.`);
       return;
     }
     setSubmittingOpen(true);
@@ -814,7 +911,7 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
           <div className="grid-2">
             <label>Checkout Reference<input className="mono" value={form.checkout} onChange={(e) => setForm({ ...form, checkout: e.target.value })} placeholder="chk_..." required /></label>
             <label>Allocation Line #<input inputMode="numeric" value={form.line} onChange={(e) => setForm({ ...form, line: e.target.value })} required /></label>
-            <label>Disputed Amount (GH₵)<input className="mono" inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="50.00" required /></label>
+            <label>Disputed Amount ({appConfig.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="50.00" required /></label>
             <label>Bank / MTN Case Ref (optional)<input className="mono" value={form.caseReference} onChange={(e) => setForm({ ...form, caseReference: e.target.value })} placeholder="MML-CASE-001" /></label>
           </div>
           <label>Reason<input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Customer reported unauthorized debit or non-delivery" required /></label>
@@ -936,6 +1033,9 @@ export const ACTION_LABELS: Record<string, string> = {
   DESTINATION_OPS_VERIFY: "Destination Ops Verification",
   VELOCITY_CEILING_CHANGE: "Velocity Ceiling Change",
   PHONE_CHANGE: "Phone Number Change",
+  REVENUE_SWEEP: "Platform Earned-Revenue Sweep",
+  OPERATING_ACCOUNT_REGISTER: "Operating Bank Account Registration",
+  KYC_TIER_CHANGE: "Customer KYC Tier Change",
 };
 
 function MakerChecker({ canApprove }: { canApprove: boolean }) {
@@ -1062,6 +1162,8 @@ const PAYMENT_SWITCHES: Record<string, [string, string]> = {
   "card-payments": ["Card payments", "New card payments and card tokenisation (online checkout and in-store)."],
   "mtn-collections": ["MTN MoMo payments in", "Customers paying by MTN Mobile Money."],
   "mtn-payouts": ["MTN MoMo payouts", "Paying merchants and customers out to MTN Mobile Money."],
+  "pos-elepay-tenders": ["ELEPAY payments at the till", "MoMo push, GhQR, card and tap-to-pay processed by ELEPAY at POS tills. Needs a payments licence; cash is always allowed."],
+  "pos-recorded-tenders": ["Non-cash records at the till", "Recording payments the restaurant receives directly: its own MoMo number, card machine or POS, and bank transfers."],
 };
 
 const FEATURE_SWITCHES: Record<string, [string, string]> = {
@@ -1446,8 +1548,183 @@ function CustodianTrust({ canManageFinance }: { canManageFinance: boolean }) {
         </section>
       )}
 
+      <PlatformRevenueSweepPanel canManageFinance={canManageFinance} onSwept={load} />
+
       <MtnCompliancePanel />
     </div>
+  );
+}
+
+interface RevenueSweepPreview {
+  currency: string;
+  earnedRevenuePesewas: number;
+  clawbackBufferPesewas: number;
+  trustHeadroomPesewas: number;
+  maxSweepablePesewas: number;
+  safeguardingSatisfied: boolean;
+  outflowFrozen?: boolean;
+  blockReason?: string | null;
+}
+
+interface OperatingAccountRow {
+  id: string;
+  bankCode: string;
+  accountNumber: string;
+  accountName: string;
+  currency: string;
+  status: string;
+}
+
+interface RevenueSweepRow {
+  id: string;
+  reference: string;
+  amountPesewas: number;
+  currency: string;
+  status: string;
+  requestedBy: string;
+  approvedBy: string | null;
+}
+
+function PlatformRevenueSweepPanel({ canManageFinance, onSwept }: { canManageFinance: boolean; onSwept: () => Promise<void> }) {
+  const [preview, setPreview] = useState<RevenueSweepPreview | null>(null);
+  const [accounts, setAccounts] = useState<OperatingAccountRow[]>([]);
+  const [sweeps, setSweeps] = useState<RevenueSweepRow[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("ELEPAY earned revenue sweep");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const load = async () => {
+    try {
+      const [p, a, s] = await Promise.all([
+        api<RevenueSweepPreview>(`/v1/ops/revenue-sweeps/preview?currency=${encodeURIComponent(appConfig.defaultCurrency)}`),
+        api<OperatingAccountRow[]>(`/v1/ops/revenue-sweeps/operating-accounts?currency=${encodeURIComponent(appConfig.defaultCurrency)}`),
+        api<RevenueSweepRow[]>(`/v1/ops/revenue-sweeps?limit=${appConfig.opsRevenueSweepsLimit}`),
+      ]);
+      setPreview(p);
+      setAccounts(a);
+      setSweeps(s);
+      if (!accountId && a.length > 0) setAccountId(a[0].id);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  useEffect(() => { void load(); }, []);
+
+  async function submitSweep(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    setErr(null);
+    const pesewas = parseMoney(amount);
+    if (!accountId) {
+      setErr("Select a verified ELEPAY operating bank account.");
+      return;
+    }
+    if (!pesewas || pesewas <= 0) {
+      setErr(`Enter a positive sweep amount in ${appConfig.defaultCurrencySymbol}.`);
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api<Record<string, unknown>>("/v1/ops/revenue-sweeps", {
+        idempotencyKey: newKey(),
+        body: {
+          operatingAccountId: accountId,
+          amountPesewas: pesewas,
+          currency: appConfig.defaultCurrency,
+          reason: reason.trim() || "ELEPAY earned revenue sweep",
+        },
+      });
+      setMsg(formatDualControlOutcome(res, "Platform earned-revenue sweep submitted."));
+      setAmount("");
+      await Promise.all([load(), onSwept()]);
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : String(e2));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel" style={{ marginTop: "1rem" }}>
+      <h3>Platform Earned-Revenue Sweep (Custodian &rarr; Operating Bank)</h3>
+      {msg && <p className="notice ok">{msg}</p>}
+      {err && <p className="notice error" role="alert">{err}</p>}
+      {preview && (
+        <dl className="ops-dl-grid">
+          <div className="ops-dl-item">
+            <dt>Earned Revenue</dt>
+            <dd className="mono">{formatMoney(preview.earnedRevenuePesewas)}</dd>
+          </div>
+          <div className="ops-dl-item">
+            <dt>Clawback Buffer</dt>
+            <dd className="mono">{formatMoney(preview.clawbackBufferPesewas)}</dd>
+          </div>
+          <div className="ops-dl-item">
+            <dt>Trust Headroom</dt>
+            <dd className="mono">{formatMoney(preview.trustHeadroomPesewas)}</dd>
+          </div>
+          <div className="ops-dl-item">
+            <dt>Max Sweepable</dt>
+            <dd className="mono"><strong>{formatMoney(preview.maxSweepablePesewas)}</strong></dd>
+          </div>
+        </dl>
+      )}
+      {preview?.blockReason && (
+        <p className="notice warn" style={{ marginTop: "0.6rem" }}>{preview.blockReason}</p>
+      )}
+      {canManageFinance && (
+        <form onSubmit={(e) => void submitSweep(e)} style={{ marginTop: "0.75rem" }}>
+          <div className="grid-2">
+            <label>
+              Operating Account
+              <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                <option value="">-- Select operating account --</option>
+                {accounts.filter((a) => a.status === "active").map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.bankCode} — {a.accountNumber} ({a.accountName})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Sweep Amount ({appConfig.defaultCurrencySymbol})
+              <input className="mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
+            </label>
+          </div>
+          <label>
+            Reason
+            <input value={reason} onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <button type="submit" className="small" disabled={busy || !preview || preview.maxSweepablePesewas <= 0}>
+            {busy ? "Submitting…" : "Propose Revenue Sweep"}
+          </button>
+        </form>
+      )}
+      {sweeps.length > 0 && (
+        <div className="table-wrap" style={{ marginTop: "0.75rem" }}>
+          <table className="grid">
+            <thead>
+              <tr><th>Reference</th><th className="num">Amount</th><th>Status</th><th>Requested By</th><th>Approved By</th></tr>
+            </thead>
+            <tbody>
+              {sweeps.map((s) => (
+                <tr key={s.id}>
+                  <td className="mono small">{s.reference}</td>
+                  <td className="num mono">{formatMoney(s.amountPesewas)}</td>
+                  <td><span className={`tag ${s.status.toLowerCase()}`}>{s.status}</span></td>
+                  <td className="small">{s.requestedBy}</td>
+                  <td className="small">{s.approvedBy ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -1478,11 +1755,11 @@ function CustodianConfigEditor({ config, onUpdated }: { config: TrustAccountConf
     const mRes = parseMoney(minReserve);
     const bBal = bankBalance.trim() ? parseMoney(bankBalance) : null;
     if (dCap === null || pCap === null || mRes === null || (bankBalance.trim() && bBal === null)) {
-      setErr("Enter valid GH₵ amounts for all cap/floor fields.");
+      setErr(`Enter valid ${appConfig.defaultCurrencySymbol} amounts for all cap/floor fields.`);
       return;
     }
     if (dCap <= 0 || pCap <= 0) {
-      setErr("Daily and per-payout caps must be greater than GH₵ 0.00 (use the Outflow Frozen toggle to halt payouts).");
+      setErr(`Daily and per-payout caps must be greater than ${appConfig.defaultCurrencySymbol} 0.00 (use the Outflow Frozen toggle to halt payouts).`);
       return;
     }
     if (pCap > dCap) {
@@ -1522,10 +1799,10 @@ function CustodianConfigEditor({ config, onUpdated }: { config: TrustAccountConf
       {open && (
         <form onSubmit={(e) => void save(e)} style={{ marginTop: "0.75rem", paddingTop: "0.75rem", borderTop: "1px solid var(--line)" }}>
           <div className="grid-2">
-            <label>Daily Outflow Cap (GH₵)<input className="mono" inputMode="decimal" value={dailyCap} onChange={(e) => setDailyCap(e.target.value)} required /></label>
-            <label>Per-Payout Cap (GH₵)<input className="mono" inputMode="decimal" value={perPayoutCap} onChange={(e) => setPerPayoutCap(e.target.value)} required /></label>
-            <label>Min Reserve Floor (GH₵)<input className="mono" inputMode="decimal" value={minReserve} onChange={(e) => setMinReserve(e.target.value)} required /></label>
-            <label>Reconciled Bank Balance (GH₵, optional)<input className="mono" inputMode="decimal" value={bankBalance} onChange={(e) => setBankBalance(e.target.value)} placeholder="Leave blank to keep" /></label>
+            <label>Daily Outflow Cap ({appConfig.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={dailyCap} onChange={(e) => setDailyCap(e.target.value)} required /></label>
+            <label>Per-Payout Cap ({appConfig.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={perPayoutCap} onChange={(e) => setPerPayoutCap(e.target.value)} required /></label>
+            <label>Min Reserve Floor ({appConfig.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={minReserve} onChange={(e) => setMinReserve(e.target.value)} required /></label>
+            <label>Reconciled Bank Balance ({appConfig.defaultCurrencySymbol}, optional)<input className="mono" inputMode="decimal" value={bankBalance} onChange={(e) => setBankBalance(e.target.value)} placeholder="Leave blank to keep" /></label>
           </div>
           <label className="choice" style={{ marginTop: "0.4rem" }}>
             <input type="checkbox" checked={outflowFrozen} onChange={(e) => setOutflowFrozen(e.target.checked)} />
@@ -1623,13 +1900,15 @@ function MtnCompliancePanel() {
     setBusy(true);
     setExportMsg(null);
     try {
-      const rows = await api<MmlTransactionRow[]>("/v1/ops/compliance/mml-transactions?days=30&limit=5000");
+      const rows = await api<MmlTransactionRow[]>(
+        `/v1/ops/compliance/mml-transactions?days=${appConfig.opsMmlExportDays}&limit=${appConfig.opsMmlExportLimit}`,
+      );
       const header = [
         "Transaction ID",
         "MTN Financial ID",
         "Transaction Date/Time",
         "Direction",
-        "Transaction Amount (GHS)",
+        `Transaction Amount (${appConfig.defaultCurrency})`,
         "Transaction Status",
         "Credit Customer Name",
         "Debit Customer Name",
@@ -1733,7 +2012,7 @@ interface MerchantControlsData {
   terminals: { id: string; serial_number: string; model: string; status: string }[];
 }
 
-function MerchantControls({ perms }: { perms: OpsPermissions | null }) {
+function MerchantControls({ perms, isOpsAdmin = false }: { perms: OpsPermissions | null; isOpsAdmin?: boolean }) {
   const askPrompt = useOpsPrompt();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MerchantSearchRow[]>([]);
@@ -1897,6 +2176,8 @@ function MerchantControls({ perms }: { perms: OpsPermissions | null }) {
               </button>
             </div>
           </div>
+
+          <MerchantCustodyPanel merchantId={selected.merchant.id} canEdit={isOpsAdmin} askReason={askPrompt} />
 
           <div className="kpi-grid" style={{ marginTop: "1rem" }}>
             {selected.balances.map((b) => (

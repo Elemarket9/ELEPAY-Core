@@ -141,7 +141,11 @@ public class MerchantPayouts {
         long batchTotal = 0L;
         long maxItem = 0L;
         for (ItemInput item : request.items()) {
-            batchTotal = Math.addExact(batchTotal, item.amount());
+            try {
+                batchTotal = Math.addExact(batchTotal, item.amount());
+            } catch (ArithmeticException e) {
+                throw ApiException.badRequest("amount_overflow", "Batch total amount exceeds maximum supported value");
+            }
             if (item.amount() > maxItem) {
                 maxItem = item.amount();
             }
@@ -156,6 +160,37 @@ public class MerchantPayouts {
                     "large payout batch", a.actor());
         }
         return executeBatch(merchantId, key, request, a.actor().subject());
+    }
+
+    /**
+     * Bulk payouts from an ISO 20022 pain.001 file, as produced by payroll and ERP systems (interoperability
+     * gap P-2). Each credit transfer becomes a batch item; the same controls as a JSON batch apply (payout key,
+     * destination allowlist, large-payout dual control, idempotency).
+     */
+    @PostMapping(value = "/payout-batches/pain001", consumes = {"application/xml", "text/xml"})
+    public Payouts.Batch batchFromPain001(@PathVariable UUID merchantId, @RequestHeader("Idempotency-Key") String key,
+                                          @RequestBody String pain001) {
+        var file = com.elepay.rails.iso20022.Pain001Reader.read(pain001);
+        if (file.instructions().size() > Payouts.MAX_BATCH) {
+            throw ApiException.badRequest("batch_too_large",
+                    "A batch holds at most " + Payouts.MAX_BATCH + " payouts; split the pain.001 file");
+        }
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        List<ItemInput> items = new java.util.ArrayList<>();
+        for (var i : file.instructions()) {
+            if (!seen.add(i.endToEndId())) {
+                throw ApiException.badRequest("duplicate_reference", "EndToEndId " + i.endToEndId() + " appears twice");
+            }
+            String name = i.accountName().length() > 150 ? i.accountName().substring(0, 150) : i.accountName();
+            if (i.network().length() > 20 || i.accountNumber().length() > 34) {
+                throw ApiException.badRequest("invalid_pain001", "Transfer " + i.endToEndId()
+                        + " has a receiving institution or account longer than ELEPAY accepts");
+            }
+            items.add(new ItemInput(i.endToEndId(), i.amountPesewas(), i.type(), i.network(), i.accountNumber(),
+                    name, null));
+        }
+        String description = file.messageId() == null ? "pain.001 upload" : "pain.001 " + file.messageId();
+        return batch(merchantId, key, new BatchInput(items, description.length() > 200 ? description.substring(0, 200) : description));
     }
 
     private void validateBatchDestinations(UUID merchantId, List<ItemInput> items) {
@@ -219,16 +254,14 @@ public class MerchantPayouts {
     @GetMapping({"/payouts/{reference}", "/withdrawals/{reference}"})
     public Payouts.Payout one(@PathVariable UUID merchantId, @PathVariable String reference) {
         access.require(merchantId, FINANCE_VIEW);
-        return payouts.forOwner("merchant", merchantId, 500).stream().filter(p -> p.reference().equals(reference))
-                .findFirst().orElseThrow(() -> ApiException.notFound("Payout not found"));
+        return payouts.forOwnerByReference("merchant", merchantId, reference)
+                .orElseThrow(() -> ApiException.notFound("Payout not found"));
     }
 
     @GetMapping("/withdrawals")
     public List<Payouts.Payout> withdrawals(@PathVariable UUID merchantId) {
         access.require(merchantId, FINANCE_VIEW);
-        return payouts.forOwner("merchant", merchantId, 500).stream()
-                .filter(p -> p.clientReference() != null && (p.clientReference().startsWith("withdrawal-")
-                        || p.clientReference().startsWith("auto-withdrawal-"))).toList();
+        return payouts.withdrawalsForOwner("merchant", merchantId);
     }
 
     private MerchantAccess.Access requireWithdrawOrPayout(UUID merchantId) {

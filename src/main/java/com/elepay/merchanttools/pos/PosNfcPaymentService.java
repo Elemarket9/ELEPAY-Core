@@ -2,6 +2,7 @@ package com.elepay.merchanttools.pos;
 
 import com.elepay.checkout.PosCheckoutGateway;
 import com.elepay.common.ApiException;
+import com.elepay.common.PaymentCustody;
 import com.elepay.common.Idempotency;
 import com.elepay.merchanttools.MerchantToolAccess;
 import java.util.Locale;
@@ -25,6 +26,7 @@ public class PosNfcPaymentService {
     private final PosDukptKeyManagementService dukptService;
     private final EmvTlvParser emvTlvParser;
     private final PosCheckoutGateway checkoutGateway;
+    private final PaymentCustody custody;
 
     public PosNfcPaymentService(
             JdbcClient db,
@@ -34,7 +36,9 @@ public class PosNfcPaymentService {
             PosTerminalService terminalService,
             PosDukptKeyManagementService dukptService,
             EmvTlvParser emvTlvParser,
-            PosCheckoutGateway checkoutGateway) {
+            PosCheckoutGateway checkoutGateway,
+            PaymentCustody custody) {
+        this.custody = custody;
         this.db = db;
         this.access = access;
         this.idempotency = idempotency;
@@ -93,6 +97,8 @@ public class PosNfcPaymentService {
                 .orElseThrow(() -> ApiException.notFound("Order not found"));
 
         access.belongs(order.merchantId(), MerchantToolAccess.Resource.TERMINAL, req.terminalId());
+        // ELEPAY accepting the card itself is card acquiring: licensed (custodial) merchants only.
+        custody.requireCustodial(order.merchantId(), "ELEPAY tap-to-pay card acceptance");
 
         return idempotency.execute(
                 "pos-nfc-tap:" + order.merchantId() + ":" + orderId,

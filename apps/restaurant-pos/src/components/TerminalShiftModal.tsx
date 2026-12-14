@@ -13,6 +13,7 @@ import {
   colors,
   ElepayClient,
   formatMoney,
+  getMobileConfig,
   parseMoney,
   PosCashier,
   PosShift,
@@ -84,7 +85,7 @@ export function TerminalShiftModal({
     }
     const pesewas = parseMoney(cashAmount);
     if (pesewas === null || pesewas < 0) {
-      setError("Enter a valid GH₵ cash amount, e.g. 100.00");
+      setError(`Enter a valid ${getMobileConfig().currencySymbol.trim()} cash amount, e.g. 100.00`);
       return;
     }
     setBusy(true);
@@ -191,7 +192,7 @@ export function TerminalShiftModal({
               keyboardType="decimal-pad"
               value={cashAmount}
               onChangeText={setCashAmount}
-              placeholder={shift ? "Closing cash count (GH₵)" : "Opening float (GH₵)"}
+              placeholder={shift ? `Closing cash count (${getMobileConfig().currencySymbol.trim()})` : `Opening float (${getMobileConfig().currencySymbol.trim()})`}
               placeholderTextColor={colors.subtle}
             />
             <Pressable style={styles.primaryBtn} disabled={busy} onPress={() => void toggleShift()}>

@@ -68,6 +68,17 @@
         },
         "type" : "object"
       },
+      "AddItemsRequest" : {
+        "properties" : {
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/OrderItemInput"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "AddModifierOptionRequest" : {
         "properties" : {
           "additionalPricePesewas" : {
@@ -75,6 +86,14 @@
             "type" : "integer"
           },
           "name" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "AdminResetRequest" : {
+        "properties" : {
+          "reason" : {
             "type" : "string"
           }
         },
@@ -147,6 +166,60 @@
             "maximum" : 5000,
             "minimum" : 0,
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "AmlCase" : {
+        "properties" : {
+          "assignedTo" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "caseNumber" : {
+            "type" : "string"
+          },
+          "confidenceScore" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "customerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "evidencePayload" : {
+            "type" : "string"
+          },
+          "exposurePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "priority" : {
+            "type" : "string"
+          },
+          "priorityScore" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "status" : {
+            "enum" : [ "OPEN", "INVESTIGATING", "ESCALATED_STR", "CLOSED_FALSE_POSITIVE" ],
+            "type" : "string"
+          },
+          "triggeredRule" : {
+            "enum" : [ "RAPID_MOVEMENT", "VELOCITY_SPIKE", "HIGH_RISK_JURISDICTION", "DORMANT_ACTIVATION" ],
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -273,6 +346,28 @@
         "required" : [ "contactPhone", "kind", "legalName", "tradingName" ],
         "type" : "object"
       },
+      "ApplyDiscountRequest" : {
+        "properties" : {
+          "discountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "managerBadgeNumber" : {
+            "type" : "string"
+          },
+          "managerPin" : {
+            "type" : "string"
+          },
+          "orderItemId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "AssignMerchantRequest" : {
         "properties" : {
           "affinityGroupId" : {
@@ -353,6 +448,24 @@
           },
           "pin" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "AvailableTenders" : {
+        "properties" : {
+          "elepayPayments" : {
+            "type" : "boolean"
+          },
+          "recordedPayments" : {
+            "type" : "boolean"
+          },
+          "tenders" : {
+            "items" : {
+              "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS" ],
+              "type" : "string"
+            },
+            "type" : "array"
           }
         },
         "type" : "object"
@@ -612,6 +725,23 @@
         },
         "type" : "object"
       },
+      "CapabilitiesResponse" : {
+        "properties" : {
+          "enabledModules" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "modules" : {
+            "additionalProperties" : {
+              "$ref" : "#/components/schemas/ModuleCapability"
+            },
+            "type" : "object"
+          }
+        },
+        "type" : "object"
+      },
       "CardBin" : {
         "properties" : {
           "bin" : {
@@ -638,6 +768,21 @@
         },
         "type" : "object"
       },
+      "CaseStatusChange" : {
+        "properties" : {
+          "note" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "status" : {
+            "enum" : [ "OPEN", "INVESTIGATING", "ESCALATED_STR", "CLOSED_FALSE_POSITIVE" ],
+            "type" : "string"
+          }
+        },
+        "required" : [ "status" ],
+        "type" : "object"
+      },
       "Cashier" : {
         "properties" : {
           "badgeNumber" : {
@@ -654,11 +799,17 @@
           "isActive" : {
             "type" : "boolean"
           },
+          "isManager" : {
+            "type" : "boolean"
+          },
           "merchantId" : {
             "format" : "uuid",
             "type" : "string"
           },
           "name" : {
+            "type" : "string"
+          },
+          "role" : {
             "type" : "string"
           }
         },
@@ -739,14 +890,17 @@
             "type" : "boolean"
           },
           "dailyCeilingPesewas" : {
+            "exclusiveMinimum" : 0,
             "format" : "int64",
             "type" : "integer"
           },
           "hourlyCeilingPesewas" : {
+            "exclusiveMinimum" : 0,
             "format" : "int64",
             "type" : "integer"
           },
           "maxSinglePayoutPesewas" : {
+            "exclusiveMinimum" : 0,
             "format" : "int64",
             "type" : "integer"
           }
@@ -1136,7 +1290,7 @@
           },
           "feeBps" : {
             "format" : "int32",
-            "maximum" : 10000,
+            "maximum" : 9999,
             "minimum" : 0,
             "type" : "integer"
           },
@@ -1374,11 +1528,20 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "discountReason" : {
+            "type" : "string"
+          },
           "items" : {
             "items" : {
               "$ref" : "#/components/schemas/OrderItemInput"
             },
             "type" : "array"
+          },
+          "managerBadgeNumber" : {
+            "type" : "string"
+          },
+          "managerPin" : {
+            "type" : "string"
           },
           "merchantId" : {
             "format" : "uuid",
@@ -1531,6 +1694,10 @@
       },
       "CreateTableRequest" : {
         "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
           "capacity" : {
             "format" : "int32",
             "type" : "integer"
@@ -1577,6 +1744,10 @@
           "orderId" : {
             "format" : "uuid",
             "type" : "string"
+          },
+          "round" : {
+            "format" : "int32",
+            "type" : "integer"
           },
           "serverName" : {
             "type" : "string"
@@ -1890,6 +2061,69 @@
         },
         "type" : "object"
       },
+      "DailyReport" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "businessDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "generatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "kitchenTiming" : {
+            "$ref" : "#/components/schemas/KitchenTiming"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderTypes" : {
+            "items" : {
+              "$ref" : "#/components/schemas/OrderTypeBreakdown"
+            },
+            "type" : "array"
+          },
+          "sales" : {
+            "$ref" : "#/components/schemas/SalesSummary"
+          },
+          "shiftCash" : {
+            "$ref" : "#/components/schemas/ShiftCashSummary"
+          },
+          "tenderMix" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TenderBreakdown"
+            },
+            "type" : "array"
+          },
+          "timezone" : {
+            "type" : "string"
+          },
+          "topItemsByQuantity" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TopItem"
+            },
+            "type" : "array"
+          },
+          "topItemsByRevenue" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TopItem"
+            },
+            "type" : "array"
+          },
+          "voids" : {
+            "items" : {
+              "$ref" : "#/components/schemas/VoidEntry"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "Decoded" : {
         "properties" : {
           "additionalData" : {
@@ -2058,6 +2292,18 @@
         },
         "type" : "object"
       },
+      "DeploymentCustody" : {
+        "properties" : {
+          "custodial" : {
+            "type" : "boolean"
+          },
+          "deploymentMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Destination" : {
         "properties" : {
           "accountName" : {
@@ -2143,6 +2389,52 @@
             "type" : "string"
           },
           "status" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "DiscountLogEntry" : {
+        "properties" : {
+          "appliedBy" : {
+            "type" : "string"
+          },
+          "approvedBy" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "approvedByName" : {
+            "type" : "string"
+          },
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "discountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderItemId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
             "type" : "string"
           }
         },
@@ -2336,6 +2628,7 @@
             "type" : "string"
           },
           "reference" : {
+            "minLength" : 1,
             "type" : "string"
           },
           "sourceAmount" : {
@@ -2349,6 +2642,7 @@
             "type" : "string"
           }
         },
+        "required" : [ "reference" ],
         "type" : "object"
       },
       "Effective" : {
@@ -2536,27 +2830,130 @@
       },
       "Entry" : {
         "properties" : {
-          "evidenceReference" : {
-            "maxLength" : 200,
-            "minLength" : 0,
+          "account" : {
             "type" : "string"
           },
-          "externalSellerId" : {
-            "minLength" : 1,
-            "pattern" : "[A-Za-z0-9._:-]{1,128}",
+          "amount" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "currency" : {
             "type" : "string"
           },
-          "marketplaceApproved" : {
-            "type" : "boolean"
-          },
-          "merchantCode" : {
+          "description" : {
             "type" : "string"
           },
-          "profile" : {
-            "$ref" : "#/components/schemas/Application"
+          "kind" : {
+            "type" : "string"
+          },
+          "line" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "postedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "runningBalance" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "transactionId" : {
+            "format" : "uuid",
+            "type" : "string"
           }
         },
-        "required" : [ "externalSellerId" ],
+        "type" : "object"
+      },
+      "EodReconciliation" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "businessDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "declaredTotalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "lines" : {
+            "items" : {
+              "$ref" : "#/components/schemas/EodReconciliationLine"
+            },
+            "type" : "array"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "notes" : {
+            "type" : "string"
+          },
+          "recordedTotalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "revision" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "submittedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "submittedBy" : {
+            "type" : "string"
+          },
+          "tolerancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "varianceTotalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "EodReconciliationLine" : {
+        "properties" : {
+          "declaredPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "recordedCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recordedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "referencedCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "settlementChannel" : {
+            "type" : "string"
+          },
+          "tenderType" : {
+            "type" : "string"
+          },
+          "variancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
         "type" : "object"
       },
       "EvenSplitPortion" : {
@@ -2769,6 +3166,36 @@
         },
         "type" : "object"
       },
+      "FinishRegistrationRequest" : {
+        "properties" : {
+          "ceremonyId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "credential" : {
+            "type" : "string"
+          },
+          "nickname" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "FireKdsRequest" : {
+        "properties" : {
+          "notes" : {
+            "type" : "string"
+          },
+          "serverName" : {
+            "type" : "string"
+          },
+          "tableId" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "FloorPlan" : {
         "properties" : {
           "createdAt" : {
@@ -2938,6 +3365,26 @@
             "type" : "integer"
           }
         },
+        "type" : "object"
+      },
+      "HoldRequest" : {
+        "properties" : {
+          "customerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "maxLength" : 1000,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "referenceId" : {
+            "maxLength" : 128,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "reason" ],
         "type" : "object"
       },
       "IngestRateRequest" : {
@@ -3233,8 +3680,37 @@
         "required" : [ "accountName", "accountNumber", "network", "reference", "type" ],
         "type" : "object"
       },
+      "ItemSplitGroupRequest" : {
+        "properties" : {
+          "itemIds" : {
+            "items" : {
+              "format" : "uuid",
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "label" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "ItemSplitRequest" : {
+        "properties" : {
+          "groups" : {
+            "items" : {
+              "$ref" : "#/components/schemas/ItemSplitGroupRequest"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "KdsItem" : {
         "properties" : {
+          "autoReady" : {
+            "type" : "boolean"
+          },
           "course" : {
             "type" : "string"
           },
@@ -3332,6 +3808,10 @@
             "format" : "date-time",
             "type" : "string"
           },
+          "round" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
           "servedAt" : {
             "format" : "date-time",
             "type" : "string"
@@ -3348,6 +3828,9 @@
           },
           "tableId" : {
             "format" : "uuid",
+            "type" : "string"
+          },
+          "tableNumber" : {
             "type" : "string"
           },
           "ticketNumber" : {
@@ -3425,6 +3908,79 @@
             "type" : "string"
           },
           "revokedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "KitchenTiming" : {
+        "properties" : {
+          "avgFiredToReadySeconds" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "avgReadyToServedSeconds" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "ticketCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "KycTierChange" : {
+        "properties" : {
+          "evidence" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "reason" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "tier" : {
+            "format" : "int32",
+            "maximum" : 3,
+            "minimum" : 1,
+            "type" : "integer"
+          }
+        },
+        "required" : [ "evidence", "reason" ],
+        "type" : "object"
+      },
+      "LegalHold" : {
+        "properties" : {
+          "active" : {
+            "type" : "boolean"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "customerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "holdId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "placedBy" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "referenceId" : {
+            "type" : "string"
+          },
+          "releasedAt" : {
             "format" : "date-time",
             "type" : "string"
           }
@@ -3596,6 +4152,109 @@
               "type" : "string"
             },
             "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "LiveOrderPage" : {
+        "properties" : {
+          "hasMore" : {
+            "type" : "boolean"
+          },
+          "nextCursor" : {
+            "type" : "string"
+          },
+          "orders" : {
+            "items" : {
+              "$ref" : "#/components/schemas/LiveOrderSummary"
+            },
+            "type" : "array"
+          },
+          "serverTime" : {
+            "format" : "date-time",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "LiveOrderSummary" : {
+        "properties" : {
+          "ageSeconds" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "balancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "discountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "itemCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "kdsTicketCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "kitchenStatus" : {
+            "type" : "string"
+          },
+          "orderNumber" : {
+            "type" : "string"
+          },
+          "orderType" : {
+            "type" : "string"
+          },
+          "paidPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "paymentStatus" : {
+            "type" : "string"
+          },
+          "serverName" : {
+            "type" : "string"
+          },
+          "subtotalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "tableId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "tableNumber" : {
+            "type" : "string"
+          },
+          "taxPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "tipPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "totalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "totalQuantity" : {
+            "type" : "number"
           }
         },
         "type" : "object"
@@ -3857,6 +4516,37 @@
         },
         "type" : "object"
       },
+      "MerchantCustody" : {
+        "properties" : {
+          "deploymentMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "effectiveMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "storedMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "updatedBy" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "MerchantKillSwitchRequest" : {
         "properties" : {
           "active" : {
@@ -3872,6 +4562,27 @@
             "type" : "boolean"
           },
           "reason" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "MerchantPosSettings" : {
+        "properties" : {
+          "discountPinThresholdBps" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "discountPinThresholdPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
             "type" : "string"
           }
         },
@@ -3911,6 +4622,40 @@
             "type" : "string"
           },
           "tradingName" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "MergeTablesResult" : {
+        "properties" : {
+          "alreadyMerged" : {
+            "type" : "boolean"
+          },
+          "itemsMoved" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "kdsTicketsRepointed" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "mergedTotalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "sourceTable" : {
+            "$ref" : "#/components/schemas/RestaurantTable"
+          },
+          "targetOrderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "targetTable" : {
+            "$ref" : "#/components/schemas/RestaurantTable"
+          },
+          "voidedSourceOrderId" : {
+            "format" : "uuid",
             "type" : "string"
           }
         },
@@ -4049,6 +4794,17 @@
         },
         "type" : "object"
       },
+      "ModuleCapability" : {
+        "properties" : {
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "loaded" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "ModuleKillSwitchRequest" : {
         "properties" : {
           "active" : {
@@ -4062,6 +4818,29 @@
           },
           "reason" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "MoveTableResult" : {
+        "properties" : {
+          "fromTable" : {
+            "$ref" : "#/components/schemas/RestaurantTable"
+          },
+          "kdsTicketsMoved" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "toTable" : {
+            "$ref" : "#/components/schemas/RestaurantTable"
+          },
+          "waiterOrdersMoved" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -4167,6 +4946,9 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "discountReason" : {
+            "type" : "string"
+          },
           "idempotencyKey" : {
             "type" : "string"
           },
@@ -4175,6 +4957,12 @@
               "$ref" : "#/components/schemas/OrderItemInput"
             },
             "type" : "array"
+          },
+          "managerBadgeNumber" : {
+            "type" : "string"
+          },
+          "managerPin" : {
+            "type" : "string"
           },
           "merchantId" : {
             "format" : "uuid",
@@ -4218,7 +5006,7 @@
             "type" : "string"
           },
           "tenderType" : {
-            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR" ],
+            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS" ],
             "type" : "string"
           }
         },
@@ -4305,6 +5093,43 @@
         },
         "type" : "object"
       },
+      "OperatingAccount" : {
+        "properties" : {
+          "accountName" : {
+            "type" : "string"
+          },
+          "accountNumber" : {
+            "type" : "string"
+          },
+          "approvedBy" : {
+            "type" : "string"
+          },
+          "bankCode" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "verifiedBy" : {
+            "type" : "string"
+          },
+          "verifiedByEmail" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Operation" : {
         "properties" : {
           "amount" : {
@@ -4373,6 +5198,26 @@
           "variantId" : {
             "format" : "uuid",
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "OrderTypeBreakdown" : {
+        "properties" : {
+          "averageOrderValuePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "orderCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "orderType" : {
+            "type" : "string"
+          },
+          "totalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -4639,6 +5484,25 @@
           "successRateBps" : {
             "format" : "int32",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "PaymentOptions" : {
+        "properties" : {
+          "custodyMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "tenders" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TenderOption"
+            },
+            "type" : "array"
           }
         },
         "type" : "object"
@@ -4937,6 +5801,64 @@
         },
         "type" : "object"
       },
+      "PepDecision" : {
+        "properties" : {
+          "decision" : {
+            "enum" : [ "SENIOR_REVIEW_REQUIRED", "APPROVED_BY_SENIOR", "REJECTED" ],
+            "type" : "string"
+          },
+          "eddNotes" : {
+            "maxLength" : 4000,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "decision", "eddNotes" ],
+        "type" : "object"
+      },
+      "PepScreeningCase" : {
+        "properties" : {
+          "caseId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "customerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "eddNotes" : {
+            "type" : "string"
+          },
+          "matchConfidence" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "matchedPepId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "queryName" : {
+            "type" : "string"
+          },
+          "seniorReviewerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "signedOffAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "status" : {
+            "enum" : [ "SENIOR_REVIEW_REQUIRED", "APPROVED_BY_SENIOR", "REJECTED" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "PhoneChange" : {
         "properties" : {
           "phone" : {
@@ -5128,6 +6050,10 @@
           "itemName" : {
             "type" : "string"
           },
+          "kdsRound" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
           "modifiersJson" : {
             "type" : "string"
           },
@@ -5145,6 +6071,10 @@
             "format" : "int32",
             "type" : "integer"
           },
+          "sentAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
           "taxPesewas" : {
             "format" : "int64",
             "type" : "integer"
@@ -5160,6 +6090,9 @@
           "variantId" : {
             "format" : "uuid",
             "type" : "string"
+          },
+          "voided" : {
+            "type" : "boolean"
           }
         },
         "type" : "object"
@@ -5351,6 +6284,10 @@
             "type" : "string"
           },
           "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderId" : {
             "format" : "uuid",
             "type" : "string"
           },
@@ -6010,6 +6947,51 @@
         "required" : [ "lines", "period" ],
         "type" : "object"
       },
+      "ReconcileMismatchRequest" : {
+        "properties" : {
+          "reason" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "resolution" : {
+            "minLength" : 1,
+            "type" : "string"
+          }
+        },
+        "required" : [ "reason", "resolution" ],
+        "type" : "object"
+      },
+      "ReconciliationRequest" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "businessDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "declared" : {
+            "additionalProperties" : {
+              "format" : "int64",
+              "type" : "integer"
+            },
+            "type" : "object"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "notes" : {
+            "type" : "string"
+          },
+          "tolerancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "RedeemRequest" : {
         "properties" : {
           "points" : {
@@ -6076,10 +7058,30 @@
         "required" : [ "reason" ],
         "type" : "object"
       },
+      "RegisterCashRequest" : {
+        "properties" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "cashierId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "terminalId" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "RegisterCashierRequest" : {
         "properties" : {
           "badgeNumber" : {
             "type" : "string"
+          },
+          "isManager" : {
+            "type" : "boolean"
           },
           "merchantId" : {
             "format" : "uuid",
@@ -6089,6 +7091,9 @@
             "type" : "string"
           },
           "pin" : {
+            "type" : "string"
+          },
+          "role" : {
             "type" : "string"
           }
         },
@@ -6112,10 +7117,53 @@
           },
           "weight" : {
             "format" : "int32",
+            "minimum" : 1,
             "type" : "integer"
           }
         },
         "required" : [ "cellId", "displayName" ],
+        "type" : "object"
+      },
+      "RegisterDeviceRequest" : {
+        "properties" : {
+          "appId" : {
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "platform" : {
+            "type" : "string"
+          },
+          "token" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "RegisterOperatingAccountRequest" : {
+        "properties" : {
+          "accountName" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "accountNumber" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "bankCode" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "accountName", "accountNumber", "bankCode" ],
         "type" : "object"
       },
       "RegisterRequest" : {
@@ -6191,6 +7239,38 @@
         },
         "type" : "object"
       },
+      "RegisteredDevice" : {
+        "properties" : {
+          "active" : {
+            "type" : "boolean"
+          },
+          "appId" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "lastSeenAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "maskedToken" : {
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "platform" : {
+            "type" : "string"
+          },
+          "subject" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "RegisteredTerminal" : {
         "properties" : {
           "branchId" : {
@@ -6230,6 +7310,32 @@
             "type" : "string"
           },
           "status" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "RegistrationFinish" : {
+        "properties" : {
+          "key" : {
+            "$ref" : "#/components/schemas/SecurityKeyView"
+          },
+          "recoveryCodes" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "RegistrationStart" : {
+        "properties" : {
+          "ceremonyId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "publicKeyOptionsJson" : {
             "type" : "string"
           }
         },
@@ -6462,6 +7568,10 @@
       },
       "RestaurantTable" : {
         "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
           "capacity" : {
             "format" : "int32",
             "type" : "integer"
@@ -6491,23 +7601,73 @@
         },
         "type" : "object"
       },
-      "Result" : {
+      "RevenueSweep" : {
         "properties" : {
-          "detail" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "approvedBy" : {
             "type" : "string"
           },
-          "externalSellerId" : {
+          "completedAt" : {
+            "format" : "date-time",
             "type" : "string"
           },
-          "merchantId" : {
+          "completionTx" : {
             "format" : "uuid",
             "type" : "string"
           },
-          "payoutDestinationReady" : {
-            "type" : "boolean"
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "failureReason" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "operatingAccountId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "proposalId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "railTx" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reference" : {
+            "type" : "string"
+          },
+          "requestedBy" : {
+            "type" : "string"
+          },
+          "reservationTx" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "returnTx" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "revenueBufferPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
           },
           "status" : {
             "type" : "string"
+          },
+          "trustHeadroomPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -6584,6 +7744,9 @@
       },
       "RouteRequest" : {
         "properties" : {
+          "autoReady" : {
+            "type" : "boolean"
+          },
           "categoryId" : {
             "format" : "uuid",
             "type" : "string"
@@ -6685,6 +7848,67 @@
         },
         "type" : "object"
       },
+      "SalesSummary" : {
+        "properties" : {
+          "cashCollectedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "discountsPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "elepaySettledPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "externalProcessorPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "grossSalesPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "netSalesPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "openOrderCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "orderCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "paidOrderCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "taxPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "tipsPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "totalCollectedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "voidedOrderCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "voidsPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "SdkSnippet" : {
         "properties" : {
           "action" : {
@@ -6768,6 +7992,32 @@
         },
         "type" : "object"
       },
+      "SecurityKeyView" : {
+        "properties" : {
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "lastUsedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "nickname" : {
+            "type" : "string"
+          },
+          "transports" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "SelectedRoute" : {
         "properties" : {
           "channel" : {
@@ -6827,6 +8077,63 @@
           }
         },
         "required" : [ "merchantCode" ],
+        "type" : "object"
+      },
+      "SellerSyncEntry" : {
+        "properties" : {
+          "evidenceReference" : {
+            "maxLength" : 200,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "externalSellerId" : {
+            "minLength" : 1,
+            "pattern" : "[A-Za-z0-9._:-]{1,128}",
+            "type" : "string"
+          },
+          "marketplaceApproved" : {
+            "type" : "boolean"
+          },
+          "merchantCode" : {
+            "type" : "string"
+          },
+          "profile" : {
+            "$ref" : "#/components/schemas/Application"
+          }
+        },
+        "required" : [ "externalSellerId" ],
+        "type" : "object"
+      },
+      "SellerSyncResult" : {
+        "properties" : {
+          "detail" : {
+            "type" : "string"
+          },
+          "externalSellerId" : {
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "payoutDestinationReady" : {
+            "type" : "boolean"
+          },
+          "status" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "SetMerchantCustodyRequest" : {
+        "properties" : {
+          "mode" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
         "type" : "object"
       },
       "SettlementBatch" : {
@@ -6920,6 +8227,124 @@
           "terminalId" : {
             "format" : "uuid",
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "ShiftCashRow" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "cashierName" : {
+            "type" : "string"
+          },
+          "countedCashPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "expectedCashPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "openingBalancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "shiftEnd" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "shiftId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "shiftStart" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "terminalId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "variancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "ShiftCashSummary" : {
+        "properties" : {
+          "closedShiftCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "openShiftCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "shifts" : {
+            "items" : {
+              "$ref" : "#/components/schemas/ShiftCashRow"
+            },
+            "type" : "array"
+          },
+          "totalCountedCashPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "totalExpectedCashPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "totalVariancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "SplitPaymentResult" : {
+        "properties" : {
+          "plan" : {
+            "$ref" : "#/components/schemas/SplitPlan"
+          },
+          "tender" : {
+            "$ref" : "#/components/schemas/TenderResult"
+          }
+        },
+        "type" : "object"
+      },
+      "SplitPlan" : {
+        "properties" : {
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "paidPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "splitType" : {
+            "type" : "string"
+          },
+          "subBills" : {
+            "items" : {
+              "$ref" : "#/components/schemas/SubBill"
+            },
+            "type" : "array"
+          },
+          "totalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -7039,6 +8464,33 @@
         },
         "type" : "object"
       },
+      "Status" : {
+        "properties" : {
+          "eligible" : {
+            "type" : "boolean"
+          },
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "keyRequiredAtSignIn" : {
+            "type" : "boolean"
+          },
+          "keys" : {
+            "items" : {
+              "$ref" : "#/components/schemas/SecurityKeyView"
+            },
+            "type" : "array"
+          },
+          "recoveryCodesRemaining" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "required" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "StatusChange" : {
         "properties" : {
           "reason" : {
@@ -7124,6 +8576,50 @@
           },
           "warehouseId" : {
             "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "SubBill" : {
+        "properties" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "itemIds" : {
+            "items" : {
+              "format" : "uuid",
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "label" : {
+            "type" : "string"
+          },
+          "openCheckoutRef" : {
+            "type" : "string"
+          },
+          "paidPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "remainingPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "seatNumber" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "splitKey" : {
+            "type" : "string"
+          },
+          "status" : {
             "type" : "string"
           }
         },
@@ -7226,6 +8722,93 @@
         "required" : [ "action", "id", "targetAccount" ],
         "type" : "object"
       },
+      "SuspenseRejectRequest" : {
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "SweepPreview" : {
+        "properties" : {
+          "blockReason" : {
+            "type" : "string"
+          },
+          "clawbackBufferPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "deferredRevenuePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "earnedRevenuePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "inFlightRevenueSweepPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "maxByRevenuePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "maxSweepablePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "minReserveFloorPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "reconciledTrustBalancePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "safeguardingSatisfied" : {
+            "type" : "boolean"
+          },
+          "todayCustodianOutflowPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "totalSafeguardedLiabilitiesPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "trustHeadroomPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "SweepRequest" : {
+        "properties" : {
+          "amountPesewas" : {
+            "exclusiveMinimum" : 0,
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "operatingAccountId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "operatingAccountId" ],
+        "type" : "object"
+      },
       "SyncResult" : {
         "properties" : {
           "idempotencyKey" : {
@@ -7268,6 +8851,43 @@
         "required" : [ "destinationCurrency", "sourceCurrency" ],
         "type" : "object"
       },
+      "TenderBreakdown" : {
+        "properties" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "count" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "settlementChannel" : {
+            "type" : "string"
+          },
+          "tenderType" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TenderOption" : {
+        "properties" : {
+          "label" : {
+            "type" : "string"
+          },
+          "requiresReference" : {
+            "type" : "boolean"
+          },
+          "settlementChannel" : {
+            "type" : "string"
+          },
+          "tenderType" : {
+            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "TenderPaymentRequest" : {
         "properties" : {
           "amountPesewas" : {
@@ -7277,8 +8897,11 @@
           "reference" : {
             "type" : "string"
           },
+          "splitKey" : {
+            "type" : "string"
+          },
           "tenderType" : {
-            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR" ],
+            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS" ],
             "type" : "string"
           }
         },
@@ -7306,7 +8929,7 @@
             "type" : "string"
           },
           "tenderType" : {
-            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR" ],
+            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS" ],
             "type" : "string"
           }
         },
@@ -7355,7 +8978,7 @@
             "type" : "string"
           },
           "tenderType" : {
-            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR" ],
+            "enum" : [ "CASH", "MOMO", "CARD", "WALLET", "GHQR", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS" ],
             "type" : "string"
           }
         },
@@ -7479,6 +9102,21 @@
         },
         "type" : "object"
       },
+      "TopItem" : {
+        "properties" : {
+          "itemName" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "number"
+          },
+          "revenuePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "TopUp" : {
         "properties" : {
           "amount" : {
@@ -7504,6 +9142,198 @@
           }
         },
         "required" : [ "method" ],
+        "type" : "object"
+      },
+      "TractionKitchen" : {
+        "properties" : {
+          "averageFiredToReadySeconds" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "ticketCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionMonth" : {
+        "properties" : {
+          "activeMerchants" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "month" : {
+            "type" : "string"
+          },
+          "paymentCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recordedGmvPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionReconciliationCoverage" : {
+        "properties" : {
+          "matchedDays" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "matchedRecordedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "matchedSharePercent" : {
+            "type" : "number"
+          },
+          "reconciledDays" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "varianceDays" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionReport" : {
+        "properties" : {
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "custodyMode" : {
+            "enum" : [ "NON_CUSTODIAL", "CUSTODIAL" ],
+            "type" : "string"
+          },
+          "disclosure" : {
+            "type" : "string"
+          },
+          "from" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "generatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "kitchen" : {
+            "$ref" : "#/components/schemas/TractionKitchen"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "monthly" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TractionMonth"
+            },
+            "type" : "array"
+          },
+          "reconciliation" : {
+            "$ref" : "#/components/schemas/TractionReconciliationCoverage"
+          },
+          "summary" : {
+            "$ref" : "#/components/schemas/TractionSummary"
+          },
+          "tenderMix" : {
+            "items" : {
+              "$ref" : "#/components/schemas/TractionTenderLine"
+            },
+            "type" : "array"
+          },
+          "timezone" : {
+            "type" : "string"
+          },
+          "to" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionSummary" : {
+        "properties" : {
+          "activeBranches" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "activeMerchants" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "activeTerminals" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "averageOrderValuePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "cashPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "elepayCollectedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "externalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "externalReferencedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "paidOrderCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "paymentCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "recordedGmvPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "referencedSharePercent" : {
+            "type" : "number"
+          }
+        },
+        "type" : "object"
+      },
+      "TractionTenderLine" : {
+        "properties" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "paymentCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "referencedCount" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "referencedPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "settlementChannel" : {
+            "type" : "string"
+          },
+          "tenderType" : {
+            "type" : "string"
+          }
+        },
         "type" : "object"
       },
       "Transfer" : {
@@ -7663,9 +9493,16 @@
             "format" : "uuid",
             "type" : "string"
           },
+          "lastReconciledAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
           "lastReconciledBankBalancePesewas" : {
             "format" : "int64",
             "type" : "integer"
+          },
+          "lastStatementReference" : {
+            "type" : "string"
           },
           "minReserveFloorPesewas" : {
             "format" : "int64",
@@ -7685,6 +9522,14 @@
         },
         "type" : "object"
       },
+      "UnregisterDeviceRequest" : {
+        "properties" : {
+          "token" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "UpdateAccountRolesRequest" : {
         "properties" : {
           "roles" : {
@@ -7695,6 +9540,43 @@
           },
           "status" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "UpdateCashierRoleRequest" : {
+        "properties" : {
+          "isManager" : {
+            "type" : "boolean"
+          },
+          "role" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "UpdateKdsSettingsRequest" : {
+        "properties" : {
+          "criticalMinutes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "warningMinutes" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "UpdatePosSettingsRequest" : {
+        "properties" : {
+          "discountPinThresholdBps" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "discountPinThresholdPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -7730,6 +9612,19 @@
           "uploadId" : {
             "format" : "uuid",
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "UrgencyThresholds" : {
+        "properties" : {
+          "criticalMinutes" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "warningMinutes" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -7848,6 +9743,15 @@
             "format" : "int64",
             "type" : "integer"
           },
+          "securityKeyOptions" : {
+            "type" : "string"
+          },
+          "securityKeyRequired" : {
+            "type" : "boolean"
+          },
+          "securityKeySetupRequired" : {
+            "type" : "boolean"
+          },
           "smsVerified" : {
             "type" : "boolean"
           },
@@ -7859,6 +9763,163 @@
           },
           "verified" : {
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "VerifySecurityKeyRequest" : {
+        "properties" : {
+          "challengeId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "credential" : {
+            "type" : "string"
+          },
+          "recoveryCode" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "VoidEntry" : {
+        "properties" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "approvedBy" : {
+            "type" : "string"
+          },
+          "itemName" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderItemId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderNumber" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "number"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "voidedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "voidedBy" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "VoidItemRequest" : {
+        "properties" : {
+          "managerBadgeNumber" : {
+            "type" : "string"
+          },
+          "managerPin" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "VoidLogEntry" : {
+        "properties" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "approvedBy" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "approvedByName" : {
+            "type" : "string"
+          },
+          "branchId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "itemName" : {
+            "type" : "string"
+          },
+          "merchantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderItemId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "number"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "voidScope" : {
+            "type" : "string"
+          },
+          "voidedBy" : {
+            "type" : "string"
+          },
+          "wasFired" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "VoidOrderRequest" : {
+        "properties" : {
+          "managerBadgeNumber" : {
+            "type" : "string"
+          },
+          "managerPin" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "refundPayments" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "WaiterAddItemsRequest" : {
+        "properties" : {
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/WaiterLine"
+            },
+            "type" : "array"
+          },
+          "notes" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -7887,6 +9948,9 @@
       },
       "WaiterLine" : {
         "properties" : {
+          "course" : {
+            "type" : "string"
+          },
           "notes" : {
             "type" : "string"
           },
@@ -8003,6 +10067,9 @@
           "id" : {
             "format" : "uuid",
             "type" : "string"
+          },
+          "ownedByMe" : {
+            "type" : "boolean"
           },
           "status" : {
             "type" : "string"
@@ -8473,6 +10540,43 @@
         "tags" : [ "auth-controller" ]
       }
     },
+    "/v1/auth/admin/accounts/{id}/security-keys/reset" : {
+      "post" : {
+        "operationId" : "adminReset",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AdminResetRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
     "/v1/auth/forgot-password" : {
       "post" : {
         "operationId" : "forgotPassword",
@@ -8549,7 +10653,7 @@
     },
     "/v1/auth/register" : {
       "post" : {
-        "operationId" : "register",
+        "operationId" : "register_1",
         "requestBody" : {
           "content" : {
             "application/json" : {
@@ -8632,6 +10736,122 @@
         "tags" : [ "auth-controller" ]
       }
     },
+    "/v1/auth/security-keys" : {
+      "get" : {
+        "operationId" : "status_4",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Status"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
+    "/v1/auth/security-keys/recovery-codes" : {
+      "post" : {
+        "operationId" : "regenerateRecoveryCodes",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : {
+                    "items" : {
+                      "type" : "string"
+                    },
+                    "type" : "array"
+                  },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
+    "/v1/auth/security-keys/registration" : {
+      "post" : {
+        "operationId" : "finishRegistration",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/FinishRegistrationRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RegistrationFinish"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
+    "/v1/auth/security-keys/registration/options" : {
+      "post" : {
+        "operationId" : "startRegistration",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RegistrationStart"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
+    "/v1/auth/security-keys/{id}" : {
+      "delete" : {
+        "operationId" : "remove",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "security-key-controller" ]
+      }
+    },
     "/v1/auth/verify" : {
       "post" : {
         "operationId" : "verify",
@@ -8658,6 +10878,52 @@
           }
         },
         "tags" : [ "auth-controller" ]
+      }
+    },
+    "/v1/auth/verify-security-key" : {
+      "post" : {
+        "operationId" : "verifySecurityKey",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/VerifySecurityKeyRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/VerifyResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
+    "/v1/capabilities" : {
+      "get" : {
+        "operationId" : "capabilities",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CapabilitiesResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "capabilities-controller" ]
       }
     },
     "/v1/checkouts/{reference}/pay/wallet" : {
@@ -8877,7 +11143,7 @@
     },
     "/v1/customers/merchant/{merchantId}" : {
       "get" : {
-        "operationId" : "list_4",
+        "operationId" : "list_6",
         "parameters" : [ {
           "in" : "path",
           "name" : "merchantId",
@@ -9686,6 +11952,7 @@
           "required" : false,
           "schema" : {
             "default" : 10000,
+            "exclusiveMinimum" : 0,
             "format" : "int64",
             "type" : "integer"
           }
@@ -11609,7 +13876,7 @@
             "application/json" : {
               "schema" : {
                 "items" : {
-                  "$ref" : "#/components/schemas/Entry"
+                  "$ref" : "#/components/schemas/SellerSyncEntry"
                 },
                 "type" : "array"
               }
@@ -11623,7 +13890,7 @@
               "*/*" : {
                 "schema" : {
                   "items" : {
-                    "$ref" : "#/components/schemas/Result"
+                    "$ref" : "#/components/schemas/SellerSyncResult"
                   },
                   "type" : "array"
                 }
@@ -11659,7 +13926,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/Result"
+                  "$ref" : "#/components/schemas/SellerSyncResult"
                 }
               }
             },
@@ -12596,6 +14863,55 @@
         "tags" : [ "merchant-payouts" ]
       }
     },
+    "/v1/merchants/{merchantId}/payout-batches/pain001" : {
+      "post" : {
+        "operationId" : "batchFromPain001",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/xml" : {
+              "schema" : {
+                "type" : "string"
+              }
+            },
+            "text/xml" : {
+              "schema" : {
+                "type" : "string"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Batch"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "merchant-payouts" ]
+      }
+    },
     "/v1/merchants/{merchantId}/payout-batches/{reference}" : {
       "get" : {
         "operationId" : "getBatch",
@@ -12694,7 +15010,7 @@
     },
     "/v1/merchants/{merchantId}/payouts" : {
       "get" : {
-        "operationId" : "list_3",
+        "operationId" : "list_5",
         "parameters" : [ {
           "in" : "path",
           "name" : "merchantId",
@@ -12865,6 +15181,49 @@
                     "type" : "object"
                   },
                   "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "checkouts" ]
+      }
+    },
+    "/v1/merchants/{merchantId}/refunds/{refundId}/retry" : {
+      "post" : {
+        "operationId" : "retryRefund",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "refundId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
                 }
               }
             },
@@ -13077,6 +15436,49 @@
         "tags" : [ "checkouts" ]
       }
     },
+    "/v1/merchants/{merchantId}/statements/camt053" : {
+      "get" : {
+        "operationId" : "camt053",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "from",
+          "required" : true,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : true,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/xml" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "merchant-statements" ]
+      }
+    },
     "/v1/merchants/{merchantId}/transactions" : {
       "get" : {
         "operationId" : "transactions",
@@ -13220,6 +15622,112 @@
           }
         },
         "tags" : [ "merchant-payouts" ]
+      }
+    },
+    "/v1/notifications/devices" : {
+      "delete" : {
+        "operationId" : "unregister",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "token",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UnregisterDeviceRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "push-notification-controller" ]
+      },
+      "get" : {
+        "operationId" : "list_2",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "push-notification-controller" ]
+      },
+      "post" : {
+        "operationId" : "register",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RegisterDeviceRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RegisteredDevice"
+                }
+              }
+            },
+            "description" : "Created"
+          }
+        },
+        "tags" : [ "push-notification-controller" ]
+      }
+    },
+    "/v1/notifications/devices/{token}" : {
+      "delete" : {
+        "operationId" : "unregisterByPath",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "token",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "push-notification-controller" ]
       }
     },
     "/v1/ops/audit" : {
@@ -13481,6 +15989,165 @@
         "tags" : [ "cell-admin-controller" ]
       }
     },
+    "/v1/ops/compliance/cases" : {
+      "get" : {
+        "operationId" : "cases",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "status",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 100,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "additionalProperties" : { },
+                    "type" : "object"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
+    "/v1/ops/compliance/cases/{id}/status" : {
+      "post" : {
+        "operationId" : "updateCase",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CaseStatusChange"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AmlCase"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
+    "/v1/ops/compliance/legal-holds" : {
+      "get" : {
+        "operationId" : "holds",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "customerId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/LegalHold"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      },
+      "post" : {
+        "operationId" : "placeHold",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/HoldRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LegalHold"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
+    "/v1/ops/compliance/legal-holds/{id}/release" : {
+      "post" : {
+        "operationId" : "releaseHold",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LegalHold"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
     "/v1/ops/compliance/mml-transactions" : {
       "get" : {
         "operationId" : "mmlTransactions",
@@ -13520,6 +16187,64 @@
           }
         },
         "tags" : [ "operations" ]
+      }
+    },
+    "/v1/ops/compliance/pep/pending" : {
+      "get" : {
+        "operationId" : "pendingPep",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/PepScreeningCase"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
+      }
+    },
+    "/v1/ops/compliance/pep/{id}/sign-off" : {
+      "post" : {
+        "operationId" : "signOff",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PepDecision"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PepScreeningCase"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "compliance-operations" ]
       }
     },
     "/v1/ops/custodian/config" : {
@@ -13593,6 +16318,24 @@
         "tags" : [ "rail-endpoints" ]
       }
     },
+    "/v1/ops/custody-mode" : {
+      "get" : {
+        "operationId" : "deployment",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DeploymentCustody"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "custody-mode-controller" ]
+      }
+    },
     "/v1/ops/customers" : {
       "post" : {
         "operationId" : "enroll",
@@ -13619,6 +16362,44 @@
           }
         },
         "tags" : [ "wallets" ]
+      }
+    },
+    "/v1/ops/customers/{id}/kyc-tier" : {
+      "put" : {
+        "operationId" : "changeKycTier",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/KycTierChange"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "customer-admin" ]
       }
     },
     "/v1/ops/customers/{id}/mno-locality" : {
@@ -13898,7 +16679,7 @@
     },
     "/v1/ops/emtech/submissions" : {
       "get" : {
-        "operationId" : "list_2",
+        "operationId" : "list_4",
         "parameters" : [ {
           "in" : "query",
           "name" : "status",
@@ -14488,7 +17269,7 @@
     },
     "/v1/ops/maker-checker/proposals" : {
       "get" : {
-        "operationId" : "list",
+        "operationId" : "list_1",
         "parameters" : [ {
           "in" : "query",
           "name" : "status",
@@ -14822,6 +17603,68 @@
         "tags" : [ "merchants" ]
       }
     },
+    "/v1/ops/merchants/{merchantId}/custody-mode" : {
+      "get" : {
+        "operationId" : "merchant",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MerchantCustody"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "custody-mode-controller" ]
+      },
+      "put" : {
+        "operationId" : "setMerchant",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SetMerchantCustodyRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MerchantCustody"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "custody-mode-controller" ]
+      }
+    },
     "/v1/ops/metrics/financial" : {
       "get" : {
         "operationId" : "financialMetrics",
@@ -14995,7 +17838,7 @@
     },
     "/v1/ops/queue" : {
       "get" : {
-        "operationId" : "list_1",
+        "operationId" : "list_3",
         "parameters" : [ {
           "in" : "query",
           "name" : "status",
@@ -15210,6 +18053,191 @@
         "tags" : [ "reconciliation-service" ]
       }
     },
+    "/v1/ops/revenue-sweeps" : {
+      "get" : {
+        "operationId" : "list",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 50,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/RevenueSweep"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "revenue-sweep-endpoints" ]
+      },
+      "post" : {
+        "operationId" : "sweep",
+        "parameters" : [ {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SweepRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RevenueSweep"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "revenue-sweep-endpoints" ]
+      }
+    },
+    "/v1/ops/revenue-sweeps/operating-accounts" : {
+      "get" : {
+        "operationId" : "listOperatingAccounts",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "currency",
+          "required" : false,
+          "schema" : {
+            "default" : "GHS",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/OperatingAccount"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "revenue-sweep-endpoints" ]
+      },
+      "post" : {
+        "operationId" : "registerOperatingAccount",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RegisterOperatingAccountRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/OperatingAccount"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "revenue-sweep-endpoints" ]
+      }
+    },
+    "/v1/ops/revenue-sweeps/preview" : {
+      "get" : {
+        "operationId" : "preview_1",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "currency",
+          "required" : false,
+          "schema" : {
+            "default" : "GHS",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SweepPreview"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "revenue-sweep-endpoints" ]
+      }
+    },
+    "/v1/ops/revenue-sweeps/{id}/reconcile-mismatch" : {
+      "post" : {
+        "operationId" : "reconcileMismatch",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReconcileMismatchRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RevenueSweep"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "revenue-sweep-endpoints" ]
+      }
+    },
     "/v1/ops/settlements/run" : {
       "post" : {
         "operationId" : "settle",
@@ -15353,6 +18381,77 @@
           }
         },
         "tags" : [ "reconciliation-service" ]
+      }
+    },
+    "/v1/ops/suspense/{id}/reject" : {
+      "post" : {
+        "operationId" : "rejectClearing",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SuspenseRejectRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SuspenseItem"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "reconciliation-service" ]
+      }
+    },
+    "/v1/ops/traction" : {
+      "get" : {
+        "operationId" : "platformTraction",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "from",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TractionReport"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
       }
     },
     "/v1/payroll/employees" : {
@@ -15733,7 +18832,114 @@
         "tags" : [ "pos-controller" ]
       }
     },
+    "/v1/pos/cashiers/{cashierId}/role" : {
+      "put" : {
+        "operationId" : "updateCashierRole",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "cashierId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UpdateCashierRoleRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Cashier"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
     "/v1/pos/orders" : {
+      "get" : {
+        "operationId" : "listOrders",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "merchantId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "branchId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "status",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "type",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "since",
+          "required" : false,
+          "schema" : {
+            "format" : "date-time",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "cursor",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/LiveOrderPage"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-reporting-controller" ]
+      },
       "post" : {
         "operationId" : "createOrder",
         "parameters" : [ {
@@ -15834,6 +19040,13 @@
             "format" : "uuid",
             "type" : "string"
           }
+        }, {
+          "in" : "query",
+          "name" : "splitKey",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -15854,6 +19067,13 @@
             "format" : "uuid",
             "type" : "string"
           }
+        }, {
+          "in" : "query",
+          "name" : "splitKey",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -15861,6 +19081,116 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/PosOrder"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/discount" : {
+      "post" : {
+        "operationId" : "applyDiscount",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ApplyDiscountRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PosOrder"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/discounts" : {
+      "get" : {
+        "operationId" : "listOrderDiscounts",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/DiscountLogEntry"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/fire-kds" : {
+      "post" : {
+        "operationId" : "fireKds",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/FireKdsRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/KdsTicket"
                 }
               }
             },
@@ -15891,6 +19221,92 @@
                     "$ref" : "#/components/schemas/PosOrderItem"
                   },
                   "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      },
+      "post" : {
+        "operationId" : "addItems",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/AddItemsRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PosOrder"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/items/{itemId}/void" : {
+      "post" : {
+        "operationId" : "voidOrderItem",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "itemId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/VoidItemRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PosOrder"
                 }
               }
             },
@@ -16040,6 +19456,50 @@
         "tags" : [ "pos-controller" ]
       }
     },
+    "/v1/pos/orders/{orderId}/register-cash" : {
+      "post" : {
+        "operationId" : "takeTableCash",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RegisterCashRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PosOrder"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
     "/v1/pos/orders/{orderId}/split/even" : {
       "post" : {
         "operationId" : "splitBillEven",
@@ -16102,6 +19562,183 @@
         "tags" : [ "pos-controller" ]
       }
     },
+    "/v1/pos/orders/{orderId}/splits" : {
+      "get" : {
+        "operationId" : "getSplits",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SplitPlan"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-split-bill-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/splits/even" : {
+      "post" : {
+        "operationId" : "createEvenSplit",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "count",
+          "required" : true,
+          "schema" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SplitPlan"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-split-bill-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/splits/items" : {
+      "post" : {
+        "operationId" : "createItemSplit",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ItemSplitRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SplitPlan"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-split-bill-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/splits/seats" : {
+      "post" : {
+        "operationId" : "createSeatSplit",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SplitPlan"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-split-bill-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/splits/{splitKey}/pay" : {
+      "post" : {
+        "operationId" : "paySplit",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "splitKey",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TenderRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SplitPaymentResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-split-bill-controller" ]
+      }
+    },
     "/v1/pos/orders/{orderId}/tenders" : {
       "post" : {
         "operationId" : "initiateTender",
@@ -16158,12 +19795,314 @@
             "type" : "string"
           }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/VoidOrderRequest"
+              }
+            }
+          }
+        },
         "responses" : {
           "200" : {
             "content" : {
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/PosOrder"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/orders/{orderId}/voids" : {
+      "get" : {
+        "operationId" : "listOrderVoids",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/VoidLogEntry"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/payment-options" : {
+      "get" : {
+        "operationId" : "paymentOptions",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "merchantId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PaymentOptions"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
+      }
+    },
+    "/v1/pos/reconciliations" : {
+      "get" : {
+        "operationId" : "listReconciliations",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "merchantId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "branchId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "from",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/EodReconciliation"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
+      },
+      "post" : {
+        "operationId" : "submitReconciliation",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReconciliationRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/EodReconciliation"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
+      }
+    },
+    "/v1/pos/reports/daily" : {
+      "get" : {
+        "operationId" : "dailyReport",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "merchantId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "branchId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "date",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DailyReport"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-reporting-controller" ]
+      }
+    },
+    "/v1/pos/reports/traction" : {
+      "get" : {
+        "operationId" : "merchantTraction",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "merchantId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "branchId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "from",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : false,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TractionReport"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-launch-controller" ]
+      }
+    },
+    "/v1/pos/settings/{merchantId}" : {
+      "get" : {
+        "operationId" : "getPosSettings",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MerchantPosSettings"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      },
+      "put" : {
+        "operationId" : "updatePosSettings",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UpdatePosSettingsRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MerchantPosSettings"
                 }
               }
             },
@@ -16284,6 +20223,24 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/SyncResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/tenders/available" : {
+      "get" : {
+        "operationId" : "availableTenders",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/AvailableTenders"
                 }
               }
             },
@@ -17194,6 +21151,49 @@
         "tags" : [ "restaurant-controller" ]
       }
     },
+    "/v1/restaurant/kds/orders/{orderId}/receipt/print" : {
+      "post" : {
+        "operationId" : "printOrderReceipt",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "reprint",
+          "required" : false,
+          "schema" : {
+            "default" : false,
+            "type" : "boolean"
+          }
+        }, {
+          "in" : "query",
+          "name" : "paperWidth",
+          "required" : false,
+          "schema" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PrintJob"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "restaurant-controller" ]
+      }
+    },
     "/v1/restaurant/kds/print-jobs/claim" : {
       "post" : {
         "operationId" : "claimPrintJob",
@@ -17208,6 +21208,13 @@
         }, {
           "in" : "query",
           "name" : "deviceId",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "kind",
           "required" : false,
           "schema" : {
             "type" : "string"
@@ -17265,6 +21272,68 @@
         "tags" : [ "restaurant-controller" ]
       }
     },
+    "/v1/restaurant/kds/settings/{merchantId}" : {
+      "get" : {
+        "operationId" : "getKdsSettings",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/UrgencyThresholds"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "restaurant-controller" ]
+      },
+      "put" : {
+        "operationId" : "updateKdsSettings",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UpdateKdsSettingsRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/UrgencyThresholds"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "restaurant-controller" ]
+      }
+    },
     "/v1/restaurant/kds/stations" : {
       "post" : {
         "operationId" : "createStation",
@@ -17300,6 +21369,14 @@
           "in" : "path",
           "name" : "merchantId",
           "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "branchId",
+          "required" : false,
           "schema" : {
             "format" : "uuid",
             "type" : "string"
@@ -17912,6 +21989,75 @@
         "tags" : [ "restaurant-controller" ]
       }
     },
+    "/v1/restaurant/tables/{from}/move" : {
+      "post" : {
+        "operationId" : "moveTable",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "from",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MoveTableResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "restaurant-table-controller" ]
+      }
+    },
+    "/v1/restaurant/tables/{tableId}/print-bill" : {
+      "post" : {
+        "operationId" : "printBill",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tableId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RestaurantTable"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "restaurant-table-controller" ]
+      }
+    },
     "/v1/restaurant/tables/{tableId}/seat" : {
       "post" : {
         "operationId" : "seatTable",
@@ -17963,7 +22109,7 @@
           "name" : "status",
           "required" : true,
           "schema" : {
-            "enum" : [ "AVAILABLE", "OCCUPIED", "RESERVED", "DIRTY" ],
+            "enum" : [ "AVAILABLE", "OCCUPIED", "BILL_PRINTED", "RESERVED", "DIRTY" ],
             "type" : "string"
           }
         } ],
@@ -18015,6 +22161,41 @@
           }
         },
         "tags" : [ "restaurant-controller" ]
+      }
+    },
+    "/v1/restaurant/tables/{target}/merge" : {
+      "post" : {
+        "operationId" : "mergeTables",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "target",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "source",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MergeTablesResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "restaurant-table-controller" ]
       }
     },
     "/v1/restaurant/waiter/{merchant}/bill-requests" : {
@@ -18130,6 +22311,58 @@
             "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/WaiterOrderRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/WaiterOrderResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-controller" ]
+      }
+    },
+    "/v1/restaurant/waiter/{merchant}/orders/{orderId}/items" : {
+      "post" : {
+        "operationId" : "waiterAddItems",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchant",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/WaiterAddItemsRequest"
               }
             }
           },

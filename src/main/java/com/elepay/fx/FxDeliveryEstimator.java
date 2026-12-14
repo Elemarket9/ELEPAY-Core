@@ -2,6 +2,8 @@ package com.elepay.fx;
 
 import java.time.DayOfWeek;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.Duration;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -59,7 +61,8 @@ public class FxDeliveryEstimator {
      * Computes the delivery arrival time estimate and SLA window taking cutoffs and weekends into account.
      */
     public DeliveryEstimate estimate(String corridorCode, String deliveryMethod, String network, OffsetDateTime requestTime) {
-        OffsetDateTime now = (requestTime != null) ? requestTime : OffsetDateTime.now();
+        OffsetDateTime now = (requestTime != null ? requestTime : OffsetDateTime.now(ZoneOffset.UTC))
+                .withOffsetSameInstant(ZoneOffset.UTC);
         DeliveryRule rule = resolveRule(corridorCode, deliveryMethod, network);
 
         OffsetDateTime start = now;
@@ -88,19 +91,24 @@ public class FxDeliveryEstimator {
         OffsetDateTime estimatedArrival = start.plusMinutes(rule.p50Minutes());
         OffsetDateTime slaDeadline = start.plusMinutes(rule.p95Minutes());
 
+        int delayMinutes = Math.toIntExact((Duration.between(now, start).getSeconds() + 59) / 60);
+        int minimumMinutes = Math.addExact(delayMinutes, rule.minMinutes());
+        int estimatedMinutes = Math.addExact(delayMinutes, rule.p50Minutes());
+        int maximumMinutes = Math.addExact(delayMinutes, rule.maxMinutes());
+
         String display;
-        if (rule.p50Minutes() <= 15) {
+        if (cutoffApplied || weekendApplied) {
+            display = "Expected arrival by " + estimatedArrival.format(DATE_TIME_FMT);
+        } else if (rule.p50Minutes() <= 15) {
             display = "Instant delivery (within " + rule.p50Minutes() + " mins)";
         } else if (rule.p50Minutes() <= 120) {
             display = "Delivery within " + rule.p50Minutes() + " mins (by " + estimatedArrival.format(TIME_FMT) + ")";
-        } else if (cutoffApplied || weekendApplied) {
-            display = "Expected arrival by " + estimatedArrival.format(DATE_TIME_FMT);
         } else {
             display = "Expected delivery in " + (rule.p50Minutes() / 60) + " hours (by " + estimatedArrival.format(DATE_TIME_FMT) + ")";
         }
 
-        return new DeliveryEstimate(corridorCode, deliveryMethod, network, rule.minMinutes(),
-                rule.p50Minutes(), rule.p95Minutes(), estimatedArrival, slaDeadline, display,
+        return new DeliveryEstimate(corridorCode, deliveryMethod, network, minimumMinutes,
+                estimatedMinutes, maximumMinutes, estimatedArrival, slaDeadline, display,
                 cutoffApplied, weekendApplied);
     }
 }

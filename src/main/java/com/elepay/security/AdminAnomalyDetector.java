@@ -59,13 +59,37 @@ public class AdminAnomalyDetector {
 
     private final JdbcClient db;
     private final Map<UUID, List<AdminActionEvent>> operatorHistory = new ConcurrentHashMap<>();
-    private final LocalTime offHoursStart = LocalTime.of(22, 0); // 10 PM
-    private final LocalTime offHoursEnd = LocalTime.of(5, 30);   // 5:30 AM
+    private final LocalTime offHoursStart;
+    private final LocalTime offHoursEnd;
+    private final int bulkEnumerationThreshold;
+    private final Duration bulkEnumerationWindow;
+    private final double maxTravelSpeedKmH;
+    private final double instantTravelDistanceKm;
+    private final int maxHistorySize;
     private static final int BULK_ENUMERATION_THRESHOLD = 10;
     private static final Duration BULK_ENUMERATION_WINDOW = Duration.ofMinutes(5);
 
     public AdminAnomalyDetector(JdbcClient db) {
+        this(db, LocalTime.of(22, 0), LocalTime.of(5, 30),
+                BULK_ENUMERATION_THRESHOLD, BULK_ENUMERATION_WINDOW, 900.0, 50.0, 100);
+    }
+
+    public AdminAnomalyDetector(JdbcClient db,
+                                LocalTime offHoursStart,
+                                LocalTime offHoursEnd,
+                                int bulkEnumerationThreshold,
+                                Duration bulkEnumerationWindow,
+                                double maxTravelSpeedKmH,
+                                double instantTravelDistanceKm,
+                                int maxHistorySize) {
         this.db = db;
+        this.offHoursStart = offHoursStart != null ? offHoursStart : LocalTime.of(22, 0);
+        this.offHoursEnd = offHoursEnd != null ? offHoursEnd : LocalTime.of(5, 30);
+        this.bulkEnumerationThreshold = Math.max(1, bulkEnumerationThreshold);
+        this.bulkEnumerationWindow = bulkEnumerationWindow != null ? bulkEnumerationWindow : BULK_ENUMERATION_WINDOW;
+        this.maxTravelSpeedKmH = maxTravelSpeedKmH > 0 ? maxTravelSpeedKmH : 900.0;
+        this.instantTravelDistanceKm = instantTravelDistanceKm > 0 ? instantTravelDistanceKm : 50.0;
+        this.maxHistorySize = Math.max(10, maxHistorySize);
     }
 
     public List<AnomalyType> detectAnomalies(AdminActionEvent event) {
@@ -95,26 +119,26 @@ public class AdminAnomalyDetector {
                     double elapsedHours = Duration.between(previous.timestamp(), event.timestamp()).toMillis() / 3600000.0;
                     if (elapsedHours > 0.001) {
                         double speedKmH = distanceKm / elapsedHours;
-                        if (speedKmH > 900.0) { // Faster than commercial airliner
+                        if (speedKmH > maxTravelSpeedKmH) { // Faster than configured airliner speed threshold
                             detected.add(AnomalyType.IMPOSSIBLE_TRAVEL);
                         }
-                    } else if (distanceKm > 50.0) {
+                    } else if (distanceKm > instantTravelDistanceKm) {
                         detected.add(AnomalyType.IMPOSSIBLE_TRAVEL);
                     }
                 }
             }
 
-            // 4. Bulk enumeration detection (> 10 resource lookups within 5 minutes)
-            Instant windowStart = event.timestamp().minus(BULK_ENUMERATION_WINDOW);
+            // 4. Bulk enumeration detection
+            Instant windowStart = event.timestamp().minus(bulkEnumerationWindow);
             long recentLookups = history.stream()
                     .filter(h -> h.timestamp().isAfter(windowStart) && "VIEW".equalsIgnoreCase(h.action()))
                     .count();
-            if ("VIEW".equalsIgnoreCase(event.action()) && recentLookups >= BULK_ENUMERATION_THRESHOLD) {
+            if ("VIEW".equalsIgnoreCase(event.action()) && recentLookups >= bulkEnumerationThreshold) {
                 detected.add(AnomalyType.BULK_ENUMERATION);
             }
 
             history.add(event);
-            if (history.size() > 100) {
+            if (history.size() > maxHistorySize) {
                 history.remove(0);
             }
         }

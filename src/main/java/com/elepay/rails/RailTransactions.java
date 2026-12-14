@@ -45,7 +45,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class RailTransactions {
     private static final Logger log = LoggerFactory.getLogger(RailTransactions.class);
-    private static final int MAX_UNKNOWN_CHECKS = 8;
+    private static final int DEFAULT_MAX_UNKNOWN_CHECKS = 8;
     private static final ZoneId ACCRA_ZONE = ZoneId.of("Africa/Accra");
 
     private final JdbcClient db;
@@ -60,10 +60,22 @@ public class RailTransactions {
     private final CustodianBankBackstopService custodianBackstop;
     private final KillSwitchService killSwitch;
     private com.elepay.common.ScheduledJobLock jobLock;
+    private PayoutMerchantResolver payouts;
+    private int maxUnknownChecks = DEFAULT_MAX_UNKNOWN_CHECKS;
+
+    @Autowired(required = false)
+    void setMaxUnknownChecks(@Value("${elepay.rails.max-unknown-checks:8}") int maxUnknownChecks) {
+        if (maxUnknownChecks > 0) this.maxUnknownChecks = maxUnknownChecks;
+    }
 
     @Autowired(required = false)
     void setJobLock(com.elepay.common.ScheduledJobLock jobLock) {
         this.jobLock = jobLock;
+    }
+
+    @Autowired(required = false)
+    void setPayouts(@org.springframework.context.annotation.Lazy PayoutMerchantResolver payouts) {
+        this.payouts = payouts;
     }
 
     RailTransactions(JdbcClient db, ObjectMapper json, RailRegistry rails, ApplicationEventPublisher events,
@@ -117,6 +129,21 @@ public class RailTransactions {
         catch (ApiException unavailable) { return false; }
     }
 
+    /**
+     * True when {@link #create} would accept a refund of {@code original} over its own rail right now. Callers
+     * inside a transaction they must not lose (for example a rail event listener) check this first, because a
+     * refusal thrown out of {@code create} marks the surrounding transaction rollback-only.
+     */
+    public boolean canRefund(RailTx original) {
+        try {
+            if (killSwitch != null && !killSwitch.isRailAllowed("refund", original.rail())) return false;
+            Request request = refundRequestFor(original, "");
+            return rails.get(original.rail()).supports("refund", request.channel(), request.network());
+        } catch (ApiException unavailable) {
+            return false;
+        }
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public RailTx create(String rail, String direction, String purpose, UUID purposeId, long amount,
                              Request request) {
@@ -158,6 +185,21 @@ public class RailTransactions {
                 VALUES (:id, :rail, :key, :ref, :type, CAST(:payload AS jsonb)) ON CONFLICT (rail, dedupe_key) DO NOTHING""")
                 .param("id", UUID.randomUUID()).param("rail", rail).param("key", dedupeKey).param("ref", reference)
                 .param("type", eventType).param("payload", payload).update() == 1;
+    }
+
+    /**
+     * The request for refunding {@code original} over its own rail: same channel, account and network (bank
+     * or wallet institution), so rails that refund by crediting the payer (GhIPSS) know where to send it.
+     */
+    public Request refundRequestFor(RailTx original, String description) {
+        String network = null;
+        try {
+            if (original.request() != null) network = json.readValue(original.request(), Request.class).network();
+        } catch (RuntimeException unreadable) {
+            log.warn("Could not read original request of {}: {}", original.reference(), unreadable.getMessage());
+        }
+        return new Request(original.channel(), original.msisdn(), network, null, null, description, null, null,
+                null, null, original.reference(), original.railReference());
     }
 
     public Optional<RailTx> find(UUID id) {
@@ -236,10 +278,14 @@ public class RailTransactions {
 
     /** Applies a rail result under a row lock. Safe to call repeatedly and out of order. */
     public void apply(UUID id, Result result, String source) {
-        txRetry.execute(() -> {
-            applyLocked(id, result, source);
-            return null;
-        });
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            tx.executeWithoutResult(s -> applyLocked(id, result, source));
+        } else {
+            txRetry.execute(() -> {
+                applyLocked(id, result, source);
+                return null;
+            });
+        }
     }
 
     private void applyLocked(UUID id, Result result, String source) {
@@ -253,7 +299,7 @@ public class RailTransactions {
                         UPDATE rail_transaction SET status = 'returned', updated_at = now(), failure_reason = :reason
                         WHERE id = :id""").param("id", id).param("reason", result.message()).update();
                 if (custodianBackstop != null) {
-                    custodianBackstop.onOutboundReleased(t.id(), t.amount(), t.currency(), accraDate(t));
+                    custodianBackstop.onOutboundReturned(t.id(), t.amount(), t.currency(), accraDate(t));
                 }
                 events.publishEvent(new RailEvents.Returned(id, t.rail(), t.direction(), t.purpose(), t.purposeId(),
                         t.amount(), result.message()));
@@ -283,16 +329,19 @@ public class RailTransactions {
                         || result.currency() == null || !result.currency().equalsIgnoreCase(t.currency())
                         || result.railReference() == null || result.railReference().isBlank()
                         || (result.fee() != null && result.fee() < 0)) {
+                    String mismatchReason = "Rail reported " + result.amount() + " " + result.currency();
                     db.sql("""
                             UPDATE rail_transaction SET status = 'mismatch', updated_at = now(), completed_at = now(),
                                    rail_reference = coalesce(:pref, rail_reference),
                                    failure_reason = :reason WHERE id = :id""")
                             .param("id", id).param("pref", result.railReference())
-                            .param("reason", "Rail reported " + result.amount() + " " + result.currency()).update();
+                            .param("reason", mismatchReason).update();
                     ops.raise("rail_amount_mismatch", "high", "rail_tx:" + t.reference(), Map.of(
                             "expected", t.amount(), "reported", String.valueOf(result.amount()),
                             "currency", String.valueOf(result.currency()), "rail", t.rail(),
                             "direction", t.direction()));
+                    events.publishEvent(new RailEvents.Mismatch(id, t.rail(), t.direction(), t.purpose(),
+                            t.purposeId(), t.amount(), result.amount(), result.currency(), mismatchReason));
                     return;
                 }
                 long fee = result.fee() == null ? 0 : result.fee();
@@ -343,7 +392,7 @@ public class RailTransactions {
                         UPDATE rail_transaction SET status = 'unknown', updated_at = now(),
                                next_check_at = now() + make_interval(secs => least(1800, 30 * power(2, least(check_attempts, 10))))
                         WHERE id = :id""").param("id", id).update();
-                if (!"submit".equals(source) && checkAttempts(id) >= MAX_UNKNOWN_CHECKS) {
+                if (!"submit".equals(source) && checkAttempts(id) >= maxUnknownChecks) {
                     ops.raise("rail_result_unknown", "high", "rail_tx:" + t.reference(), Map.of(
                             "rail", t.rail(), "direction", t.direction(), "amount", t.amount()));
                 }
@@ -370,7 +419,7 @@ public class RailTransactions {
                             UPDATE rail_transaction SET updated_at = now(),
                                    next_check_at = now() + make_interval(secs => least(1800, 30 * power(2, least(check_attempts, 10))))
                             WHERE id = :id""").param("id", id).update();
-                    if (!"submit".equals(source) && checkAttempts(id) >= MAX_UNKNOWN_CHECKS) {
+                    if (!"submit".equals(source) && checkAttempts(id) >= maxUnknownChecks) {
                         ops.raise("rail_result_unknown", "high", "rail_tx:" + t.reference(), Map.of(
                                 "rail", t.rail(), "direction", t.direction(), "amount", t.amount()));
                     }
@@ -409,7 +458,7 @@ public class RailTransactions {
                 .param("id", t.id()).update();
         // A rail that keeps refusing the same request (e.g. a WAF block or a permanent validation error
         // returned as HTTP 5xx) would otherwise be resent forever without anyone being told.
-        if (checkAttempts(t.id()) >= MAX_UNKNOWN_CHECKS) {
+        if (checkAttempts(t.id()) >= maxUnknownChecks) {
             ops.raise("rail_resubmission_loop", "high", "rail_tx:" + t.reference(), Map.of(
                     "rail", t.rail(), "direction", t.direction(), "amount", t.amount(),
                     "attempts", checkAttempts(t.id())));
@@ -539,11 +588,21 @@ public class RailTransactions {
      * Resolves delayed or missing confirmations by querying rails. With
      * {@code force}, ignores the backoff schedule (operator action and tests).
      */
+    /** Moves a held record to the back of the recovery queue so it cannot be picked first on every run. */
+    private void deferRecovery(UUID id) {
+        tx.executeWithoutResult(s -> db.sql("""
+                UPDATE rail_transaction SET next_check_at = now() + interval '5 minutes', updated_at = now()
+                WHERE id = :id AND status = 'created'""").param("id", id).update());
+    }
+
     public int recover(int limit, boolean force) {
         List<UUID> due = db.sql("""
                 SELECT id FROM rail_transaction
                 WHERE status IN ('created', 'pending', 'unknown') AND (:force OR next_check_at <= now())
-                ORDER BY next_check_at LIMIT :limit""")
+                -- Confirmations first: unsent payouts (which a kill switch may be holding) can never crowd
+                -- out the polling that confirms customers' payments (MTN confirms by polling only).
+                ORDER BY (status = 'created' AND direction <> 'charge'), next_check_at
+                LIMIT :limit""")
                 .param("force", force).param("limit", limit).query(UUID.class).list();
         int resolved = 0;
         for (UUID id : due) {
@@ -567,14 +626,19 @@ public class RailTransactions {
                             if (killSwitch != null && !killSwitch.isRailAllowed(t.direction(), t.rail())) {
                                 log.warn("Skipping recovery resubmission of {} {}: rail switched off",
                                         t.direction(), t.reference());
-                                continue; // stays 'created'; resent once the switch is back on
+                                deferRecovery(id); // stays 'created'; resent once the switch is back on
+                                continue;
                             }
                             if ("payout".equals(t.direction()) && killSwitch != null) {
                                 try {
-                                    killSwitch.requirePayoutsAllowed(null);
+                                    UUID merchantId = ("payout".equals(t.purpose()) && t.purposeId() != null && payouts != null)
+                                            ? payouts.findMerchantOwner(t.purposeId()).orElse(null)
+                                            : null;
+                                    killSwitch.requirePayoutsAllowed(merchantId);
                                 } catch (ApiException blocked) {
                                     log.warn("Skipping recovery resubmission of payout {} due to kill switch: {}",
                                             t.reference(), blocked.getMessage());
+                                    deferRecovery(id);
                                     continue;
                                 }
                             }

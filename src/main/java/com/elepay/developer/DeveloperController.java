@@ -98,7 +98,7 @@ public class DeveloperController {
     public DeveloperService.ApiKeyCreated rotateKey(
             @PathVariable UUID merchantId,
             @PathVariable UUID keyId,
-            @RequestBody(required = false) RotateKeyRequest request
+            @Valid @RequestBody(required = false) RotateKeyRequest request
     ) {
         Actor actor = Actor.current();
         actor.requireUser();
@@ -217,13 +217,8 @@ public class DeveloperController {
                         "header", "X-Elepay-Api-Key",
                         "formats", List.of("ek_live_...", "ek_test_...")
                 ),
-                "supportedEvents", List.of(
-                        "checkout.paid",
-                        "payment.failed",
-                        "payout.completed",
-                        "refund.created",
-                        "mandate.active"
-                ),
+                "supportedEvents", DeveloperService.SUPPORTED_EVENT_TYPES,
+                "subscriptionPatterns", List.of("*", "<group>.*", "<exact event type>"),
                 "supportedLanguages", List.of("curl", "nodejs", "python", "php", "java")
         );
     }

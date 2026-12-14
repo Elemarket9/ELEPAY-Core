@@ -18,9 +18,39 @@ import java.util.UUID;
 public class MerchantRiskService {
 
     private final JdbcClient db;
+    private final double criticalRefundRatio;
+    private final double elevatedRefundRatio;
+    private final double criticalDisputeRatio;
+    private final double elevatedDisputeRatio;
+    private final int suspendedScoreThreshold;
+    private final int probationScoreThreshold;
+    private final int highScoreThreshold;
+    private final int mediumScoreThreshold;
 
     public MerchantRiskService(JdbcClient db) {
+        this(db, 0.15, 0.08, 0.02, 0.01, 90, 76, 51, 26);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MerchantRiskService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.critical-refund-ratio:0.15}") double criticalRefundRatio,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.elevated-refund-ratio:0.08}") double elevatedRefundRatio,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.critical-dispute-ratio:0.02}") double criticalDisputeRatio,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.elevated-dispute-ratio:0.01}") double elevatedDisputeRatio,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.suspended-score:90}") int suspendedScoreThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.probation-score:76}") int probationScoreThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.high-score:51}") int highScoreThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.medium-score:26}") int mediumScoreThreshold) {
         this.db = db;
+        this.criticalRefundRatio = criticalRefundRatio;
+        this.elevatedRefundRatio = elevatedRefundRatio;
+        this.criticalDisputeRatio = criticalDisputeRatio;
+        this.elevatedDisputeRatio = elevatedDisputeRatio;
+        this.suspendedScoreThreshold = suspendedScoreThreshold;
+        this.probationScoreThreshold = probationScoreThreshold;
+        this.highScoreThreshold = highScoreThreshold;
+        this.mediumScoreThreshold = mediumScoreThreshold;
     }
 
     public enum MerchantRiskTier {
@@ -73,24 +103,24 @@ public class MerchantRiskService {
         int score = 10; // Baseline healthy score
 
         // Refund ratio evaluation
-        if (refundRatio >= 0.15) {
+        if (refundRatio >= criticalRefundRatio) {
             score += 40;
-            factors.add(String.format("CRITICAL_REFUND_RATE (%.1f%% >= 15%%)", refundRatio * 100));
-        } else if (refundRatio >= 0.08) {
+            factors.add(String.format("CRITICAL_REFUND_RATE (%.1f%% >= %.1f%%)", refundRatio * 100, criticalRefundRatio * 100));
+        } else if (refundRatio >= elevatedRefundRatio) {
             score += 20;
-            factors.add(String.format("ELEVATED_REFUND_RATE (%.1f%% >= 8%%)", refundRatio * 100));
+            factors.add(String.format("ELEVATED_REFUND_RATE (%.1f%% >= %.1f%%)", refundRatio * 100, elevatedRefundRatio * 100));
         } else if (refundRatio >= 0.04) {
             score += 10;
             factors.add(String.format("MODERATE_REFUND_RATE (%.1f%%)", refundRatio * 100));
         }
 
         // Dispute ratio evaluation
-        if (disputeRatio >= 0.02) {
+        if (disputeRatio >= criticalDisputeRatio) {
             score += 45;
-            factors.add(String.format("CRITICAL_DISPUTE_RATE (%.2f%% >= 2%%)", disputeRatio * 100));
-        } else if (disputeRatio >= 0.01) {
+            factors.add(String.format("CRITICAL_DISPUTE_RATE (%.2f%% >= %.2f%%)", disputeRatio * 100, criticalDisputeRatio * 100));
+        } else if (disputeRatio >= elevatedDisputeRatio) {
             score += 25;
-            factors.add(String.format("ELEVATED_DISPUTE_RATE (%.2f%% >= 1%%)", disputeRatio * 100));
+            factors.add(String.format("ELEVATED_DISPUTE_RATE (%.2f%% >= %.2f%%)", disputeRatio * 100, elevatedDisputeRatio * 100));
         } else if (disputeRatio >= 0.005) {
             score += 10;
             factors.add(String.format("MODERATE_DISPUTE_RATE (%.2f%%)", disputeRatio * 100));
@@ -110,16 +140,16 @@ public class MerchantRiskService {
         MerchantRiskTier tier;
         String reviewStatus;
 
-        if (finalScore >= 90) {
+        if (finalScore >= suspendedScoreThreshold) {
             tier = MerchantRiskTier.SUSPENDED;
             reviewStatus = "SUSPENDED_PENDING_INVESTIGATION";
-        } else if (finalScore >= 76) {
+        } else if (finalScore >= probationScoreThreshold) {
             tier = MerchantRiskTier.PROBATION;
             reviewStatus = "PROBATION_REVIEW_REQUIRED";
-        } else if (finalScore >= 51) {
+        } else if (finalScore >= highScoreThreshold) {
             tier = MerchantRiskTier.HIGH;
             reviewStatus = "ELEVATED_MONITORING";
-        } else if (finalScore >= 26) {
+        } else if (finalScore >= mediumScoreThreshold) {
             tier = MerchantRiskTier.MEDIUM;
             reviewStatus = "NORMAL";
         } else {

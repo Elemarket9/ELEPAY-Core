@@ -53,34 +53,42 @@ public class GhanaianStatutoryDeductionsCalculator {
                                               int employerTier3Bps,
                                               long reliefsPesewas,
                                               long otherDeductionsPesewas) {
-        if (baseSalaryPesewas < 0) {
-            throw new IllegalArgumentException("Base salary cannot be negative");
+        if (baseSalaryPesewas < 0 || allowancesPesewas < 0 || reliefsPesewas < 0
+                || otherDeductionsPesewas < 0 || employeeTier3Bps < 0 || employeeTier3Bps > 10000
+                || employerTier3Bps < 0 || employerTier3Bps > 10000) {
+            throw new IllegalArgumentException("Salary, deductions and contribution rates are outside supported bounds");
         }
 
-        long grossSalary = baseSalaryPesewas + Math.max(0, allowancesPesewas);
+        long grossSalary = Math.addExact(baseSalaryPesewas, allowancesPesewas);
 
         // SSNIT Tier 1 & Tier 2 calculated strictly on base salary
-        long ssnitTier2Employee = (baseSalaryPesewas * SSNIT_TIER2_EMPLOYEE_BPS) / 10000;
-        long ssnitTier1Employer = (baseSalaryPesewas * SSNIT_TIER1_EMPLOYER_BPS) / 10000;
+        long ssnitTier2Employee = basisPoints(baseSalaryPesewas, SSNIT_TIER2_EMPLOYEE_BPS);
+        long ssnitTier1Employer = basisPoints(baseSalaryPesewas, SSNIT_TIER1_EMPLOYER_BPS);
 
         // Tier 3 voluntary
-        long tier3Employee = (baseSalaryPesewas * employeeTier3Bps) / 10000;
-        long tier3Employer = (baseSalaryPesewas * employerTier3Bps) / 10000;
+        long tier3Employee = basisPoints(baseSalaryPesewas, employeeTier3Bps);
+        long tier3Employer = basisPoints(baseSalaryPesewas, employerTier3Bps);
 
         // Tax exempt portion of Tier 3 (capped at 16.5% of basic salary)
-        long tier3TaxExemptMax = (baseSalaryPesewas * MAX_TIER3_TAX_EXEMPT_BPS) / 10000;
+        long tier3TaxExemptMax = basisPoints(baseSalaryPesewas, MAX_TIER3_TAX_EXEMPT_BPS);
         long taxDeductibleTier3 = Math.min(tier3Employee, tier3TaxExemptMax);
 
         // Taxable income = Gross Salary - Employee SSNIT Tier 2 - Tax Deductible Tier 3 - Reliefs
-        long taxableIncome = Math.max(0, grossSalary - ssnitTier2Employee - taxDeductibleTier3 - reliefsPesewas);
+        long afterStatutory = grossSalary - ssnitTier2Employee;
+        long afterTier3 = Math.max(0L, afterStatutory - taxDeductibleTier3);
+        long taxableIncome = Math.max(0L, afterTier3 - reliefsPesewas);
 
         // GRA PAYE graduated tax
         long payeTax = calculateGraPayeTax(taxableIncome);
 
-        long totalDeductions = ssnitTier2Employee + tier3Employee + payeTax + otherDeductionsPesewas;
-        long netPay = Math.max(0, grossSalary - totalDeductions);
+        long totalDeductions = Math.addExact(Math.addExact(ssnitTier2Employee, tier3Employee),
+                Math.addExact(payeTax, otherDeductionsPesewas));
+        if (totalDeductions > grossSalary) {
+            throw new IllegalArgumentException("Employee deductions exceed gross salary");
+        }
+        long netPay = Math.subtractExact(grossSalary, totalDeductions);
 
-        long totalEmployerCost = grossSalary + ssnitTier1Employer + tier3Employer;
+        long totalEmployerCost = Math.addExact(Math.addExact(grossSalary, ssnitTier1Employer), tier3Employer);
 
         return new StatutoryDeductionsResult(
                 baseSalaryPesewas,
@@ -99,6 +107,12 @@ public class GhanaianStatutoryDeductionsCalculator {
         );
     }
 
+    // Divide before multiplying so representable results do not overflow intermediate products.
+    private static long basisPoints(long amount, int bps) {
+        return Math.addExact(Math.multiplyExact(amount / 10_000L, bps),
+                Math.multiplyExact(amount % 10_000L, bps) / 10_000L);
+    }
+
     /**
      * Computes GRA PAYE graduated monthly income tax.
      */
@@ -112,36 +126,36 @@ public class GhanaianStatutoryDeductionsCalculator {
 
         // Band 2: Next GHS 110 (11,000 pesewas) @ 5%
         long inBand2 = Math.min(remaining, BAND_2_CHUNK_PESEWAS);
-        tax += (inBand2 * 500) / 10000; // 5%
+        tax = Math.addExact(tax, basisPoints(inBand2, 500)); // 5%
         remaining -= inBand2;
         if (remaining <= 0) return tax;
 
         // Band 3: Next GHS 130 (13,000 pesewas) @ 10%
         long inBand3 = Math.min(remaining, BAND_3_CHUNK_PESEWAS);
-        tax += (inBand3 * 1000) / 10000; // 10%
+        tax = Math.addExact(tax, basisPoints(inBand3, 1000)); // 10%
         remaining -= inBand3;
         if (remaining <= 0) return tax;
 
         // Band 4: Next GHS 3,166.67 (316,667 pesewas) @ 17.5%
         long inBand4 = Math.min(remaining, BAND_4_CHUNK_PESEWAS);
-        tax += (inBand4 * 1750) / 10000; // 17.5%
+        tax = Math.addExact(tax, basisPoints(inBand4, 1750)); // 17.5%
         remaining -= inBand4;
         if (remaining <= 0) return tax;
 
         // Band 5: Next GHS 16,000 (1,600,000 pesewas) @ 25%
         long inBand5 = Math.min(remaining, BAND_5_CHUNK_PESEWAS);
-        tax += (inBand5 * 2500) / 10000; // 25%
+        tax = Math.addExact(tax, basisPoints(inBand5, 2500)); // 25%
         remaining -= inBand5;
         if (remaining <= 0) return tax;
 
         // Band 6: Next GHS 30,520 (3,052,000 pesewas) @ 30%
         long inBand6 = Math.min(remaining, BAND_6_CHUNK_PESEWAS);
-        tax += (inBand6 * 3000) / 10000; // 30%
+        tax = Math.addExact(tax, basisPoints(inBand6, 3000)); // 30%
         remaining -= inBand6;
         if (remaining <= 0) return tax;
 
         // Band 7: Exceeding amount @ 35%
-        tax += (remaining * 3500) / 10000;
+        tax = Math.addExact(tax, basisPoints(remaining, 3500));
 
         return tax;
     }

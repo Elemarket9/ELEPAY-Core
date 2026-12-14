@@ -7,6 +7,8 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,14 +23,31 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FxRateService {
     private static final MathContext MC = new MathContext(18, RoundingMode.HALF_UP);
-    private static final BigDecimal OUTLIER_THRESHOLD = new BigDecimal("0.0200"); // 2.0% deviation from median
+    private static final BigDecimal DEFAULT_OUTLIER_THRESHOLD = new BigDecimal("0.0200");
     private static final Duration DEFAULT_MAX_AGE = Duration.ofMinutes(15);
     private static final Duration DEFAULT_TTL = Duration.ofMinutes(30);
 
     private final JdbcClient db;
+    private final BigDecimal outlierThreshold;
+    private final Duration maxAge;
+    private final Duration ttl;
 
     public FxRateService(JdbcClient db) {
+        this(db, DEFAULT_OUTLIER_THRESHOLD, DEFAULT_MAX_AGE.toMinutes(), DEFAULT_TTL.toMinutes());
+    }
+
+    @Autowired
+    public FxRateService(
+            JdbcClient db,
+            @Value("${elepay.fx.rate.outlier-threshold:0.0200}") BigDecimal outlierThreshold,
+            @Value("${elepay.fx.rate.max-age-minutes:15}") long maxAgeMinutes,
+            @Value("${elepay.fx.rate.ttl-minutes:30}") long ttlMinutes
+    ) {
         this.db = db;
+        this.outlierThreshold = (outlierThreshold != null && outlierThreshold.compareTo(BigDecimal.ZERO) > 0)
+                ? outlierThreshold : DEFAULT_OUTLIER_THRESHOLD;
+        this.maxAge = maxAgeMinutes > 0 ? Duration.ofMinutes(maxAgeMinutes) : DEFAULT_MAX_AGE;
+        this.ttl = ttlMinutes > 0 ? Duration.ofMinutes(ttlMinutes) : DEFAULT_TTL;
     }
 
     public record RateSource(UUID id, String source, String sourceCurrency, String destinationCurrency,
@@ -68,21 +87,31 @@ public class FxRateService {
 
     /**
      * Synthesizes mid-market rate by fetching recent rates within {@code maxAge},
-     * identifying and marking outliers (deviation > 2% from median), and computing
-     * a weighted average of valid rates.
+     * keeping the latest observation per normalized provider, identifying and marking
+     * outliers (deviation > 2% from median), and computing a weighted average of valid rates.
+     * Published validity never extends beyond the oldest contributing observation's freshness.
      */
     @Transactional
     public BlendedRate synthesizeRate(String sourceCurrency, String destinationCurrency, Duration maxAge) {
-        Duration age = (maxAge != null && !maxAge.isNegative() && !maxAge.isZero()) ? maxAge : DEFAULT_MAX_AGE;
-        OffsetDateTime cutoff = OffsetDateTime.now().minus(age);
+        Duration requestedAge = (maxAge != null && !maxAge.isNegative() && !maxAge.isZero()) ? maxAge : this.maxAge;
+        Duration age = requestedAge.compareTo(this.maxAge) > 0 ? this.maxAge : requestedAge;
+        OffsetDateTime observedAt = OffsetDateTime.now();
+        OffsetDateTime cutoff = observedAt.minus(age);
 
         List<RateSource> raw = db.sql("""
                 SELECT id, source, source_currency, destination_currency, bid_rate, ask_rate, mid_rate, weight,
                        captured_at, status
-                FROM fx_rate_source
-                WHERE source_currency = :sc AND destination_currency = :dc AND captured_at >= :cutoff
-                ORDER BY captured_at DESC""")
-                .param("sc", sourceCurrency).param("dc", destinationCurrency).param("cutoff", cutoff)
+                FROM (
+                    SELECT DISTINCT ON (lower(btrim(source))) *
+                    FROM fx_rate_source
+                    WHERE source_currency = :sc AND destination_currency = :dc
+                      AND captured_at > :cutoff AND captured_at <= :observedAt
+                    ORDER BY lower(btrim(source)), captured_at DESC, id DESC
+                ) latest
+                WHERE status = 'active'
+                ORDER BY captured_at DESC, id DESC""")
+                .param("sc", sourceCurrency).param("dc", destinationCurrency)
+                .param("cutoff", cutoff).param("observedAt", observedAt)
                 .query((rs, i) -> new RateSource(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                         rs.getString(4), rs.getBigDecimal(5), rs.getBigDecimal(6), rs.getBigDecimal(7),
                         rs.getBigDecimal(8), rs.getObject(9, OffsetDateTime.class), rs.getString(10)))
@@ -102,53 +131,70 @@ public class FxRateService {
             median = sortedMids.get((size / 2) - 1).add(sortedMids.get(size / 2)).divide(BigDecimal.valueOf(2), MC);
         }
 
-        // Identify outliers
+        // Identify outliers (for 2 sources, require consensus within outlierThreshold)
         List<RateSource> validSources = new ArrayList<>();
         int outlierCount = 0;
         for (RateSource r : raw) {
             BigDecimal diff = r.midRate().subtract(median).abs();
             BigDecimal relativeDiff = diff.divide(median, MC);
-            if (size >= 3 && relativeDiff.compareTo(OUTLIER_THRESHOLD) > 0) {
+            if (size >= 3 && relativeDiff.compareTo(outlierThreshold) > 0) {
                 // Outlier detected
                 db.sql("UPDATE fx_rate_source SET status = 'outlier' WHERE id = :id").param("id", r.id()).update();
                 outlierCount++;
+            } else if (size == 2 && relativeDiff.compareTo(outlierThreshold) > 0) {
+                throw ApiException.conflict("fx_rate_no_consensus",
+                        "Two market observations diverge beyond allowed tolerance");
             } else {
                 validSources.add(r);
             }
         }
 
-        // If all filtered as outliers (rare edge case), fallback to median
+        // Do not publish a blended rate when no observations passed validation.
         if (validSources.isEmpty()) {
-            validSources.addAll(raw);
-            outlierCount = 0;
+            throw ApiException.conflict("fx_rate_no_consensus", "No market observations passed rate quality checks");
         }
 
-        // Weighted mid rate synthesis
+        // Weighted mid, bid, and ask rate synthesis (consistent weights across all legs)
         BigDecimal totalWeight = BigDecimal.ZERO;
         BigDecimal weightedSum = BigDecimal.ZERO;
-        BigDecimal totalBid = BigDecimal.ZERO;
-        BigDecimal totalAsk = BigDecimal.ZERO;
+        BigDecimal weightedBidSum = BigDecimal.ZERO;
+        BigDecimal weightedAskSum = BigDecimal.ZERO;
 
         for (RateSource r : validSources) {
             totalWeight = totalWeight.add(r.weight());
             weightedSum = weightedSum.add(r.midRate().multiply(r.weight(), MC));
-            totalBid = totalBid.add(r.bidRate());
-            totalAsk = totalAsk.add(r.askRate());
+            weightedBidSum = weightedBidSum.add(r.bidRate().multiply(r.weight(), MC));
+            weightedAskSum = weightedAskSum.add(r.askRate().multiply(r.weight(), MC));
         }
 
         BigDecimal blendedMid = weightedSum.divide(totalWeight, MC);
-        BigDecimal avgBid = totalBid.divide(BigDecimal.valueOf(validSources.size()), MC);
-        BigDecimal avgAsk = totalAsk.divide(BigDecimal.valueOf(validSources.size()), MC);
+        BigDecimal avgBid = weightedBidSum.divide(totalWeight, MC);
+        BigDecimal avgAsk = weightedAskSum.divide(totalWeight, MC);
 
         int spreadBps = 0;
-        if (avgBid.compareTo(BigDecimal.ZERO) > 0) {
-            BigDecimal spread = avgAsk.subtract(avgBid).divide(blendedMid, MC).multiply(BigDecimal.valueOf(10_000));
-            spreadBps = spread.setScale(0, RoundingMode.HALF_UP).intValue();
+        if (avgBid.compareTo(BigDecimal.ZERO) > 0 && blendedMid.compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal spread = avgAsk.subtract(avgBid).divide(blendedMid, MC)
+                    .multiply(BigDecimal.valueOf(10_000))
+                    .setScale(0, RoundingMode.HALF_UP);
+            if (spread.compareTo(BigDecimal.ZERO) < 0) {
+                spreadBps = 0;
+            } else if (spread.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
+                throw ApiException.conflict("fx_spread_overflow", "Computed FX spread exceeds supported range");
+            } else {
+                spreadBps = spread.intValueExact();
+            }
         }
 
         UUID blendedId = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now();
-        OffsetDateTime validUntil = now.plus(DEFAULT_TTL);
+        OffsetDateTime sourceExpiry = validSources.stream()
+                .map(r -> r.capturedAt().plus(age))
+                .min(Comparator.naturalOrder()).orElseThrow();
+        OffsetDateTime ttlExpiry = now.plus(this.ttl);
+        OffsetDateTime validUntil = sourceExpiry.isBefore(ttlExpiry) ? sourceExpiry : ttlExpiry;
+        if (!validUntil.isAfter(now)) {
+            throw ApiException.conflict("fx_rate_stale", "Market observations expired during synthesis");
+        }
 
         db.sql("""
                 INSERT INTO fx_blended_rate (id, source_currency, destination_currency, mid_rate, spread_bps,
@@ -178,6 +224,6 @@ public class FxRateService {
                         rs.getObject(8, OffsetDateTime.class), rs.getObject(9, OffsetDateTime.class)))
                 .optional();
 
-        return existing.orElseGet(() -> synthesizeRate(sourceCurrency, destinationCurrency, DEFAULT_MAX_AGE));
+        return existing.orElseGet(() -> synthesizeRate(sourceCurrency, destinationCurrency, this.maxAge));
     }
 }

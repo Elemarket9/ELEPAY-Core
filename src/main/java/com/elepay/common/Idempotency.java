@@ -96,17 +96,27 @@ public class Idempotency {
     private final JdbcClient db;
     private final ObjectMapper json;
     private final int configuredRetentionDays;
+    private final int lockTimeoutMinutes;
+    private final int ambiguousRetentionDays;
 
     public Idempotency(JdbcClient db, ObjectMapper json) {
-        this(db, json, 90);
+        this(db, json, 90, 5, 365);
+    }
+
+    public Idempotency(JdbcClient db, ObjectMapper json, int configuredRetentionDays) {
+        this(db, json, configuredRetentionDays, 5, 365);
     }
 
     @Autowired
     public Idempotency(JdbcClient db, ObjectMapper json,
-                       @Value("${elepay.idempotency.retention-days:90}") int configuredRetentionDays) {
+                       @Value("${elepay.idempotency.retention-days:90}") int configuredRetentionDays,
+                       @Value("${elepay.idempotency.lock-timeout-minutes:5}") int lockTimeoutMinutes,
+                       @Value("${elepay.idempotency.ambiguous-retention-days:365}") int ambiguousRetentionDays) {
         this.db = db;
         this.json = json;
         this.configuredRetentionDays = Math.max(1, configuredRetentionDays);
+        this.lockTimeoutMinutes = Math.max(1, lockTimeoutMinutes);
+        this.ambiguousRetentionDays = Math.max(1, ambiguousRetentionDays);
     }
 
     public static String hash(Object request) {
@@ -181,7 +191,7 @@ public class Idempotency {
                     (scope, key, tenant_id, operation_type, financial_reference, request_hash, status, expires_at, locked_until)
                 VALUES (:scope, :key, :tenantId, :opType, :finRef, :hash, 'IN_PROGRESS',
                         now() + make_interval(days => :days),
-                        now() + interval '5 minutes')
+                        now() + make_interval(mins => :lockMins))
                 ON CONFLICT (scope, key) DO NOTHING""")
                 .param("scope", scope)
                 .param("key", key)
@@ -190,6 +200,7 @@ public class Idempotency {
                 .param("finRef", financialReference)
                 .param("hash", hash)
                 .param("days", effectiveRetention)
+                .param("lockMins", lockTimeoutMinutes)
                 .update();
         if (claimed == 0) {
             record Stored(String hash, String response, String status, String finRef) {}
@@ -258,7 +269,7 @@ public class Idempotency {
                 INSERT INTO idempotent_request
                     (scope, key, operation_type, financial_reference, request_hash, status, expires_at)
                 VALUES (:scope, :key, 'EXTERNAL_PAYMENT', :finRef, :hash, 'AMBIGUOUS_OUTCOME',
-                        now() + interval '365 days')
+                        now() + make_interval(days => :ambiguousDays))
                 ON CONFLICT (scope, key) DO UPDATE SET
                     status = 'AMBIGUOUS_OUTCOME',
                     financial_reference = COALESCE(EXCLUDED.financial_reference, idempotent_request.financial_reference)
@@ -268,6 +279,7 @@ public class Idempotency {
                 .param("key", key)
                 .param("finRef", financialReference)
                 .param("hash", hash)
+                .param("ambiguousDays", ambiguousRetentionDays)
                 .update();
         Optional<RegistryRecord> after = inspect(scope, key);
         if (after.isPresent() && !after.get().requestHash().equals(hash)) {

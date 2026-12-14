@@ -51,4 +51,47 @@ class ApiKeysTest {
                 apiKeys.create(merchantId, "bad-keys", List.of("invalid_scope_name"), "admin")
         );
     }
+
+    @Test
+    @DisplayName("ApiKeys.revoke defers revocation cache writes until afterCommit so rollbacks do not brick active keys (AUTH-3)")
+    void revokeDefersCacheWriteUntilAfterCommitWhenTransactionActive() {
+        JdbcClient db = mock(JdbcClient.class, RETURNS_DEEP_STUBS);
+        UUID merchantId = UUID.randomUUID();
+        UUID keyId = UUID.randomUUID();
+        String rawKey = "kd_live_12345678_abcdef0123456789abcdef0123456789";
+        String secretHash = com.elepay.common.Idempotency.sha256(rawKey);
+
+        when(db.sql(anyString()).param(anyString(), any()).param(anyString(), any()).query(String.class).optional())
+                .thenReturn(Optional.of(secretHash));
+        when(db.sql(anyString()).param(anyString(), any()).param(anyString(), any()).update())
+                .thenReturn(1);
+
+        org.springframework.data.redis.core.StringRedisTemplate redis = mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.data.redis.core.ValueOperations<String, String> values = mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+
+        ApiKeys apiKeys = new ApiKeys(db, redis);
+        try {
+            org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+            org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+
+            assertThat(apiKeys.revoke(merchantId, keyId)).isTrue();
+            // Before commit (e.g. if transaction rolls back), Redis and in-memory revocation caches are NOT written.
+            verify(values, never()).set(anyString(), anyString(), any(java.time.Duration.class));
+            assertThat(apiKeys.getSigningSecretForApiKey(rawKey)).isNotNull();
+
+            // Once committed, revocation reaches Redis immediately.
+            for (var sync : org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCommit();
+            }
+            verify(values, atLeastOnce()).set(eq(ApiKeys.REDIS_REVOKED_PREFIX + keyId), anyString(), any(java.time.Duration.class));
+            verify(values, atLeastOnce()).set(eq(ApiKeys.REDIS_REVOKED_HASH_PREFIX + secretHash), anyString(), any(java.time.Duration.class));
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+            }
+        }
+    }
 }

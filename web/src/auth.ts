@@ -1,13 +1,14 @@
 import type { UserManager } from "oidc-client-ts";
+import { config, resolveApiUrl } from "./config";
 
 /**
  * Supports three authentication modes:
  * 1. Native ELEPAY Auth: Email/Phone + Password + dual Email & SMS 6-digit verification (/v1/auth/*).
  * 2. Production OIDC SSO: Authorization code flow with PKCE against the configured issuer.
- * 3. Development quick sign-in: /dev/token (dev/test/sandbox profiles only).
+ * 3. Development quick sign-in: /dev/token (dev/test/sandbox builds only — disabled in PROD).
  */
-const issuer = import.meta.env.VITE_OIDC_ISSUER as string | undefined;
-const clientId = import.meta.env.VITE_OIDC_CLIENT_ID as string | undefined;
+const issuer = config.oidcIssuer;
+const clientId = config.oidcClientId;
 
 let managerPromise: Promise<UserManager> | null = null;
 
@@ -17,10 +18,10 @@ function oidc(): Promise<UserManager> | null {
   managerPromise ??= import("oidc-client-ts").then(({ UserManager, WebStorageStateStore }) => new UserManager({
     authority: issuer,
     client_id: clientId,
-    redirect_uri: window.location.origin + "/app/callback",
+    redirect_uri: window.location.origin + config.oidcCallbackPath,
     post_logout_redirect_uri: window.location.origin,
     response_type: "code",
-    scope: "openid profile email phone",
+    scope: config.oidcScope,
     userStore: new WebStorageStateStore({ store: window.sessionStorage }),
   }));
   return managerPromise;
@@ -31,6 +32,7 @@ const NATIVE_KEY = "elepay.nativeToken";
 const USER_KEY = "elepay.authUser";
 
 export const oidcEnabled = Boolean(issuer && clientId);
+export const devAuthEnabled = config.devAuthEnabled;
 
 export interface AuthChallenge {
   challengeId: string;
@@ -61,10 +63,33 @@ export interface VerifyResult {
   tokenType: string | null;
   expiresInSeconds: number;
   user: AuthUser | null;
+  /** Codes accepted; finish with a security key or a recovery code (verifySecurityKey). */
+  securityKeyRequired?: boolean;
+  /** navigator.credentials.get() options as JSON; null when only a recovery code can be used. */
+  securityKeyOptions?: string | null;
+  /** Keys are mandatory for this account's admin roles and none was used: register one, then sign in again. */
+  securityKeySetupRequired?: boolean;
+}
+
+const KEY_SETUP_KEY = "elepay.securityKeySetupRequired";
+
+function storeSession(result: VerifyResult): void {
+  if (result.verified && result.accessToken) {
+    sessionStorage.setItem(NATIVE_KEY, result.accessToken);
+    if (result.user) {
+      sessionStorage.setItem(USER_KEY, JSON.stringify(result.user));
+    }
+    if (result.securityKeySetupRequired) sessionStorage.setItem(KEY_SETUP_KEY, "1");
+    else sessionStorage.removeItem(KEY_SETUP_KEY);
+  }
+}
+
+export function securityKeySetupRequired(): boolean {
+  return sessionStorage.getItem(KEY_SETUP_KEY) === "1";
 }
 
 async function authPost<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(resolveApiUrl(path), {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(body),
@@ -109,12 +134,17 @@ export async function verifyEmailAndSms(
     emailCode: emailCode.trim(),
     smsCode: smsCode.trim(),
   });
-  if (result.verified && result.accessToken) {
-    sessionStorage.setItem(NATIVE_KEY, result.accessToken);
-    if (result.user) {
-      sessionStorage.setItem(USER_KEY, JSON.stringify(result.user));
-    }
-  }
+  storeSession(result);
+  return result;
+}
+
+/** Second sign-in step for accounts with a security key: the key's response or one recovery code. */
+export async function verifySecurityKey(
+  challengeId: string,
+  proof: { credential: string } | { recoveryCode: string },
+): Promise<VerifyResult> {
+  const result = await authPost<VerifyResult>("/v1/auth/verify-security-key", { challengeId, ...proof });
+  storeSession(result);
   return result;
 }
 
@@ -169,7 +199,7 @@ export async function getToken(): Promise<string | null> {
     const user = await (await pending).getUser();
     return user && !user.expired ? user.access_token : null;
   }
-  return sessionStorage.getItem(DEV_KEY);
+  return devAuthEnabled ? sessionStorage.getItem(DEV_KEY) : null;
 }
 
 export async function signInOidc(): Promise<void> {
@@ -184,7 +214,10 @@ export async function signIn(devSubject?: string, roles: string[] = []): Promise
     await (await pending).signinRedirect({ state: window.location.pathname });
     return;
   }
-  const response = await fetch("/dev/token", {
+  if (!devAuthEnabled) {
+    throw new Error("Development sign-in is disabled in production builds");
+  }
+  const response = await fetch(resolveApiUrl("/dev/token"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ subject: devSubject, roles }),
@@ -203,6 +236,7 @@ export async function completeSignIn(): Promise<string> {
 export async function signOut(): Promise<void> {
   sessionStorage.removeItem(NATIVE_KEY);
   sessionStorage.removeItem(USER_KEY);
+  sessionStorage.removeItem(KEY_SETUP_KEY);
   sessionStorage.removeItem(DEV_KEY);
   const pending = oidc();
   if (pending) {

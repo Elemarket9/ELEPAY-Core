@@ -228,12 +228,12 @@ public class PayrollManagementService {
                     null
             ));
 
-            totalGross += res.grossSalaryPesewas();
-            totalEmpSsnit += res.employeeSsnitTier2Pesewas();
-            totalEmprSsnit += res.employerSsnitTier1Pesewas();
-            totalTier3 += res.employeeTier3VoluntaryPesewas();
-            totalPaye += res.graPayeTaxPesewas();
-            totalNet += res.netPayPesewas();
+            totalGross = Math.addExact(totalGross, res.grossSalaryPesewas());
+            totalEmpSsnit = Math.addExact(totalEmpSsnit, res.employeeSsnitTier2Pesewas());
+            totalEmprSsnit = Math.addExact(totalEmprSsnit, res.employerSsnitTier1Pesewas());
+            totalTier3 = Math.addExact(totalTier3, res.employeeTier3VoluntaryPesewas());
+            totalPaye = Math.addExact(totalPaye, res.graPayeTaxPesewas());
+            totalNet = Math.addExact(totalNet, res.netPayPesewas());
         }
 
         db.sql("""
@@ -391,15 +391,34 @@ public class PayrollManagementService {
         var ssnitPayable = glService.getAccountByCode(merchantId, "2030");
         var payePayable = glService.getAccountByCode(merchantId, "2040");
 
-        if (wageExp.isPresent() && bankAcc.isPresent()) {
+        long totalSsnitObligation = Math.addExact(Math.addExact(run.totalEmployeeSsnitPesewas(),
+                run.totalEmployerSsnitPesewas()), run.totalTier3Pesewas());
+        long expenses = Math.addExact(run.totalGrossPesewas(), run.totalEmployerSsnitPesewas());
+        long obligations = Math.addExact(Math.addExact(run.totalNetPayPesewas(), totalSsnitObligation),
+                run.totalPayeTaxPesewas());
+        if (expenses != obligations || run.totalGrossPesewas() < 0 || run.totalNetPayPesewas() < 0
+                || run.totalEmployerSsnitPesewas() < 0 || run.totalEmployeeSsnitPesewas() < 0
+                || run.totalTier3Pesewas() < 0 || run.totalPayeTaxPesewas() < 0) {
+            throw com.elepay.common.ApiException.conflict("payroll_accounting_mismatch", "Payroll obligations do not reconcile to expenses");
+        }
+        if (expenses > 0) {
+            if (wageExp.isEmpty() || (run.totalNetPayPesewas() > 0 && bankAcc.isEmpty())
+                    || (run.totalEmployerSsnitPesewas() > 0 && ssnitExp.isEmpty())
+                    || (totalSsnitObligation > 0 && ssnitPayable.isEmpty())
+                    || (run.totalPayeTaxPesewas() > 0 && payePayable.isEmpty())) {
+                throw com.elepay.common.ApiException.conflict("accounting_accounts_missing",
+                        "Required payroll expense and liability accounts must exist");
+            }
             List<MerchantGeneralLedgerService.JournalLineCommand> lines = new ArrayList<>();
-            lines.add(new MerchantGeneralLedgerService.JournalLineCommand(wageExp.get().id(), run.totalGrossPesewas(), 0L, "Salaries Expense: " + run.periodMonth() + "/" + run.periodYear()));
+            if (run.totalGrossPesewas() > 0) {
+                lines.add(new MerchantGeneralLedgerService.JournalLineCommand(wageExp.get().id(), run.totalGrossPesewas(), 0L, "Salaries Expense: " + run.periodMonth() + "/" + run.periodYear()));
+            }
             if (ssnitExp.isPresent() && run.totalEmployerSsnitPesewas() > 0) {
                 lines.add(new MerchantGeneralLedgerService.JournalLineCommand(ssnitExp.get().id(), run.totalEmployerSsnitPesewas(), 0L, "Employer SSNIT 13.5%"));
             }
-            lines.add(new MerchantGeneralLedgerService.JournalLineCommand(bankAcc.get().id(), 0L, run.totalNetPayPesewas(), "Net wages owed (payout batch " + payoutBatchReference + ")"));
-
-            long totalSsnitObligation = run.totalEmployeeSsnitPesewas() + run.totalEmployerSsnitPesewas() + run.totalTier3Pesewas();
+            if (run.totalNetPayPesewas() > 0) {
+                lines.add(new MerchantGeneralLedgerService.JournalLineCommand(bankAcc.get().id(), 0L, run.totalNetPayPesewas(), "Net wages owed (payout batch " + payoutBatchReference + ")"));
+            }
             if (ssnitPayable.isPresent() && totalSsnitObligation > 0) {
                 lines.add(new MerchantGeneralLedgerService.JournalLineCommand(ssnitPayable.get().id(), 0L, totalSsnitObligation, "SSNIT & Tier 3 Payable"));
             }

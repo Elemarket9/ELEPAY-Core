@@ -74,16 +74,35 @@ public class MtnProductionRail implements PaymentRail {
     }
 
     private final URI base;
+    private final String targetEnvironment;
     private final Credentials collection;
     private final Credentials disbursement;
     private final ObjectMapper json;
     private final NetworkHealthDetector health;
     private final HttpClient client;
     private final Map<String, CachedToken> tokenCache = new ConcurrentHashMap<>();
+    private Duration requestTimeout = Duration.ofSeconds(15);
+    private int feeBps = 100;
+    private long feeCapPesewas = 1000L;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRailTuning(
+            @Value("${elepay.rails.mtn.request-timeout-seconds:15}") long requestTimeoutSeconds,
+            @Value("${elepay.rails.mtn.fee-bps:100}") int feeBps,
+            @Value("${elepay.rails.mtn.fee-cap-pesewas:1000}") long feeCapPesewas
+    ) {
+        if (requestTimeoutSeconds > 0) this.requestTimeout = Duration.ofSeconds(requestTimeoutSeconds);
+        if (feeBps >= 0) this.feeBps = feeBps;
+        if (feeCapPesewas >= 0) this.feeCapPesewas = feeCapPesewas;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public MtnProductionRail(ObjectMapper json, NetworkHealthDetector health,
+            org.springframework.core.env.Environment env,
             @Value("${elepay.rails.mtn.base-url:}") String baseUrl,
+            @Value("${elepay.rails.mtn.sandbox-enabled:false}") boolean sandboxEnabled,
+            @Value("${elepay.rails.mtn.target-environment:mtnghana}") String targetEnvironment,
+            @Value("${elepay.rails.mtn.connect-timeout-seconds:5}") long connectTimeoutSeconds,
             @Value("${elepay.rails.mtn.collection-user:}") String collectionUser,
             @Value("${elepay.rails.mtn.collection-key:}") String collectionKey,
             @Value("${elepay.rails.mtn.collection-subscription:}") String collectionSubscription,
@@ -91,22 +110,68 @@ public class MtnProductionRail implements PaymentRail {
             @Value("${elepay.rails.mtn.disbursement-key:}") String disbursementKey,
             @Value("${elepay.rails.mtn.disbursement-subscription:}") String disbursementSubscription) {
         this(json, health,
-                (baseUrl == null || baseUrl.isBlank()) ? URI.create("https://proxy.momoapi.mtn.com") : productionBase(baseUrl),
+                resolveBase(baseUrl, sandboxEnabled, env),
+                sandboxEnabled ? "sandbox" : targetEnvironment,
                 new Credentials(collectionUser, collectionKey, collectionSubscription),
                 new Credentials(disbursementUser, disbursementKey, disbursementSubscription),
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.max(1L, connectTimeoutSeconds)))
                         .followRedirects(HttpClient.Redirect.NEVER).build());
     }
 
     public MtnProductionRail(ObjectMapper json, NetworkHealthDetector health,
+            org.springframework.core.env.Environment env,
+            String baseUrl, boolean sandboxEnabled,
+            String collectionUser, String collectionKey, String collectionSubscription,
+            String disbursementUser, String disbursementKey, String disbursementSubscription) {
+        this(json, health, env, baseUrl, sandboxEnabled, "mtnghana", 5L,
+                collectionUser, collectionKey, collectionSubscription,
+                disbursementUser, disbursementKey, disbursementSubscription);
+    }
+
+    public MtnProductionRail(ObjectMapper json, NetworkHealthDetector health,
+            String baseUrl, String collectionUser, String collectionKey, String collectionSubscription,
+            String disbursementUser, String disbursementKey, String disbursementSubscription) {
+        this(json, health, null, baseUrl, false, "mtnghana", 5L, collectionUser, collectionKey, collectionSubscription,
+                disbursementUser, disbursementKey, disbursementSubscription);
+    }
+
+    public MtnProductionRail(ObjectMapper json, NetworkHealthDetector health,
             URI baseUri, Credentials collection, Credentials disbursement, HttpClient client) {
+        this(json, health, baseUri, "mtnghana", collection, disbursement, client);
+    }
+
+    public MtnProductionRail(ObjectMapper json, NetworkHealthDetector health,
+            URI baseUri, String targetEnvironment, Credentials collection, Credentials disbursement, HttpClient client) {
         this.base = baseUri;
+        this.targetEnvironment = (targetEnvironment == null || targetEnvironment.isBlank()) ? "mtnghana" : targetEnvironment;
         this.collection = collection;
         this.disbursement = disbursement;
         this.json = json;
         this.health = health;
         this.client = client != null ? client : HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER).build();
+    }
+
+    public static URI resolveBase(String url, boolean sandboxEnabled, org.springframework.core.env.Environment env) {
+        if (!sandboxEnabled) {
+            return (url == null || url.isBlank()) ? URI.create("https://proxy.momoapi.mtn.com") : productionBase(url);
+        }
+        boolean isProd = env == null || env.acceptsProfiles(org.springframework.core.env.Profiles.of("prod", "production"));
+        if (isProd) {
+            throw new IllegalStateException("MTN sandbox mode is forbidden under prod/production profiles");
+        }
+        if (url == null || url.isBlank()) {
+            return URI.create("https://sandbox.momodeveloper.mtn.com");
+        }
+        URI u = URI.create(url);
+        if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null
+                || !"sandbox.momodeveloper.mtn.com".equalsIgnoreCase(u.getHost())
+                || u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null
+                || (u.getPort() != -1 && u.getPort() != 443)
+                || !(u.getPath().isEmpty() || u.getPath().equals("/"))) {
+            throw new IllegalStateException("Use https://sandbox.momodeveloper.mtn.com when MTN sandbox mode is enabled");
+        }
+        return u;
     }
 
     public static URI productionBase(String url) {
@@ -127,6 +192,14 @@ public class MtnProductionRail implements PaymentRail {
     public static long calculateFee(long amount) {
         long fee = amount / 100L; // 1.00%, without overflowing minor units
         return Math.min(fee, 1000L); // Capped at 1000 pesewas (10 GHS)
+    }
+
+    private long computeFee(long amount) {
+        long fee = java.math.BigInteger.valueOf(amount)
+                .multiply(java.math.BigInteger.valueOf(feeBps))
+                .divide(java.math.BigInteger.valueOf(10_000L))
+                .longValue();
+        return feeCapPesewas > 0 ? Math.min(fee, feeCapPesewas) : fee;
     }
 
     /**
@@ -313,7 +386,7 @@ public class MtnProductionRail implements PaymentRail {
         if (amount <= 0 || !"GHS".equals(currency))
             return new Result(Status.FAILED, null, amount, currency, null, null, "Invalid Ghana currency or amount");
         long start = System.currentTimeMillis();
-        long fee = calculateFee(amount);
+        long fee = computeFee(amount);
         String msisdn;
         try {
             msisdn = References.msisdn(phone);
@@ -440,7 +513,7 @@ public class MtnProductionRail implements PaymentRail {
             } catch (RuntimeException parseError) {
                 return Result.unknown("MTN status unavailable: invalid non-JSON response");
             }
-            return parseStatus(statusNode, reference);
+            return parseStatus(statusNode, reference, this::computeFee);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Result.unknown("MTN status request interrupted");
@@ -455,6 +528,10 @@ public class MtnProductionRail implements PaymentRail {
     }
 
     public static Result parseStatus(JsonNode node, String reference) {
+        return parseStatus(node, reference, MtnProductionRail::calculateFee);
+    }
+
+    static Result parseStatus(JsonNode node, String reference, java.util.function.LongUnaryOperator feeCalculator) {
         if (!reference.equals(node.path("externalId").asString("")))
             return Result.unknown("MTN external reference mismatch");
         String status = node.path("status").asString("");
@@ -472,7 +549,7 @@ public class MtnProductionRail implements PaymentRail {
             String financialId = node.path("financialTransactionId").asString("");
             if (amount <= 0 || !"GHS".equals(currency) || financialId.isBlank())
                 return Result.unknown("MTN success lacks financial evidence");
-            long fee = calculateFee(amount);
+            long fee = feeCalculator.applyAsLong(amount);
             return new Result(Status.SUCCEEDED, financialId, amount, currency, fee, null, "MTN authenticated status confirmed");
         } catch (RuntimeException e) { return Result.unknown("MTN amount evidence malformed"); }
     }
@@ -518,10 +595,10 @@ public class MtnProductionRail implements PaymentRail {
     }
 
     private HttpRequest.Builder buildRequest(String path) {
-        return HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(15))
+        return HttpRequest.newBuilder(base.resolve(path)).timeout(requestTimeout)
                 .header("User-Agent", "ELEPAY-Core/1.0")
                 .header("Accept", "application/json")
-                .header("X-Target-Environment", "mtnghana");
+                .header("X-Target-Environment", targetEnvironment);
     }
 
     private String getOrRefreshToken(String product, Credentials c, boolean forceRefresh) throws Exception {

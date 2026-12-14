@@ -57,6 +57,33 @@ class TableOwnershipTest {
         assertThat(violations).as("Use the owning module's API or events instead").isEmpty();
     }
 
+    @Test
+    void optionalProductModulesAreStrictlyIsolated() throws IOException {
+        Set<String> optionalModules = Set.of(
+                "merchanttools", "lending", "credit", "ussd", "growth", "bills", "agents");
+        List<String> violations = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(SOURCES)) {
+            for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                Path rel = SOURCES.relativize(file);
+                String relStr = rel.toString().replace('\\', '/');
+                if ("SandboxApplication.java".equals(relStr) || "common/DormantModules.java".equals(relStr)) {
+                    continue; // Module bootstrap wiring & dormant package registry only
+                }
+                String ownerModule = rel.getNameCount() > 1 ? rel.getName(0).toString() : "app";
+                String code = Files.readString(file);
+                for (String opt : optionalModules) {
+                    if (opt.equals(ownerModule)) continue;
+                    if (code.contains("com.elepay." + opt + ".")) {
+                        violations.add(relStr + " must not depend on optional module com.elepay." + opt);
+                    }
+                }
+            }
+        }
+        assertThat(violations)
+                .as("ELEPAY Core and optional product modules must not couple to each other; communicate through Core APIs/events")
+                .isEmpty();
+    }
+
     private static Set<String> tables() throws IOException {
         Set<String> tables = new HashSet<>();
         Pattern create = Pattern.compile("CREATE TABLE (?:IF NOT EXISTS )?(\\w+)", Pattern.CASE_INSENSITIVE);

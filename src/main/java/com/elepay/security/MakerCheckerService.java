@@ -11,6 +11,9 @@ import java.util.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -41,8 +44,11 @@ public class MakerCheckerService {
             "VELOCITY_CEILING_CHANGE",
             "PHONE_CHANGE",
             "CUSTODIAN_CONFIG",
+            "OPERATING_ACCOUNT_REGISTER",
             "MODULE_ENABLE",
-            "MERCHANT_UNFREEZE"
+            "MERCHANT_UNFREEZE",
+            "REVENUE_SWEEP",
+            "KYC_TIER_CHANGE"
     );
 
     private final JdbcClient db;
@@ -53,6 +59,8 @@ public class MakerCheckerService {
     private final java.util.List<ApprovedActionHandler> handlers;
     private final AdminAnomalyDetector anomalyDetector;
     private final TransactionTemplate requiresNewTx;
+    private final int proposalTtlHours;
+    private final String trustedProxies;
 
     public MakerCheckerService(
             JdbcClient db,
@@ -62,7 +70,8 @@ public class MakerCheckerService {
             KillSwitchService killSwitchService,
             java.util.List<ApprovedActionHandler> handlers
     ) {
-        this(db, audit, ops, json, killSwitchService, handlers, null);
+        this(db, audit, ops, json, killSwitchService, handlers, null,
+                24, "", "22:00", "05:30", 10, 5, 900.0, 50.0, 100);
     }
 
     @Autowired
@@ -73,7 +82,16 @@ public class MakerCheckerService {
             ObjectMapper json,
             @Autowired(required = false) KillSwitchService killSwitchService,
             @Autowired(required = false) java.util.List<ApprovedActionHandler> handlers,
-            @Autowired(required = false) PlatformTransactionManager txManager
+            @Autowired(required = false) PlatformTransactionManager txManager,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.maker-checker.proposal-ttl-hours:24}") int proposalTtlHours,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.trusted-proxies:}") String trustedProxies,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.off-hours-start:22:00}") String offHoursStart,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.off-hours-end:05:30}") String offHoursEnd,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.bulk-enumeration-threshold:10}") int bulkEnumerationThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.bulk-enumeration-window-minutes:5}") int bulkEnumerationWindowMinutes,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.max-travel-speed-kmh:900.0}") double maxTravelSpeedKmH,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.instant-travel-distance-km:50.0}") double instantTravelDistanceKm,
+            @org.springframework.beans.factory.annotation.Value("${elepay.security.anomaly.max-history-size:100}") int maxHistorySize
     ) {
         this.db = db;
         this.audit = audit;
@@ -81,13 +99,32 @@ public class MakerCheckerService {
         this.json = json;
         this.killSwitchService = killSwitchService;
         this.handlers = handlers == null ? java.util.List.of() : handlers;
-        this.anomalyDetector = new AdminAnomalyDetector(db);
+        this.proposalTtlHours = Math.max(1, proposalTtlHours);
+        this.trustedProxies = trustedProxies == null ? "" : trustedProxies;
+        this.anomalyDetector = new AdminAnomalyDetector(
+                db,
+                parseLocalTime(offHoursStart, java.time.LocalTime.of(22, 0)),
+                parseLocalTime(offHoursEnd, java.time.LocalTime.of(5, 30)),
+                bulkEnumerationThreshold,
+                java.time.Duration.ofMinutes(Math.max(1, bulkEnumerationWindowMinutes)),
+                maxTravelSpeedKmH,
+                instantTravelDistanceKm,
+                maxHistorySize);
         if (txManager != null) {
             TransactionTemplate template = new TransactionTemplate(txManager);
             template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
             this.requiresNewTx = template;
         } else {
             this.requiresNewTx = null;
+        }
+    }
+
+    private static java.time.LocalTime parseLocalTime(String raw, java.time.LocalTime fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            return java.time.LocalTime.parse(raw.trim());
+        } catch (Exception e) {
+            return fallback;
         }
     }
 
@@ -125,10 +162,13 @@ public class MakerCheckerService {
             throw ApiException.badRequest("missing_proposer", "Proposer subject is required");
         }
         String normalizedType = actionType.toUpperCase(Locale.ROOT);
-        Map<String, Object> safePayload = payload != null ? payload : Map.of();
-        validateProposalPayload(normalizedType, resourceId, merchantId, safePayload);
+        Map<String, Object> rawPayload = payload != null ? payload : Map.of();
+        validateProposalPayload(normalizedType, resourceId, merchantId, rawPayload);
+        validateKillSwitchProposal(normalizedType, rawPayload);
+        Map<String, Object> enrichedPayload = new LinkedHashMap<>(rawPayload);
+        enrichWithProposerIdentity(normalizedType, proposerSubject, enrichedPayload);
         UUID id = UUID.randomUUID();
-        String payloadJson = json.writeValueAsString(safePayload);
+        String payloadJson = json.writeValueAsString(enrichedPayload);
 
         db.sql("""
                 INSERT INTO maker_checker_proposal (
@@ -136,7 +176,7 @@ public class MakerCheckerService {
                     payload, reason, status, proposed_by, proposed_at, expires_at
                 ) VALUES (
                     :id, :action, :rt, :rid, :mid,
-                    CAST(:payload AS jsonb), :reason, 'PENDING', :by, now(), now() + interval '24 hours'
+                    CAST(:payload AS jsonb), :reason, 'PENDING', :by, now(), now() + make_interval(hours => :ttlHours)
                 )""")
                 .param("id", id)
                 .param("action", normalizedType)
@@ -146,6 +186,7 @@ public class MakerCheckerService {
                 .param("payload", payloadJson)
                 .param("reason", reason)
                 .param("by", proposerSubject)
+                .param("ttlHours", proposalTtlHours)
                 .update();
 
         if (audit != null) {
@@ -171,8 +212,11 @@ public class MakerCheckerService {
             throw ApiException.conflict("proposal_expired", "Maker-checker proposal has expired");
         }
 
-        // Core Invariant: proposed_by != approved_by
-        if (existing.proposedBy().equals(approverSubject)) {
+        // Core Invariant: canonical proposer identities must be disjoint from canonical approver identities
+        // across issuers (e.g. OIDC RS256 sub=UUID + email vs NativeAuth HS256 sub=email) and case/whitespace.
+        Set<String> proposerIds = extractProposerIdentities(existing);
+        Set<String> approverIds = currentActorIdentityTokens(approverSubject);
+        if (identitiesOverlap(proposerIds, approverIds)) {
             runInNewTransaction(() -> recordSelfApprovalAttempt(proposalId, existing, approverSubject));
             throw new ApiException(HttpStatus.FORBIDDEN,
                     "maker_checker_self_approval",
@@ -197,6 +241,10 @@ public class MakerCheckerService {
             if (handler.supports(approved.actionType())) handler.execute(approved);
         }
 
+        // Execute kill-switch mutation inside the transaction so validation or custody failures roll back
+        // the APPROVED status cleanly. KillSwitchService itself defers Redis unfreeze/enable writes until afterCommit.
+        applyKillSwitchMutation(approved, approverSubject);
+
         if (audit != null) {
             audit.record(approverSubject, "maker_checker.approved",
                     "proposal:" + proposalId,
@@ -205,9 +253,33 @@ public class MakerCheckerService {
                             "checker", approverSubject));
         }
 
-        runAfterCommit(() -> applyKillSwitchMutation(approved, approverSubject));
-
         return getProposal(proposalId);
+    }
+
+    private void validateKillSwitchProposal(String actionType, Map<String, Object> payload) {
+        if (killSwitchService == null || payload == null) return;
+        if ("MODULE_ENABLE".equals(actionType)) {
+            requireModuleCanBeEnabled(String.valueOf(payload.get("module")));
+        } else if ("KILL_SWITCH_CHANGE".equals(actionType)) {
+            Object target = payload.get("target");
+            Object frozenObj = payload.get("frozen");
+            boolean frozen = frozenObj instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(frozenObj));
+            if ("module".equalsIgnoreCase(String.valueOf(target)) && !frozen) {
+                requireModuleCanBeEnabled(String.valueOf(payload.get("module")));
+            }
+        }
+    }
+
+    private void requireModuleCanBeEnabled(String moduleKey) {
+        if (killSwitchService == null) return;
+        if (killSwitchService.isLockedOffByCustody(moduleKey)) {
+            throw ApiException.conflict(com.elepay.common.PaymentCustody.ERROR_CODE,
+                    "Module '" + moduleKey + "' moves or holds customer funds and cannot be enabled in a non-custodial deployment");
+        }
+        if (!killSwitchService.isModuleLoadedForKillSwitch(moduleKey)) {
+            throw ApiException.conflict("module_not_loaded",
+                    "Module '" + moduleKey + "' is not loaded in this deployment's application context and cannot be enabled at runtime");
+        }
     }
 
     private void applyKillSwitchMutation(Proposal approved, String approverSubject) {
@@ -221,28 +293,20 @@ public class MakerCheckerService {
             } else if ("merchant".equalsIgnoreCase(String.valueOf(target)) && approved.merchantId() != null) {
                 killSwitchService.setMerchantFrozen(approved.merchantId(), frozen, approved.reason(), approverSubject);
             } else if ("module".equalsIgnoreCase(String.valueOf(target))) {
-                killSwitchService.setModuleEnabled(String.valueOf(approved.payload().get("module")), !frozen,
+                String moduleKey = String.valueOf(approved.payload().get("module"));
+                if (!frozen) {
+                    requireModuleCanBeEnabled(moduleKey);
+                }
+                killSwitchService.setModuleEnabled(moduleKey, !frozen,
                         approved.reason(), approverSubject);
             }
         } else if ("MERCHANT_UNFREEZE".equals(approved.actionType()) && approved.merchantId() != null) {
             killSwitchService.setMerchantFrozen(approved.merchantId(), false, approved.reason(), approverSubject);
         } else if ("MODULE_ENABLE".equals(approved.actionType())) {
-            killSwitchService.setModuleEnabled(String.valueOf(approved.payload().get("module")), true,
+            String moduleKey = String.valueOf(approved.payload().get("module"));
+            requireModuleCanBeEnabled(moduleKey);
+            killSwitchService.setModuleEnabled(moduleKey, true,
                     approved.reason(), approverSubject);
-        }
-    }
-
-    private static void runAfterCommit(Runnable action) {
-        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            action.run();
-                        }
-                    });
-        } else {
-            action.run();
         }
     }
 
@@ -468,7 +532,7 @@ public class MakerCheckerService {
                 "APPROVE_" + existing.actionType(),
                 existing.resourceType(),
                 existing.resourceId(),
-                "127.0.0.1",
+                resolveCurrentClientIp(),
                 "MakerCheckerService",
                 null,
                 null,
@@ -486,12 +550,117 @@ public class MakerCheckerService {
         }
     }
 
+    private String resolveCurrentClientIp() {
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes sra) {
+            String resolved = com.elepay.identity.ClientIpResolver.resolve(sra.getRequest(), trustedProxies);
+            if (resolved != null && !resolved.isBlank()) {
+                return resolved;
+            }
+        }
+        return "internal";
+    }
+
     private static UUID toUuid(String subject) {
         if (subject == null) return UUID.randomUUID();
         try {
             return UUID.fromString(subject);
         } catch (IllegalArgumentException e) {
             return UUID.nameUUIDFromBytes(subject.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /**
+     * Records the proposer's canonical identity identifiers (subject + active JWT {@code sub},
+     * {@code email}, {@code preferred_username}, {@code uid}) on the proposal payload, overwriting
+     * any caller-supplied metadata keys so dual-control checks cannot be bypassed across issuers.
+     */
+    private static void enrichWithProposerIdentity(
+            String normalizedType,
+            String proposerSubject,
+            Map<String, Object> payload
+    ) {
+        payload.remove("_proposerIdentities");
+        payload.remove("_proposerEmail");
+        payload.remove("_proposerUid");
+        Set<String> tokens = currentActorIdentityTokens(proposerSubject);
+        payload.put("_proposerIdentities", List.copyOf(tokens));
+        String jwtEmail = currentJwtClaim("email");
+        String jwtUid = currentJwtClaim("uid");
+        if (jwtEmail != null) {
+            payload.put("_proposerEmail", jwtEmail);
+        }
+        if (jwtUid != null) {
+            payload.put("_proposerUid", jwtUid);
+        }
+        if ("REVENUE_SWEEP".equals(normalizedType)) {
+            if (jwtEmail != null) payload.put("proposedByEmail", jwtEmail);
+            if (jwtUid != null) payload.put("proposedByUid", jwtUid);
+        } else if ("OPERATING_ACCOUNT_REGISTER".equals(normalizedType)
+                || ("CUSTODIAN_CONFIG".equals(normalizedType)
+                        && "REGISTER_OPERATING_ACCOUNT".equals(String.valueOf(payload.get("operation"))))) {
+            if (jwtEmail != null) payload.put("verifiedByEmail", jwtEmail);
+            if (jwtUid != null) payload.put("verifiedByUid", jwtUid);
+        }
+    }
+
+    public static Set<String> extractProposerIdentities(Proposal proposal) {
+        Set<String> tokens = new LinkedHashSet<>();
+        if (proposal == null) return tokens;
+        addNormalized(tokens, proposal.proposedBy());
+        Map<String, Object> payload = proposal.payload();
+        if (payload != null) {
+            Object rawList = payload.get("_proposerIdentities");
+            if (rawList instanceof Collection<?> col) {
+                for (Object item : col) {
+                    if (item != null) addNormalized(tokens, String.valueOf(item));
+                }
+            }
+            for (String key : List.of("_proposerEmail", "_proposerUid",
+                    "proposedByEmail", "proposedByUid", "verifiedByEmail", "verifiedByUid")) {
+                Object v = payload.get(key);
+                if (v != null) addNormalized(tokens, String.valueOf(v));
+            }
+        }
+        return tokens;
+    }
+
+    public static Set<String> currentActorIdentityTokens(String explicitSubject) {
+        Set<String> tokens = new LinkedHashSet<>();
+        addNormalized(tokens, explicitSubject);
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth instanceof JwtAuthenticationToken jwt) {
+            var token = jwt.getToken();
+            addNormalized(tokens, token.getSubject());
+            addNormalized(tokens, token.getClaimAsString("email"));
+            addNormalized(tokens, token.getClaimAsString("preferred_username"));
+            addNormalized(tokens, token.getClaimAsString("uid"));
+        }
+        return tokens;
+    }
+
+    public static boolean identitiesOverlap(Set<String> a, Set<String> b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
+        for (String token : a) {
+            if (b.contains(token)) return true;
+        }
+        return false;
+    }
+
+    private static String currentJwtClaim(String claimName) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth instanceof JwtAuthenticationToken jwt) {
+            String value = jwt.getToken().getClaimAsString(claimName);
+            if (value != null && !value.isBlank()) {
+                return value.trim().toLowerCase(Locale.ROOT);
+            }
+        }
+        return null;
+    }
+
+    private static void addNormalized(Set<String> out, String value) {
+        if (value != null && !value.isBlank()) {
+            out.add(value.trim().toLowerCase(Locale.ROOT));
         }
     }
 }

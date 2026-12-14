@@ -26,6 +26,7 @@ class Merchants {
     private static final List<String> BUCKETS = List.of("pending", "available", "reserved");
     private static final Set<String> MOMO = Set.of("mtn", "telecel", "airteltigo");
 
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final JdbcClient db;
     private final MerchantAccess access;
     private final Ledger ledger;
@@ -47,9 +48,27 @@ class Merchants {
     @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-name-match-required:true}")
     private boolean destinationNameMatchRequired = true;
 
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-name-match-min-score:70}")
+    private int destinationNameMatchMinScore = 70;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-oob-ttl-minutes:15}")
+    private int destinationOobTtlMinutes = 15;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-oob-max-attempts:5}")
+    private int destinationOobMaxAttempts = 5;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-oob-max-resends:5}")
+    private int destinationOobMaxResends = 5;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-oob-resend-cooldown-seconds:30}")
+    private int destinationOobResendCooldownSeconds = 30;
+
     Merchants(JdbcClient db, MerchantAccess access, Ledger ledger, Audit audit, ApiKeys apiKeys, Webhooks webhooks,
               com.elepay.rails.NameVerifications verifications, tools.jackson.databind.ObjectMapper json,
-              com.elepay.outbox.Outbox outbox, com.elepay.security.DualControl dualControl, OobDelivery oobDelivery) {
+              com.elepay.outbox.Outbox outbox, com.elepay.security.DualControl dualControl, OobDelivery oobDelivery,
+              @org.springframework.beans.factory.annotation.Autowired(required = false)
+              org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.outbox = outbox;
         this.dualControl = dualControl;
         this.oobDelivery = oobDelivery;
@@ -165,6 +184,10 @@ class Merchants {
         }
         for (String bucket : BUCKETS) ledger.open("merchant", id, bucket, Ledger.GHS);
         audit.record(subject, "merchant.applied", "merchant:" + id, Map.of("kind", request.kind()));
+        // Every merchant is PEP-screened, whether its owner applied or a marketplace provisioned it.
+        if (events != null) {
+            events.publishEvent(new com.elepay.common.SubjectOnboarded("merchant", id, request.legalName()));
+        }
         return id;
     }
 
@@ -319,7 +342,10 @@ class Merchants {
     @Transactional
     public MemberView putMember(@PathVariable UUID id, @PathVariable String subject, @Valid @RequestBody Member request) {
         var a = access.require(id, MANAGE);
-        if (request.role().equals("owner") && !a.role().equals("owner")) throw ApiException.forbidden("Only an owner can add owners");
+        boolean callerCanManageOwner = "owner".equals(a.role()) || a.actor().isOpsAdmin();
+        if ("owner".equals(request.role()) && !callerCanManageOwner) {
+            throw ApiException.forbidden("Only an owner or platform admin can add owners");
+        }
         if ((request.role().equals("cashier") || request.role().equals("waiter")) == (request.branchId() == null)) {
             throw ApiException.badRequest("branch_required", "Cashiers and waiters need a branch; other roles cannot be branch-scoped");
         }
@@ -327,6 +353,26 @@ class Merchants {
             throw ApiException.badRequest("unknown_branch", "Branch not found");
         }
         if (subject.equals(a.actor().subject())) throw ApiException.badRequest("self_change", "You cannot change your own role");
+
+        db.sql("SELECT id FROM merchant WHERE id = :m FOR UPDATE")
+                .param("m", id).query(UUID.class).optional()
+                .orElseThrow(() -> ApiException.notFound("Merchant not found"));
+        String existingRole = db.sql("SELECT role FROM merchant_member WHERE merchant_id = :m AND subject = :s FOR UPDATE")
+                .param("m", id).param("s", subject)
+                .query(String.class).optional().orElse(null);
+        if ("owner".equals(existingRole)) {
+            if (!callerCanManageOwner) {
+                throw ApiException.forbidden("Only an owner or platform admin can modify an owner's role");
+            }
+            if (!"owner".equals(request.role())) {
+                Long ownerCount = db.sql("SELECT COUNT(*) FROM merchant_member WHERE merchant_id = :m AND role = 'owner'")
+                        .param("m", id).query(Long.class).single();
+                if (ownerCount != null && ownerCount <= 1) {
+                    throw ApiException.conflict("last_owner", "Cannot demote the last owner of a merchant");
+                }
+            }
+        }
+
         db.sql("""
                 INSERT INTO merchant_member (merchant_id, subject, role, branch_id) VALUES (:m, :s, :r, :b)
                 ON CONFLICT (merchant_id, subject) DO UPDATE SET role = EXCLUDED.role, branch_id = EXCLUDED.branch_id""")
@@ -341,8 +387,28 @@ class Merchants {
     public Map<String, String> removeMember(@PathVariable UUID id, @PathVariable String subject) {
         var a = access.require(id, MANAGE);
         if (subject.equals(a.actor().subject())) throw ApiException.badRequest("self_change", "You cannot remove yourself");
-        db.sql("DELETE FROM merchant_member WHERE merchant_id = :m AND subject = :s AND role <> 'owner'")
-                .param("m", id).param("s", subject).update();
+        db.sql("SELECT id FROM merchant WHERE id = :m FOR UPDATE")
+                .param("m", id).query(UUID.class).optional()
+                .orElseThrow(() -> ApiException.notFound("Merchant not found"));
+        String existingRole = db.sql("SELECT role FROM merchant_member WHERE merchant_id = :m AND subject = :s FOR UPDATE")
+                .param("m", id).param("s", subject)
+                .query(String.class).optional().orElse(null);
+        if ("owner".equals(existingRole)) {
+            boolean callerCanManageOwner = "owner".equals(a.role()) || a.actor().isOpsAdmin();
+            if (!callerCanManageOwner) {
+                throw ApiException.forbidden("Only an owner or platform admin can remove an owner");
+            }
+            Long ownerCount = db.sql("SELECT COUNT(*) FROM merchant_member WHERE merchant_id = :m AND role = 'owner'")
+                    .param("m", id).query(Long.class).single();
+            if (ownerCount != null && ownerCount <= 1) {
+                throw ApiException.conflict("last_owner", "Cannot remove the last owner of a merchant");
+            }
+            db.sql("DELETE FROM merchant_member WHERE merchant_id = :m AND subject = :s")
+                    .param("m", id).param("s", subject).update();
+        } else {
+            db.sql("DELETE FROM merchant_member WHERE merchant_id = :m AND subject = :s AND role <> 'owner'")
+                    .param("m", id).param("s", subject).update();
+        }
         audit.record(a.actor().subject(), "merchant.member_removed", "merchant:" + id, Map.of("member", subject));
         return Map.of("status", "removed");
     }
@@ -380,7 +446,7 @@ class Merchants {
         String legalName = db.sql("SELECT legal_name FROM merchant WHERE id = :id").param("id", id).query(String.class).single();
         int nameScore = NameMatch.score(legalName, check.name());
         boolean networkVerified = check.outcome() == com.elepay.rails.NameVerification.Outcome.VERIFIED;
-        boolean nameOk = !destinationNameMatchRequired || nameScore >= 70;
+        boolean nameOk = !destinationNameMatchRequired || nameScore >= destinationNameMatchMinScore;
         boolean verified = networkVerified && nameOk;
         UUID dest = UUID.randomUUID();
         // A client may only lengthen the hold. Zero or a shorter value cannot clear the server minimum.
@@ -393,7 +459,7 @@ class Merchants {
         String oobStatus = requireOob ? "pending_oob" : "confirmed";
         String oobToken = References.digits(6);
         String oobHash = com.elepay.common.Idempotency.sha256(oobToken);
-        java.time.OffsetDateTime oobExpires = requireOob ? java.time.OffsetDateTime.now().plusMinutes(15) : null;
+        java.time.OffsetDateTime oobExpires = requireOob ? java.time.OffsetDateTime.now().plusMinutes(destinationOobTtlMinutes) : null;
         if (requireOob) {
             String phone = access.contactPhone(id).orElse(null);
             String email = db.sql("SELECT contact_email FROM merchant WHERE id = :id").param("id", id)
@@ -453,7 +519,7 @@ class Merchants {
         String storedHash = (String) rowOpt.get()[0];
         int attempts = (Integer) rowOpt.get()[2];
         java.time.OffsetDateTime oobExpires = (java.time.OffsetDateTime) rowOpt.get()[3];
-        if (attempts >= 5) throw ApiException.forbidden("Out-of-band confirmation is locked");
+        if (attempts >= destinationOobMaxAttempts) throw ApiException.forbidden("Out-of-band confirmation is locked");
         if (request == null || request.token() == null || request.token().isBlank() || storedHash == null) {
             throw ApiException.badRequest("oob_token_required", "Enter the confirmation code sent to the merchant contact");
         }
@@ -518,16 +584,16 @@ class Merchants {
         if ("confirmed".equals(status)) {
             return Map.of("destinationId", destination, "oobVerificationStatus", "confirmed", "resent", false);
         }
-        if (attempts >= 5 || resendCount >= 5) {
+        if (attempts >= destinationOobMaxAttempts || resendCount >= destinationOobMaxResends) {
             throw ApiException.forbidden("Out-of-band confirmation is locked; remove and re-add the destination");
         }
         java.time.OffsetDateTime now = java.time.OffsetDateTime.now();
-        if (updatedAt != null && updatedAt.plusSeconds(30).isAfter(now)) {
-            throw ApiException.tooManyRequests("Please wait 30 seconds before requesting another confirmation code");
+        if (updatedAt != null && updatedAt.plusSeconds(destinationOobResendCooldownSeconds).isAfter(now)) {
+            throw ApiException.tooManyRequests("Please wait " + destinationOobResendCooldownSeconds + " seconds before requesting another confirmation code");
         }
         String oobToken = References.digits(6);
         String oobHash = com.elepay.common.Idempotency.sha256(oobToken);
-        java.time.OffsetDateTime oobExpires = now.plusMinutes(15);
+        java.time.OffsetDateTime oobExpires = now.plusMinutes(destinationOobTtlMinutes);
         String phone = access.contactPhone(id).orElse(null);
         String email = db.sql("SELECT contact_email FROM merchant WHERE id = :id").param("id", id)
                 .query(String.class).optional().orElse(null);
@@ -737,7 +803,10 @@ class Merchants {
     @GetMapping("/merchants/{id}/events")
     public List<Event> events(@PathVariable UUID id, @RequestParam(defaultValue = "0") long after,
                               @RequestParam(defaultValue = "100") int limit) {
-        access.require(id, VIEW);
+        var a = access.require(id, VIEW);
+        if (a.branchScoped()) {
+            throw ApiException.forbidden("Merchant-wide event recovery is not available to branch-scoped staff");
+        }
         return outbox.eventsFor(id, after, limit).stream().map(e -> new Event(e.id(), e.sequence(), e.type(),
                 e.aggregateId(), e.createdAt(), json.readTree(e.payload()))).toList();
     }

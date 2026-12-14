@@ -33,14 +33,29 @@ public class FinancialTxRetry {
     private static final long MAX_DELAY_MS = 250L;
 
     private final TransactionTemplate requiresNewTx;
+    private final int defaultMaxAttempts;
+    private final long baseDelayMs;
+    private final long maxDelayMs;
 
     public FinancialTxRetry(PlatformTransactionManager transactionManager) {
+        this(transactionManager, DEFAULT_MAX_ATTEMPTS, BASE_DELAY_MS, MAX_DELAY_MS);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public FinancialTxRetry(
+            PlatformTransactionManager transactionManager,
+            @org.springframework.beans.factory.annotation.Value("${elepay.tx-retry.max-attempts:4}") int defaultMaxAttempts,
+            @org.springframework.beans.factory.annotation.Value("${elepay.tx-retry.base-delay-ms:15}") long baseDelayMs,
+            @org.springframework.beans.factory.annotation.Value("${elepay.tx-retry.max-delay-ms:250}") long maxDelayMs) {
         this.requiresNewTx = new TransactionTemplate(transactionManager);
         this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.defaultMaxAttempts = Math.max(1, defaultMaxAttempts);
+        this.baseDelayMs = Math.max(1L, baseDelayMs);
+        this.maxDelayMs = Math.max(this.baseDelayMs, maxDelayMs);
     }
 
     public <T> T execute(Supplier<T> work) {
-        return execute(DEFAULT_MAX_ATTEMPTS, work);
+        return execute(defaultMaxAttempts, work);
     }
 
     public <T> T execute(int maxAttempts, Supplier<T> work) {
@@ -84,8 +99,8 @@ public class FinancialTxRetry {
         return false;
     }
 
-    private static long computeJitteredBackoffMs(int attempt) {
-        long ceiling = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * (1L << Math.min(attempt - 1, 6)));
+    private long computeJitteredBackoffMs(int attempt) {
+        long ceiling = Math.min(maxDelayMs, baseDelayMs * (1L << Math.min(attempt - 1, 6)));
         return ThreadLocalRandom.current().nextLong(1L, Math.max(2L, ceiling + 1L));
     }
 

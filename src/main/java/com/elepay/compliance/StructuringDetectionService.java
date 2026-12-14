@@ -64,6 +64,12 @@ public class StructuringDetectionService {
     }
 
     public StructuringAlert evaluateCustomerTransactions(UUID customerId, List<TransactionRecord> transactions) {
+        return evaluateCustomerTransactions(customerId, transactions, "customer");
+    }
+
+    /** As above for a subject type; at most one open structuring case per subject per rolling window. */
+    public StructuringAlert evaluateCustomerTransactions(UUID customerId, List<TransactionRecord> transactions,
+                                                         String subjectType) {
         Objects.requireNonNull(customerId, "customerId cannot be null");
         if (transactions == null || transactions.size() < minTxnCount) {
             return null;
@@ -112,8 +118,17 @@ public class StructuringDetectionService {
         if (patternAggregateExceeded) confidence += 0.25;
         confidence = Math.min(1.0, confidence);
 
+        if (db != null) {
+            boolean open = db.sql("""
+                    SELECT EXISTS (SELECT 1 FROM compliance_case
+                                   WHERE customer_id = ? AND case_type = 'STRUCTURING'
+                                     AND status IN ('OPEN', 'INVESTIGATING')
+                                     AND created_at > ?)""")
+                    .params(customerId, java.sql.Timestamp.from(windowStart)).query(Boolean.class).single();
+            if (open) return null;
+        }
         UUID caseId = UUID.randomUUID();
-        String caseNumber = "STRUC-" + System.currentTimeMillis() % 1_000_000;
+        String caseNumber = CaseNumbers.next(db, "STRUC");
         StructuringAlert alert = new StructuringAlert(
                 caseId,
                 caseNumber,
@@ -127,17 +142,19 @@ public class StructuringDetectionService {
         );
 
         if (db != null) {
-            try {
+            // No catch: a structuring case that was not stored must not look as if it was.
+            {
                 String evidence = String.format("{\"threshold\":%d,\"total\":%d,\"txnCount\":%d,\"txns\":%s}",
                         reportingThresholdPesewas, totalPesewas, windowTxns.size(), matchedTxnIds.toString());
                 db.sql("""
                     INSERT INTO compliance_case
-                    (id, case_number, case_type, customer_id, priority, priority_score, exposure_amount_pesewas, confidence_score, triggered_rule, status, evidence_payload, created_at, updated_at)
-                    VALUES (?, ?, 'STRUCTURING', ?, 'HIGH', 75.0, ?, ?, 'SMURFING_ROLLING_WINDOW', 'OPEN', ?, now(), now())
+                    (id, case_number, case_type, customer_id, subject_type, priority, priority_score, exposure_amount_pesewas, confidence_score, triggered_rule, status, evidence_payload, created_at, updated_at)
+                    VALUES (?, ?, 'STRUCTURING', ?, ?, 'HIGH', 75.0, ?, ?, 'SMURFING_ROLLING_WINDOW', 'OPEN', ?, now(), now())
                     """)
-                    .params(caseId, caseNumber, customerId, totalPesewas, confidence, evidence)
+                    .params(caseId, caseNumber, customerId, subjectType == null ? "customer" : subjectType,
+                            totalPesewas, confidence, evidence)
                     .update();
-            } catch (Exception ignored) {}
+            }
         }
 
         return alert;

@@ -14,6 +14,7 @@ import {
   colors,
   ElepayClient,
   formatMoney,
+  getMobileConfig,
   MerchantView,
   createAttemptKeys,
   parseMoney,
@@ -238,7 +239,7 @@ export function WithdrawScreen({ client, merchant }: Props) {
           </View>
         )}
 
-        <Text style={styles.label}>Amount (GH₵)</Text>
+        <Text style={styles.label}>Amount ({getMobileConfig().currencySymbol.trim()})</Text>
         <TextInput
           style={styles.amountInput}
           keyboardType="decimal-pad"

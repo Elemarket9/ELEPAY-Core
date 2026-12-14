@@ -50,6 +50,11 @@ class FxAdvancedIT extends PostgresTestBase {
     @DisplayName("059: Rate sourcing and blending filters statistical outliers and synthesizes mid-market rate")
     void testRateSourcingAndBlending() {
         db.sql("DELETE FROM fx_rate_source WHERE source_currency = 'GHS' AND destination_currency = 'USD'").update();
+        // Duplicate provider observations must count as a single independent source.
+        api.call("POST", "/v1/ops/fx/rates/sources", ops, null, Map.of(
+                "source", " BLOOMBERG ", "sourceCurrency", "GHS", "destinationCurrency", "USD",
+                "bidRate", 0.0638, "askRate", 0.0642, "weight", 1.0));
+
         // Ingest rate sources: 2 normal + 1 outlier
         api.call("POST", "/v1/ops/fx/rates/sources", ops, null, Map.of(
                 "source", "bloomberg", "sourceCurrency", "GHS", "destinationCurrency", "USD",
@@ -70,6 +75,14 @@ class FxAdvancedIT extends PostgresTestBase {
         JsonNode body = syn.body();
         assertThat(body.get("sourcesCount").asInt()).isEqualTo(2);
         assertThat(body.get("outliersCount").asInt()).isEqualTo(1);
+        OffsetDateTime sourceExpiry = db.sql("""
+                SELECT min(captured_at) + interval '15 minutes'
+                FROM fx_rate_source WHERE source_currency = 'GHS' AND destination_currency = 'USD'
+                  AND status = 'active'
+                  AND source IN ('bloomberg', 'refinitiv')
+                """).query(OffsetDateTime.class).single();
+        assertThat(OffsetDateTime.parse(body.get("validUntil").asString()).toInstant())
+                .isBeforeOrEqualTo(sourceExpiry.toInstant());
         assertThat(body.get("midRate").decimalValue()).isBetween(new BigDecimal("0.0639"), new BigDecimal("0.0641"));
 
         // Retrieve latest rate via customer API
@@ -97,6 +110,19 @@ class FxAdvancedIT extends PostgresTestBase {
         assertThat(p.get("marginBps").asInt()).isEqualTo(50);
         assertThat(p.get("fixedFee").asLong()).isEqualTo(50);
         assertThat(p.get("destinationAmount").asLong()).isGreaterThan(0);
+
+        try {
+            db.sql("UPDATE fx_margin_tier SET fixed_fee = 0 WHERE id = :id")
+                    .param("id", tierId).update();
+            var free = api.call("POST", "/v1/fx/pricing", token, null, Map.of(
+                    "corridor", CORRIDOR, "customerTier", "standard", "sourceAmount", 200_000,
+                    "baseRate", 0.0640));
+            assertThat(free.status()).isEqualTo(200);
+            assertThat(free.body().get("fixedFee").asLong()).isZero();
+        } finally {
+            db.sql("UPDATE fx_margin_tier SET fixed_fee = 50 WHERE id = :id")
+                    .param("id", tierId).update();
+        }
     }
 
     @Test

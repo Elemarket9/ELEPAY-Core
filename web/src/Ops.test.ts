@@ -60,6 +60,9 @@ const MAKER_CHECKER_ACTION_TYPES = [
   "DESTINATION_OPS_VERIFY",
   "VELOCITY_CEILING_CHANGE",
   "PHONE_CHANGE",
+  "REVENUE_SWEEP",
+  "OPERATING_ACCOUNT_REGISTER",
+  "KYC_TIER_CHANGE",
 ] as const;
 
 describe("Ops.tsx permissions and labels", () => {
@@ -104,18 +107,20 @@ describe("Ops.tsx permissions and labels", () => {
         "Reconciliation",
         "Exceptions",
         "System Health",
+        "Security",
       ]);
       expect(tabs).not.toContain("Kill Switches");
       expect(tabs).not.toContain("Onboarding");
     });
 
-    it("grants Maker-Checker, Kill Switches, and Onboarding to risk_compliance without Custodian Trust or Reconciliation", () => {
+    it("grants Maker-Checker, Kill Switches, Customer KYC, and Onboarding to risk_compliance without Custodian Trust or Reconciliation", () => {
       const tabs = visibleTabsFor(ROLE_PERMISSIONS.risk_compliance);
       expect(tabs).toEqual([
         "Overview",
         "Merchant Controls",
         "Maker-Checker",
         "Kill Switches",
+        "Customer KYC",
         "Onboarding",
         "Disputes",
         "Exceptions",
@@ -125,18 +130,20 @@ describe("Ops.tsx permissions and labels", () => {
       expect(tabs).not.toContain("Reconciliation");
     });
 
-    it("grants all 10 tabs to ops_admin and ops", () => {
+    it("grants all 12 tabs to ops_admin and ops", () => {
       const expectedAll = [
         "Overview",
         "Merchant Controls",
         "Maker-Checker",
         "Kill Switches",
+        "Customer KYC",
         "Custodian Trust",
         "Onboarding",
         "Disputes",
         "Reconciliation",
         "Exceptions",
         "System Health",
+        "Security",
       ];
       expect(visibleTabsFor(ROLE_PERMISSIONS.ops_admin)).toEqual(expectedAll);
       expect(visibleTabsFor(ROLE_PERMISSIONS.ops)).toEqual(expectedAll);
@@ -144,7 +151,7 @@ describe("Ops.tsx permissions and labels", () => {
   });
 
   describe("ACTION_LABELS", () => {
-    it("covers all 13 MakerCheckerService.ACTION_TYPES with non-empty human-readable labels", () => {
+    it("covers all MakerCheckerService.ACTION_TYPES with non-empty human-readable labels", () => {
       for (const actionType of MAKER_CHECKER_ACTION_TYPES) {
         const label = ACTION_LABELS[actionType];
         expect(typeof label).toBe("string");

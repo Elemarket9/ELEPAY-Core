@@ -116,4 +116,30 @@ class RiskAlgorithmsUnitTest {
         long expectedLoss = Math.round(simulatedP * exposure);
         assertEquals(10_150L, expectedLoss, "Expected loss should be P * exposure");
     }
+
+    @Test
+    @DisplayName("CRD-3: Geo-velocity accuracyRadiusMeters is capped to prevent impossible-travel bypass")
+    void testAccuracyRadiusCapped() {
+        assertEquals(0.0, GeoVelocityService.clampAccuracyMeters(null));
+        assertEquals(0.0, GeoVelocityService.clampAccuracyMeters(-500.0));
+        assertEquals(0.0, GeoVelocityService.clampAccuracyMeters(Double.NaN));
+        assertEquals(0.0, GeoVelocityService.clampAccuracyMeters(Double.POSITIVE_INFINITY));
+        assertEquals(250.0, GeoVelocityService.clampAccuracyMeters(250.0));
+        assertEquals(GeoVelocityService.DEFAULT_MAX_ACCURACY_RADIUS_METERS,
+                GeoVelocityService.clampAccuracyMeters(20_000_000.0));
+        assertEquals(10_000.0, GeoVelocityService.clampAccuracyMeters(20_000_000.0, 10_000.0));
+    }
+
+    @Test
+    @DisplayName("CRD-5: Assistive tech flag does not bypass superhuman bot cadence detection")
+    void testBotTelemetryNotBypassedByAssistiveFlag() {
+        var biometricsService = new BehavioralBiometricsService(null);
+        var botWithAssistiveFlag = new BehavioralBiometricsService.BiometricTelemetry(
+                "usr_bot", "sess_bypass", 10.0, 1.0, 0.0, 9000.0, 0.0, 1.0, true
+        );
+        var result = biometricsService.evaluateTelemetry(botWithAssistiveFlag);
+        assertTrue(result.isBotCadence(), "Superhuman bot cadence must still be detected even when assistive flag is true");
+        assertEquals(RiskDecision.REJECT, result.decision());
+        assertTrue(result.biometricAnomalyScore() >= 70);
+    }
 }

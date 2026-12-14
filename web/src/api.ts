@@ -1,4 +1,5 @@
 import { getToken } from "./auth";
+import { config, resolveApiUrl } from "./config";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -10,11 +11,16 @@ export function newKey(): string {
   return crypto.randomUUID();
 }
 
+export const DEFAULT_TIMEOUT_MS = config.apiTimeoutMs;
+
 export interface CallOptions {
   method?: string;
   body?: unknown;
   idempotencyKey?: string;
   anonymous?: boolean;
+  /** Keep the current user's session tokens on HTTP 401 (e.g. secondary PIN checks like cashier auth). */
+  preserveAuthOn401?: boolean;
+  timeoutMs?: number;
 }
 
 export async function api<T>(path: string, options: CallOptions = {}): Promise<T> {
@@ -25,11 +31,25 @@ export async function api<T>(path: string, options: CallOptions = {}): Promise<T
     const token = await getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
   }
-  const response = await fetch(path, {
-    method: options.method ?? (options.body === undefined ? "GET" : "POST"),
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const controller = typeof AbortController !== "undefined" && timeoutMs > 0 ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let response: Response;
+  try {
+    response = await fetch(resolveApiUrl(path), {
+      method: options.method ?? (options.body === undefined ? "GET" : "POST"),
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+  } catch (e) {
+    if (controller?.signal.aborted) {
+      throw new ApiError(408, "request_timeout", "Request timed out. Please check status before retrying.");
+    }
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   const text = await response.text();
   let data: { code?: string; detail?: string; message?: string } | null = null;
   if (text) {
@@ -40,7 +60,7 @@ export async function api<T>(path: string, options: CallOptions = {}): Promise<T
     }
   }
   if (!response.ok) {
-    if (response.status === 401 && !options.anonymous) {
+    if (response.status === 401 && !options.anonymous && !options.preserveAuthOn401) {
       try {
         sessionStorage.removeItem("elepay.nativeToken");
         sessionStorage.removeItem("elepay.authUser");

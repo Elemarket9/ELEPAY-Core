@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
+import { config } from "../config";
 import { formatMoney, parseMoney } from "../money";
 import { isFeatureNotEnabled, PosCashier, PosShift, PosTerminal } from "./posHelpers";
 
@@ -24,6 +25,17 @@ export function PosTerminalBar({
   onSelectCashier,
   onModuleDisabled,
 }: PosTerminalBarProps) {
+  const [branches, setBranches] = useState<{ id: string; name: string; active: boolean }[]>([]);
+  const [terminalBranch, setTerminalBranch] = useState("");
+  useEffect(() => {
+    let active = true;
+    setTerminalBranch("");
+    api<{ id: string; name: string; active: boolean }[]>(`/v1/merchants/${merchantId}/branches`)
+      .then(all => { if (active) setBranches(all.filter(branch => branch.active)); })
+      .catch(() => { if (active) setBranches([]); });
+    return () => { active = false; };
+  }, [merchantId]);
+
   const [terminals, setTerminals] = useState<PosTerminal[]>([]);
   const [shift, setShift] = useState<PosShift | null>(null);
   const [cashierBadge, setCashierBadge] = useState("");
@@ -106,7 +118,7 @@ export function PosTerminalBar({
       const created = await api<PosTerminal>("/v1/pos/terminals/register", {
         body: {
           merchantId,
-          branchId: null,
+          branchId: terminalBranch || null,
           serialNumber: serialNumber.trim(),
           model: model.trim() || "ELEPAY-T1",
           city: city.trim() || "Accra",
@@ -116,7 +128,7 @@ export function PosTerminalBar({
           location: null,
           latitude: null,
           longitude: null,
-          connectionType: "WIFI",
+          connectionType: "NETWORK",
           manufacturer: "ELEPAY",
           manufactureYear: 2026,
           deviceName: deviceName.trim() || serialNumber.trim(),
@@ -207,6 +219,7 @@ export function PosTerminalBar({
     setBusy(true);
     try {
       const cashier = await api<PosCashier>("/v1/pos/cashiers/auth", {
+        preserveAuthOn401: true,
         body: {
           merchantId,
           badgeNumber: cashierBadge.trim(),
@@ -389,6 +402,12 @@ export function PosTerminalBar({
             <label>Model<input value={model} onChange={(e) => setModel(e.target.value)} required /></label>
             <label>Device Name<input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} placeholder="Front Counter 1" /></label>
             <label>City<input value={city} onChange={(e) => setCity(e.target.value)} /></label>
+            {branches.length > 0 && <label>Register branch
+              <select value={terminalBranch} onChange={e => setTerminalBranch(e.target.value)}>
+                <option value="">No branch (counter only)</option>
+                {branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              </select>
+            </label>}
           </div>
           <button type="submit" disabled={busy}>{busy ? "Registering…" : "Register Terminal"}</button>
         </form>
@@ -432,9 +451,9 @@ export function PosTerminalBar({
         <form onSubmit={shift ? closeShift : openShift} className="pos-drawer">
           <div className="grid-2">
             {shift ? (
-              <label>Closing Cash Count (GH₵)<input className="mono" inputMode="decimal" value={closingCash} onChange={(e) => setClosingCash(e.target.value)} required /></label>
+              <label>Closing Cash Count ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={closingCash} onChange={(e) => setClosingCash(e.target.value)} required /></label>
             ) : (
-              <label>Opening Float (GH₵)<input className="mono" inputMode="decimal" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} required /></label>
+              <label>Opening Float ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} required /></label>
             )}
             <label>Notes<input value={shiftNotes} onChange={(e) => setShiftNotes(e.target.value)} placeholder="Optional shift notes" /></label>
           </div>

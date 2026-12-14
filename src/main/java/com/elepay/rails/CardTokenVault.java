@@ -192,9 +192,18 @@ public class CardTokenVault {
         String maskedPan = maskPan(cleanPan);
         String fingerprint = fingerprint(cleanPan);
 
-        // Check if card is already tokenized for this customer
-        if (input.customerId() != null) {
-            Optional<TokenizedCard> existing = findByFingerprint(input.customerId(), fingerprint);
+        // Serialize concurrent tokenization for the same owner + card fingerprint within this transaction
+        String dedupeOwner = input.customerId() != null
+                ? "cust:" + input.customerId()
+                : (input.ownerSubject() != null && !input.ownerSubject().isBlank() ? "owner:" + input.ownerSubject() : null);
+        if (dedupeOwner != null) {
+            db.sql("SELECT pg_advisory_xact_lock(hashtext(:lockKey))")
+                    .param("lockKey", "card_token:" + dedupeOwner + ":" + fingerprint)
+                    .query(Object.class)
+                    .list();
+            Optional<TokenizedCard> existing = input.customerId() != null
+                    ? findByFingerprint(input.customerId(), fingerprint)
+                    : findByOwnerFingerprint(input.ownerSubject(), fingerprint);
             if (existing.isPresent() && "active".equals(existing.get().status())) {
                 return existing.get();
             }
@@ -236,8 +245,16 @@ public class CardTokenVault {
     }
 
     public Optional<TokenizedCard> findByFingerprint(UUID customerId, String fingerprint) {
-        return db.sql("SELECT * FROM card_token WHERE customer_id = :c AND fingerprint = :fp AND status = 'active'")
+        return db.sql("SELECT * FROM card_token WHERE customer_id = :c AND fingerprint = :fp AND status = 'active' ORDER BY created_at ASC LIMIT 1")
                 .param("c", customerId)
+                .param("fp", fingerprint)
+                .query(this::mapRecord)
+                .optional();
+    }
+
+    public Optional<TokenizedCard> findByOwnerFingerprint(String ownerSubject, String fingerprint) {
+        return db.sql("SELECT * FROM card_token WHERE owner_subject = :owner AND fingerprint = :fp AND status = 'active' ORDER BY created_at ASC LIMIT 1")
+                .param("owner", ownerSubject)
                 .param("fp", fingerprint)
                 .query(this::mapRecord)
                 .optional();

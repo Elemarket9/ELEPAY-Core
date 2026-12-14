@@ -117,6 +117,28 @@ public class AccountingAndInvoicingTest extends PostgresTestBase {
     }
 
     @Test
+    void accumulatedDepreciationReducesAssets() {
+        UUID merchantId = UUID.randomUUID();
+        glService.initializeStandardChartOfAccounts(merchantId);
+        var asset = glService.getAccountByCode(merchantId, "1510").orElseThrow();
+        var equity = glService.getAccountByCode(merchantId, "3010").orElseThrow();
+        var contra = glService.getAccountByCode(merchantId, "1520").orElseThrow();
+        var expense = glService.getAccountByCode(merchantId, "6010").orElseThrow();
+        LocalDate date = LocalDate.now();
+        glService.postJournalEntry(new MerchantGeneralLedgerService.PostJournalEntryCommand(
+                merchantId, "ASSET-1", date, "Acquisition", "MANUAL", null, "GHS",
+                List.of(new MerchantGeneralLedgerService.JournalLineCommand(asset.id(), 100_000, 0, "Asset"),
+                        new MerchantGeneralLedgerService.JournalLineCommand(equity.id(), 0, 100_000, "Capital"))));
+        glService.postJournalEntry(new MerchantGeneralLedgerService.PostJournalEntryCommand(
+                merchantId, "DEP-1", date, "Depreciation", "MANUAL", null, "GHS",
+                List.of(new MerchantGeneralLedgerService.JournalLineCommand(expense.id(), 20_000, 0, "Expense"),
+                        new MerchantGeneralLedgerService.JournalLineCommand(contra.id(), 0, 20_000, "Contra asset"))));
+        var report = glService.generateBalanceSheet(merchantId, date);
+        assertThat(report.totalAssetsPesewas()).isEqualTo(80_000);
+        assertThat(report.isBalanced()).isTrue();
+    }
+
+    @Test
     @DisplayName("Domain 5: Complete Invoicing, Quote Conversion, Payment Links, and AR Aging")
     void testInvoicingQuoteAndArAging() {
         UUID merchantId = UUID.randomUUID();

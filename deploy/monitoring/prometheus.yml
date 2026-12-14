@@ -7,4 +7,5 @@ scrape_configs:
     metrics_path: '/actuator/prometheus'
     scrape_interval: 5s
     static_configs:
-      - targets: ['elepay:9090', 'elepay:8080', 'host.docker.internal:8080']
+      # Scrape the dedicated management port only (production never exposes /actuator/prometheus on :8080).
+      - targets: ['elepay:9090']

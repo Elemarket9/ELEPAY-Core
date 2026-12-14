@@ -26,6 +26,17 @@ public class PosCheckoutGateway {
     private final JdbcClient db;
     private final ApplicationEventPublisher events;
     private final String publicBaseUrl;
+    private int posExpiryMinutes = 30;
+    private int posGhqrExpiryMinutes = 15;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPosExpiry(
+            @Value("${elepay.checkout.pos-expiry-minutes:30}") int posExpiryMinutes,
+            @Value("${elepay.checkout.pos-ghqr-expiry-minutes:15}") int posGhqrExpiryMinutes
+    ) {
+        if (posExpiryMinutes > 0) this.posExpiryMinutes = posExpiryMinutes;
+        if (posGhqrExpiryMinutes > 0) this.posGhqrExpiryMinutes = posGhqrExpiryMinutes;
+    }
 
     PosCheckoutGateway(CheckoutService checkouts,
                        RailTransactions rails,
@@ -59,7 +70,7 @@ public class PosCheckoutGateway {
         String orderRef = (splitKey == null || splitKey.isBlank()) ? "pos:" + linkId : "pos:" + linkId + ":" + splitKey;
         return checkouts.create(merchant, branch, null,
                 List.of(new CheckoutService.AllocationRequest(merchant, "sale", amount, "POS payment")),
-                "POS payment", 30, actor, orderRef).reference();
+                "POS payment", posExpiryMinutes, actor, orderRef).reference();
     }
 
     public RailStartResult startAndSubmitRail(String reference, String method, String msisdn, String network, String email) {
@@ -75,17 +86,15 @@ public class PosCheckoutGateway {
                 status.railStatus(), status.redirectUrl(), status.message());
     }
 
+    /**
+     * Records the GhQR the rail generated for a POS checkout. The customer scans that code, so the GhIPSS
+     * payment carries the checkout's rail reference and completes the checkout (gap Q-4).
+     */
     @Transactional
-    public GhQrResult createGhQrIntent(UUID merchantId, String terminalId, long amountPesewas, String merchantName) {
-        var intent = ghQrDynamicService.createDynamicIntent(
-                merchantId,
-                terminalId != null ? terminalId : "POS",
-                amountPesewas,
-                "GHS",
-                merchantName,
-                "Accra",
-                Duration.ofMinutes(15)
-        );
+    public GhQrResult recordGhQrIntent(UUID merchantId, String terminalId, long amountPesewas, String checkoutReference,
+                                       String railPayload) {
+        var intent = ghQrDynamicService.recordRailIntent(merchantId, terminalId != null ? terminalId : "POS",
+                amountPesewas, checkoutReference, railPayload, Duration.ofMinutes(posGhqrExpiryMinutes));
         return new GhQrResult(intent.qrReference(), intent.payloadText());
     }
 
@@ -108,6 +117,7 @@ public class PosCheckoutGateway {
         }
         CheckoutService.Checkout c = checkouts.load(refOpt.get(), false);
         if ("paid".equals(c.status()) && c.journalTx() != null) {
+            ghQrDynamicService.settle(c.reference(), c.journalTx().toString());
             events.publishEvent(new CheckoutPaidEvent(
                     c.reference(), c.collectorId(), c.branchId(), c.paymentMethod(), c.subtotal(), c.journalTx()));
         }
@@ -130,6 +140,12 @@ public class PosCheckoutGateway {
     @Transactional(propagation = Propagation.MANDATORY)
     public void cancel(UUID merchant, UUID branch, String ref, String actor) {
         checkouts.cancel(merchant, branch, ref, actor);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refund(com.elepay.merchant.MerchantAccess.Access access, String checkoutRef, long amountPesewas,
+                       String reason, String idempotencyKey) {
+        checkouts.refund(access, checkoutRef, 1, amountPesewas, reason, idempotencyKey);
     }
 
     public String payUrl(String reference) { return publicBaseUrl + "/pay/" + reference; }

@@ -85,7 +85,7 @@ public class EnterpriseTreasuryService {
         String ref = reference != null ? reference : "DEP-" + UUID.randomUUID();
 
         setupEnterpriseTreasury(enterpriseId, cur);
-        EnterpriseTreasuryAccount prefundingAcc = getTreasuryAccount(enterpriseId, TreasuryAccountType.PREFUNDING, cur);
+        EnterpriseTreasuryAccount prefundingAcc = getTreasuryAccountForUpdate(enterpriseId, TreasuryAccountType.PREFUNDING, cur);
 
         // Double-entry posting: Debit clearing / source of funds, Credit enterprise prefunding holding
         String sourceClearing = ledger.openSystem("system:clearing:prefunding:" + cur, "clearing", cur, true);
@@ -101,6 +101,11 @@ public class EnterpriseTreasuryService {
                 )
         ).describedAs("Enterprise prefunding deposit: " + description));
 
+        if (posted.replay()) {
+            return findPrefundingEntryByTx(enterpriseId, posted.transactionId(), prefundingAcc.id(), ref,
+                    PrefundingEntryType.DEPOSIT, amountPesewas, prefundingAcc.balancePesewas(), cur, description);
+        }
+
         // Update database balance atomically
         db.sql("""
                 UPDATE enterprise_treasury_account
@@ -111,7 +116,7 @@ public class EnterpriseTreasuryService {
                 .param("id", prefundingAcc.id())
                 .update();
 
-        long balanceAfter = prefundingAcc.balancePesewas() + amountPesewas;
+        long balanceAfter = Math.addExact(prefundingAcc.balancePesewas(), amountPesewas);
 
         // Record in append-only prefunding ledger
         UUID entryId = UUID.randomUUID();
@@ -157,7 +162,7 @@ public class EnterpriseTreasuryService {
         String cur = currency != null ? currency.toUpperCase(Locale.ROOT) : GHS;
         setupEnterpriseTreasury(enterpriseId, cur);
 
-        EnterpriseTreasuryAccount recvAcc = getTreasuryAccount(enterpriseId, TreasuryAccountType.EXTERNAL_RECEIVABLES, cur);
+        EnterpriseTreasuryAccount recvAcc = getTreasuryAccountForUpdate(enterpriseId, TreasuryAccountType.EXTERNAL_RECEIVABLES, cur);
 
         db.sql("""
                 UPDATE enterprise_treasury_account
@@ -168,7 +173,7 @@ public class EnterpriseTreasuryService {
                 .param("id", recvAcc.id())
                 .update();
 
-        long balanceAfter = recvAcc.balancePesewas() + amountPesewas;
+        long balanceAfter = Math.addExact(recvAcc.balancePesewas(), amountPesewas);
         String ref = "RCV-" + orderReference;
         UUID entryId = UUID.randomUUID();
 
@@ -200,14 +205,44 @@ public class EnterpriseTreasuryService {
     }
 
     /**
-     * Marks an external receivable as settled when the partner reconciles and transfers funds.
+     * Marks an external receivable as settled when the partner reconciles and transfers funds,
+     * posting a balanced double-entry journal entry to keep {@code enterprise_treasury_account}
+     * synchronized with the authoritative {@link Ledger}.
      */
     @Transactional
     public PrefundingLedgerEntry settleReceivable(UUID enterpriseId, String orderReference,
                                                   long amountPesewas, String currency) {
+        if (amountPesewas <= 0) {
+            throw ApiException.badRequest("invalid_amount", "Settlement amount must be positive");
+        }
         String cur = currency != null ? currency.toUpperCase(Locale.ROOT) : GHS;
-        EnterpriseTreasuryAccount recvAcc = getTreasuryAccount(enterpriseId, TreasuryAccountType.EXTERNAL_RECEIVABLES, cur);
-        EnterpriseTreasuryAccount settleAcc = getTreasuryAccount(enterpriseId, TreasuryAccountType.SAFEGUARDED_SETTLEMENT, cur);
+        setupEnterpriseTreasury(enterpriseId, cur);
+
+        EnterpriseTreasuryAccount recvAcc = getTreasuryAccountForUpdate(enterpriseId, TreasuryAccountType.EXTERNAL_RECEIVABLES, cur);
+        EnterpriseTreasuryAccount settleAcc = getTreasuryAccountForUpdate(enterpriseId, TreasuryAccountType.SAFEGUARDED_SETTLEMENT, cur);
+        if (recvAcc.balancePesewas() < amountPesewas) {
+            throw ApiException.conflict("receivable_exceeded",
+                    "Settlement amount (" + amountPesewas + ") exceeds outstanding receivable (" + recvAcc.balancePesewas() + ")");
+        }
+
+        String ref = "STL-" + orderReference;
+        String receivablesClearing = ledger.openSystem("system:receivables:" + enterpriseId + ":" + cur, "clearing", cur, true);
+        String enterpriseAvailable = ledger.open("enterprise", enterpriseId, "available", cur);
+        var posted = ledger.post(Posting.of(
+                "treasury:receivable-settle",
+                ref,
+                "receivable:settled",
+                List.of(
+                        Leg.debit(receivablesClearing, amountPesewas),
+                        Leg.credit(enterpriseAvailable, amountPesewas)
+                )
+        ).describedAs("Receivable settled for order " + orderReference));
+
+        if (posted.replay()) {
+            return findPrefundingEntryByTx(enterpriseId, posted.transactionId(), recvAcc.id(), ref,
+                    PrefundingEntryType.RECEIVABLE_SETTLED, amountPesewas, recvAcc.balancePesewas(), cur,
+                    "Receivable settled for order " + orderReference);
+        }
 
         db.sql("""
                 UPDATE enterprise_treasury_account
@@ -228,16 +263,15 @@ public class EnterpriseTreasuryService {
                 .update();
 
         long balanceAfter = recvAcc.balancePesewas() - amountPesewas;
-        String ref = "STL-" + orderReference;
         UUID entryId = UUID.randomUUID();
 
         db.sql("""
                 INSERT INTO enterprise_prefunding_ledger (
                     id, enterprise_id, treasury_account_id, transaction_reference,
-                    entry_type, amount_pesewas, balance_after_pesewas, currency, description
+                    entry_type, amount_pesewas, balance_after_pesewas, currency, ledger_tx_id, description
                 ) VALUES (
                     :id, :enterpriseId, :accId, :ref,
-                    :entryType, :amt, :balanceAfter, :currency, :desc
+                    :entryType, :amt, :balanceAfter, :currency, :txId, :desc
                 )
                 """)
                 .param("id", entryId)
@@ -248,13 +282,14 @@ public class EnterpriseTreasuryService {
                 .param("amt", amountPesewas)
                 .param("balanceAfter", balanceAfter)
                 .param("currency", cur)
+                .param("txId", posted.transactionId())
                 .param("desc", "Receivable settled for order " + orderReference)
                 .update();
 
         return new PrefundingLedgerEntry(
                 entryId, enterpriseId, recvAcc.id(), ref,
                 PrefundingEntryType.RECEIVABLE_SETTLED, amountPesewas, balanceAfter, cur,
-                null, "Receivable settled for order " + orderReference, OffsetDateTime.now()
+                posted.transactionId(), "Receivable settled for order " + orderReference, OffsetDateTime.now()
         );
     }
 
@@ -269,10 +304,10 @@ public class EnterpriseTreasuryService {
         String cur = currency != null ? currency.toUpperCase(Locale.ROOT) : GHS;
         setupEnterpriseTreasury(enterpriseId, cur);
 
-        EnterpriseTreasuryAccount prefunding = getTreasuryAccount(enterpriseId, TreasuryAccountType.PREFUNDING, cur);
-        EnterpriseTreasuryAccount safeguarded = getTreasuryAccount(enterpriseId, TreasuryAccountType.SAFEGUARDED_SETTLEMENT, cur);
+        EnterpriseTreasuryAccount prefunding = getTreasuryAccountForUpdate(enterpriseId, TreasuryAccountType.PREFUNDING, cur);
+        EnterpriseTreasuryAccount safeguarded = getTreasuryAccountForUpdate(enterpriseId, TreasuryAccountType.SAFEGUARDED_SETTLEMENT, cur);
 
-        long availableFunding = prefunding.availablePesewas() + safeguarded.availablePesewas();
+        long availableFunding = Math.addExact(prefunding.availablePesewas(), safeguarded.availablePesewas());
 
         if (availableFunding < requiredPesewas) {
             long shortfall = requiredPesewas - availableFunding;
@@ -304,7 +339,8 @@ public class EnterpriseTreasuryService {
                     shortfall,
                     shortfallId
             );
-        } else if (availableFunding < (requiredPesewas * 12) / 10) { // < 120% buffer
+        } else if (java.math.BigInteger.valueOf(availableFunding).compareTo(
+                java.math.BigInteger.valueOf(requiredPesewas).multiply(java.math.BigInteger.valueOf(12)).divide(java.math.BigInteger.TEN)) < 0) { // < 120% buffer
             return new ShortfallEvaluation(
                     ShortfallStatus.WARNING,
                     ShortfallAction.ALERT_DISPATCHED,
@@ -330,8 +366,11 @@ public class EnterpriseTreasuryService {
      */
     @Transactional
     public void reserveFunding(UUID enterpriseId, long amountPesewas, String currency) {
+        if (amountPesewas <= 0) {
+            throw ApiException.badRequest("invalid_amount", "Reservation amount must be positive");
+        }
         String cur = currency != null ? currency.toUpperCase(Locale.ROOT) : GHS;
-        EnterpriseTreasuryAccount prefunding = getTreasuryAccount(enterpriseId, TreasuryAccountType.PREFUNDING, cur);
+        EnterpriseTreasuryAccount prefunding = getTreasuryAccountForUpdate(enterpriseId, TreasuryAccountType.PREFUNDING, cur);
 
         if (prefunding.availablePesewas() < amountPesewas) {
             throw ApiException.badRequest("insufficient_prefunding",
@@ -354,22 +393,91 @@ public class EnterpriseTreasuryService {
      */
     @Transactional
     public void releaseReservedFunding(UUID enterpriseId, long amountPesewas, String currency, boolean consumed) {
+        if (amountPesewas <= 0) {
+            throw ApiException.badRequest("invalid_amount", "Release amount must be positive");
+        }
         String cur = currency != null ? currency.toUpperCase(Locale.ROOT) : GHS;
-        EnterpriseTreasuryAccount prefunding = getTreasuryAccount(enterpriseId, TreasuryAccountType.PREFUNDING, cur);
+        EnterpriseTreasuryAccount prefunding = getTreasuryAccountForUpdate(enterpriseId, TreasuryAccountType.PREFUNDING, cur);
 
+        if (prefunding.reservedPesewas() < amountPesewas) {
+            throw ApiException.conflict("insufficient_reserved_funding",
+                    "Cannot release " + amountPesewas + " pesewas when only " + prefunding.reservedPesewas() + " pesewas are reserved");
+        }
         long balanceDeduction = consumed ? amountPesewas : 0L;
+        if (consumed && prefunding.balancePesewas() < balanceDeduction) {
+            throw ApiException.conflict("insufficient_prefunding_balance",
+                    "Cannot consume " + balanceDeduction + " pesewas when balance is " + prefunding.balancePesewas());
+        }
 
-        db.sql("""
+        int updated = db.sql("""
                 UPDATE enterprise_treasury_account
-                SET reserved_pesewas = GREATEST(0, reserved_pesewas - :resAmt),
-                    balance_pesewas = GREATEST(0, balance_pesewas - :balAmt),
+                SET reserved_pesewas = reserved_pesewas - :resAmt,
+                    balance_pesewas = balance_pesewas - :balAmt,
                     updated_at = now()
                 WHERE id = :id
+                  AND reserved_pesewas >= :resAmt
+                  AND balance_pesewas >= :balAmt
                 """)
                 .param("resAmt", amountPesewas)
                 .param("balAmt", balanceDeduction)
                 .param("id", prefunding.id())
                 .update();
+        if (updated != 1) {
+            throw ApiException.conflict("insufficient_reserved_funding", "Reserved funding release failed concurrency check");
+        }
+    }
+
+    private PrefundingLedgerEntry findPrefundingEntryByTx(
+            UUID enterpriseId, UUID ledgerTxId, UUID accId, String ref,
+            PrefundingEntryType entryType, long amountPesewas, long fallbackBalanceAfter, String cur, String description) {
+        return db.sql("""
+                SELECT id, enterprise_id, treasury_account_id, transaction_reference,
+                       entry_type, amount_pesewas, balance_after_pesewas, currency,
+                       ledger_tx_id, description, created_at
+                FROM enterprise_prefunding_ledger
+                WHERE enterprise_id = :enterpriseId AND ledger_tx_id = :txId
+                ORDER BY created_at ASC
+                LIMIT 1
+                """)
+                .param("enterpriseId", enterpriseId)
+                .param("txId", ledgerTxId)
+                .query((rs, i) -> new PrefundingLedgerEntry(
+                        rs.getObject("id", UUID.class),
+                        rs.getObject("enterprise_id", UUID.class),
+                        rs.getObject("treasury_account_id", UUID.class),
+                        rs.getString("transaction_reference"),
+                        PrefundingEntryType.valueOf(rs.getString("entry_type")),
+                        rs.getLong("amount_pesewas"),
+                        rs.getLong("balance_after_pesewas"),
+                        rs.getString("currency"),
+                        rs.getObject("ledger_tx_id", UUID.class),
+                        rs.getString("description"),
+                        rs.getObject("created_at", OffsetDateTime.class)
+                ))
+                .optional()
+                .orElseGet(() -> new PrefundingLedgerEntry(
+                        UUID.randomUUID(), enterpriseId, accId, ref,
+                        entryType, amountPesewas, fallbackBalanceAfter, cur,
+                        ledgerTxId, description, OffsetDateTime.now()
+                ));
+    }
+
+    private EnterpriseTreasuryAccount getTreasuryAccountForUpdate(UUID enterpriseId, TreasuryAccountType type, String currency) {
+        String cur = currency != null ? currency.toUpperCase(Locale.ROOT) : GHS;
+        setupEnterpriseTreasury(enterpriseId, cur);
+        return db.sql("""
+                SELECT id, enterprise_id, account_type, account_code, currency,
+                       balance_pesewas, reserved_pesewas, status, strict_segregation,
+                       created_at, updated_at
+                FROM enterprise_treasury_account
+                WHERE enterprise_id = :enterpriseId AND account_type = :type AND currency = :cur
+                FOR UPDATE
+                """)
+                .param("enterpriseId", enterpriseId)
+                .param("type", type.name())
+                .param("cur", cur)
+                .query(this::mapTreasuryAccount)
+                .single();
     }
 
     /**

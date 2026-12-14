@@ -54,7 +54,7 @@ This is an evidence-first baseline created from the supplied master specificatio
 | 45 | Compliance | AML monitoring | Implemented in code; not production-proven | `com.elepay.compliance.AmlMonitoringService`, `V20__compliance_security.sql`, verified in `ComplianceAlgorithmsTest#testAmlMonitoringRules` | 87832d6 |
 | 46 | Compliance | case prioritisation | Implemented in code; not production-proven | `com.elepay.compliance.AlertPrioritizationService`, `V20__compliance_security.sql`, verified in `ComplianceAlgorithmsTest#testAlertPrioritizationQueue` | 87832d6 |
 | 47 | Compliance | BoG and FIC reporting | Implemented in code; not production-proven | `com.elepay.compliance.RegulatoryReportingService`, `V20__compliance_security.sql`, verified in `ComplianceAlgorithmsTest#testRegulatoryReporting` | 87832d6 |
-| 48 | Compliance | data retention | Implemented in code; not production-proven | `com.elepay.compliance.RetentionRedactionService`, `V20__compliance_security.sql`, verified in `ComplianceAlgorithmsTest#testRetentionAndRedaction` | 87832d6 |
+| 48 | Compliance | data retention | Implemented in code; not production-proven | `com.elepay.compliance.Retention`, `V20__compliance_security.sql`, verified in `ComplianceAlgorithmsTest#testRetentionAndRedaction` | 87832d6 |
 | 49 | Reconciliation and treasury | statement matching | Implemented in code; not production-proven | `com.elepay.operations.ReconciliationService`, `V16__reconciliation_and_treasury.sql`, verified in `MandateAndReconciliationIT` | 53b229b |
 | 50 | Reconciliation and treasury | ledger reconstruction | Implemented in code; not production-proven | `com.elepay.ledger.Ledger#integrity`, `ledger_account_reconstruction`, verified in `LedgerIT`, `WalletTransferFlowIT` | 65d3279 |
 | 51 | Reconciliation and treasury | settlement batching | Implemented in code; not production-proven | `com.elepay.checkout.CheckoutService#settleDue`, verified in `MarketplaceCheckoutIT` | 53b229b |
@@ -120,7 +120,7 @@ This is an evidence-first baseline created from the supplied master specificatio
 | Fault injection, failover under 60s, PITR drills | Missing verification | Passing test, measurement or signed review |
 | Daily reconciliation and 30-second drift alert | Missing verification | Passing test, measurement or signed review |
 | Staged rollout and automatic rollback | Missing verification | Passing test, measurement or signed review |
-| KYC, sanctions, PEP, AML cases and regulatory returns | Historical development evidence; not production-proven | `GhanaCardVerificationService`, `FaceMatchingLivenessService`, `SanctionsScreeningService`, `PepScreeningService`, `StructuringDetectionService`, `AmlMonitoringService`, `AlertPrioritizationService`, `RegulatoryReportingService`, `RetentionRedactionService`, verified in `ComplianceAlgorithmsTest` |
+| KYC, sanctions, PEP, AML cases and regulatory returns | Historical development evidence; not production-proven | `GhanaCardVerificationService`, `FaceMatchingLivenessService`, `SanctionsScreeningService`, `PepScreeningService`, `StructuringDetectionService`, `AmlMonitoringService`, `AlertPrioritizationService`, `RegulatoryReportingService`, `Retention`, verified in `ComplianceAlgorithmsTest` |
 | Web checkout, dashboards, native Android/iOS, USSD | Missing verification | Passing test, measurement or signed review |
 
 ## Release rules

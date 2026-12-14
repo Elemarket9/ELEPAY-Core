@@ -83,7 +83,14 @@ public class LoanPrudentialStagingService {
 
     @Transactional
     public PortfolioStagingReport evaluatePortfolioAndPostImpairment(LocalDate asOfDate) {
-        LocalDate date = (asOfDate != null) ? asOfDate : LocalDate.now();
+        LocalDate today = LocalDate.now(java.time.ZoneOffset.UTC);
+        LocalDate date = asOfDate == null ? today : asOfDate;
+        if (!date.equals(today)) {
+            throw new IllegalArgumentException("Posting impairment requires a current-date portfolio assessment");
+        }
+        // Serialize portfolio assessments, including an empty portfolio or first run.
+        db.sql("SELECT pg_advisory_xact_lock(hashtextextended('lending-ecl-portfolio', 0))")
+                .query((rs, n) -> 1).single();
 
         // 1. Retrieve all open contracts with schedules
         var contracts = db.sql("""
@@ -92,6 +99,7 @@ public class LoanPrudentialStagingService {
                    c.status, c.delinquency_state
             FROM loan_contract c
             WHERE c.status IN ('ACTIVE', 'DISBURSED', 'OVERDUE')
+            ORDER BY c.id FOR UPDATE
         """)
                 .query((rs, rowNum) -> new Object() {
                     UUID id = rs.getObject("id", UUID.class);
@@ -126,11 +134,16 @@ public class LoanPrudentialStagingService {
             if (maxDpd < 0) maxDpd = 0;
 
             PrudentialStage stage = PrudentialStage.fromDpd(maxDpd);
-            long exposure = c.principal + c.interest + c.penalties;
-            long impairment = (exposure * stage.getProvisionBps()) / 10000L;
+            if (c.principal < 0 || c.interest < 0 || c.penalties < 0) {
+                throw new IllegalStateException("Negative loan exposure component requires reconciliation");
+            }
+            long exposure = Math.addExact(Math.addExact(c.principal, c.interest), c.penalties);
+            int bps = stage.getProvisionBps();
+            long impairment = Math.addExact(Math.multiplyExact(exposure / 10_000L, bps),
+                    Math.multiplyExact(exposure % 10_000L, bps) / 10_000L);
 
-            totalExposure += exposure;
-            totalImpairment += impairment;
+            totalExposure = Math.addExact(totalExposure, exposure);
+            totalImpairment = Math.addExact(totalImpairment, impairment);
 
             if (stage == PrudentialStage.STAGE_1_PERFORMING) s1Count++;
             else if (stage == PrudentialStage.STAGE_2_UNDERPERFORMING || stage == PrudentialStage.STAGE_2_OLEM) s2Count++;
@@ -152,22 +165,28 @@ public class LoanPrudentialStagingService {
             assessments.add(new ContractStagingAssessment(c.id, c.ref, maxDpd, stage, exposure, impairment));
         }
 
-        // 2. Post impairment adjustment to Double-Entry Ledger if totalImpairment > 0
-        if (totalImpairment > 0) {
-            ledger.openSystem(IMPAIRMENT_EXPENSE, "clearing", "GHS", true);
-            ledger.openSystem(IMPAIRMENT_RESERVE, "clearing", "GHS", true);
-
-            var posting = Ledger.Posting.of(
+        // 2. Recognize only the difference from the existing dedicated provision.
+        // The portfolio lock above serializes this read and the balanced adjustment.
+        ledger.openSystem(IMPAIRMENT_EXPENSE, "clearing", "GHS", true);
+        ledger.openSystem(IMPAIRMENT_RESERVE, "clearing", "GHS", true);
+        long existingProvision = ledger.balance(IMPAIRMENT_RESERVE);
+        if (existingProvision < 0) {
+            throw new IllegalStateException("Negative impairment reserve requires reconciliation");
+        }
+        long delta = Math.subtractExact(totalImpairment, existingProvision);
+        if (delta != 0) {
+            long amount = delta > 0 ? delta : Math.negateExact(delta);
+            List<Ledger.Leg> legs = delta > 0
+                    ? List.of(Ledger.Leg.debit(IMPAIRMENT_EXPENSE, amount),
+                              Ledger.Leg.credit(IMPAIRMENT_RESERVE, amount))
+                    : List.of(Ledger.Leg.debit(IMPAIRMENT_RESERVE, amount),
+                              Ledger.Leg.credit(IMPAIRMENT_EXPENSE, amount));
+            ledger.post(Ledger.Posting.of(
                     "lending_ecl",
-                    "ECL-RUN-" + date + "-" + UUID.randomUUID().toString().substring(0, 8),
+                    "ECL-RUN-" + date + "-" + UUID.randomUUID(),
                     "PORTFOLIO_IMPAIRMENT",
-                    List.of(
-                            Ledger.Leg.debit(IMPAIRMENT_EXPENSE, totalImpairment),
-                            Ledger.Leg.credit(IMPAIRMENT_RESERVE, totalImpairment)
-                    )
-            ).describedAs("BoG Prudential IFRS 9 ECL Impairment Provision as of " + date);
-
-            ledger.post(posting);
+                    legs
+            ).describedAs("Portfolio impairment adjustment as of " + date));
         }
 
         return new PortfolioStagingReport(

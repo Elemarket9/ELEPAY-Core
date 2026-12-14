@@ -5,6 +5,8 @@ import com.elepay.common.OpsQueue;
 import com.elepay.ledger.Ledger;
 import com.elepay.outbox.Outbox;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,12 +25,28 @@ public class FxExposureService {
     private final Ledger ledger;
     private final OpsQueue ops;
     private final Outbox outbox;
+    private final int breachTargetPct;
+    private final int warningHedgePct;
 
     public FxExposureService(JdbcClient db, Ledger ledger, OpsQueue ops, Outbox outbox) {
+        this(db, ledger, ops, outbox, 80, 20);
+    }
+
+    @Autowired
+    public FxExposureService(
+            JdbcClient db,
+            Ledger ledger,
+            OpsQueue ops,
+            Outbox outbox,
+            @Value("${elepay.fx.exposure.breach-target-pct:80}") int breachTargetPct,
+            @Value("${elepay.fx.exposure.warning-hedge-pct:20}") int warningHedgePct
+    ) {
         this.db = db;
         this.ledger = ledger;
         this.ops = ops;
         this.outbox = outbox;
+        this.breachTargetPct = (breachTargetPct > 0 && breachTargetPct <= 100) ? breachTargetPct : 80;
+        this.warningHedgePct = (warningHedgePct > 0 && warningHedgePct <= 100) ? warningHedgePct : 20;
     }
 
     public record ExposureLimit(String currency, long maxNetOpenPosition, int warningThresholdPct,
@@ -97,28 +115,45 @@ public class FxExposureService {
 
         if (breach || warning) {
             String triggerType = breach ? "breach" : "warning";
-            String action = nofp > 0 ? "SELL_" + currency : "BUY_" + currency;
-            long hedgeAmount = breach ? (absNofp - (limit.maxNetOpenPosition() * 80 / 100)) : (absNofp * 20 / 100);
+            var existingTrigger = db.sql("""
+                    SELECT id, currency, net_open_position, exposure_limit, trigger_type,
+                           recommended_action, hedge_amount, status
+                    FROM fx_hedging_trigger
+                    WHERE currency = :c AND trigger_type = :ttype AND status = 'open'
+                    ORDER BY triggered_at DESC LIMIT 1""")
+                    .param("c", currency).param("ttype", triggerType)
+                    .query((rs, i) -> new HedgingTrigger(rs.getObject(1, UUID.class), rs.getString(2),
+                            rs.getLong(3), rs.getLong(4), rs.getString(5), rs.getString(6),
+                            rs.getLong(7), rs.getString(8)))
+                    .optional();
+            if (existingTrigger.isPresent()) {
+                trigger = existingTrigger;
+            } else {
+                String action = nofp > 0 ? "SELL_" + currency : "BUY_" + currency;
+                long hedgeAmount = breach
+                        ? (absNofp - (limit.maxNetOpenPosition() * breachTargetPct / 100))
+                        : (absNofp * warningHedgePct / 100);
 
-            UUID triggerId = UUID.randomUUID();
-            db.sql("""
-                    INSERT INTO fx_hedging_trigger (id, currency, net_open_position, exposure_limit, trigger_type,
-                        recommended_action, hedge_amount, status)
-                    VALUES (:id, :c, :nofp, :limit, :ttype, :action, :hedge, 'open')""")
-                    .param("id", triggerId).param("c", currency).param("nofp", nofp)
-                    .param("limit", limit.maxNetOpenPosition()).param("ttype", triggerType)
-                    .param("action", action).param("hedge", hedgeAmount).update();
+                UUID triggerId = UUID.randomUUID();
+                db.sql("""
+                        INSERT INTO fx_hedging_trigger (id, currency, net_open_position, exposure_limit, trigger_type,
+                            recommended_action, hedge_amount, status)
+                        VALUES (:id, :c, :nofp, :limit, :ttype, :action, :hedge, 'open')""")
+                        .param("id", triggerId).param("c", currency).param("nofp", nofp)
+                        .param("limit", limit.maxNetOpenPosition()).param("ttype", triggerType)
+                        .param("action", action).param("hedge", hedgeAmount).update();
 
-            ops.raise("fx_exposure_" + triggerType, breach ? "critical" : "high", "fx-exposure:" + currency,
-                    Map.of("currency", currency, "netOpenPosition", nofp, "limit", limit.maxNetOpenPosition(),
-                            "action", action, "hedgeAmount", hedgeAmount));
+                ops.raise("fx_exposure_" + triggerType, breach ? "critical" : "high", "fx-exposure:" + currency,
+                        Map.of("currency", currency, "netOpenPosition", nofp, "limit", limit.maxNetOpenPosition(),
+                                "action", action, "hedgeAmount", hedgeAmount));
 
-            outbox.publish("fx", currency, "fx.hedging.triggered", Map.of(
-                    "currency", currency, "triggerType", triggerType, "action", action, "hedgeAmount", hedgeAmount),
-                    Set.of());
+                outbox.publish("fx", currency, "fx.hedging.triggered", Map.of(
+                        "currency", currency, "triggerType", triggerType, "action", action, "hedgeAmount", hedgeAmount),
+                        Set.of());
 
-            trigger = Optional.of(new HedgingTrigger(triggerId, currency, nofp, limit.maxNetOpenPosition(),
-                    triggerType, action, hedgeAmount, "open"));
+                trigger = Optional.of(new HedgingTrigger(triggerId, currency, nofp, limit.maxNetOpenPosition(),
+                        triggerType, action, hedgeAmount, "open"));
+            }
         }
 
         return new ExposureStatus(currency, nofp, ledger.balance("system:fx_clearing:" + currency),

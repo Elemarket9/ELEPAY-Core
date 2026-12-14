@@ -44,6 +44,13 @@ class CheckoutRefundService {
         this.killSwitch = killSwitch;
     }
 
+    private com.elepay.wallet.TransferLimits transferLimits;
+
+    @Autowired(required = false)
+    void setTransferLimits(com.elepay.wallet.TransferLimits transferLimits) {
+        this.transferLimits = transferLimits;
+    }
+
     CheckoutRefundService(JdbcClient db, Ledger ledger, Outbox outbox, Audit audit, OpsQueue ops,
                           CustomerDirectory customers, EmtechCapture regulatory, CheckoutStore store) {
         this.db = db;
@@ -71,21 +78,48 @@ class CheckoutRefundService {
         }
         if (!c.status().equals("paid")) throw ApiException.conflict("not_paid", "Only paid checkouts can be refunded");
         if (amount <= 0) throw ApiException.badRequest("invalid_amount", "Refund amount must be positive");
+        UUID id = UUID.randomUUID();
+        String ledgerKey = (idempotencyKey != null && !idempotencyKey.isBlank())
+                ? Idempotency.sha256(access.merchantId() + ":" + reference + ":" + line + ":" + idempotencyKey)
+                : id.toString();
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            Optional<UUID> existingTx = ledger.findTransactionByIdempotency("refund", ledgerKey);
+            if (existingTx.isPresent()) {
+                Optional<Refund> existingRefund = findRefundByJournalTx(existingTx.get());
+                if (existingRefund.isPresent()) {
+                    Refund prev = existingRefund.get();
+                    if (prev.amount() != amount || prev.line() != line || !prev.checkout().equals(c.reference())) {
+                        throw ApiException.idempotencyConflict();
+                    }
+                    return prev;
+                }
+            }
+        }
         if (Math.addExact(Math.addExact(a.refunded(), a.disputed()), amount) > a.amount()) {
             throw ApiException.conflict("refund_exceeds_allocation", "Refund exceeds the remaining allocation");
         }
         Take t = CheckoutService.take(a, amount);
-        UUID id = UUID.randomUUID();
         String refundRef = References.next("RF");
-        String ledgerKey = (idempotencyKey != null && !idempotencyKey.isBlank())
-                ? Idempotency.sha256(access.merchantId() + ":" + reference + ":" + line + ":" + idempotencyKey)
-                : id.toString();
         boolean toWallet = c.paymentMethod().equals("wallet");
+        if (toWallet && transferLimits != null) {
+            // The refund is the customer's own money coming back, so it is still credited; but a wallet pushed
+            // over its KYC tier balance (or one no longer active) is flagged for compliance review.
+            try {
+                transferLimits.checkCredit(c.customerId(), amount);
+            } catch (ApiException overLimit) {
+                ops.raise("wallet_refund_over_tier_limit", "medium", "checkout:" + c.reference(), Map.of(
+                        "customerId", String.valueOf(c.customerId()), "amount", amount,
+                        "line", line, "reason", String.valueOf(overLimit.getMessage())));
+            }
+        }
         List<Leg> legs = CheckoutStore.takeLegs(ledger, c, a, t);
         legs.add(Leg.credit(toWallet ? CustomerDirectory.available(c.customerId()) : Ledger.REFUNDS_IN_FLIGHT, amount));
         var posted = ledger.post(Ledger.Posting.of("refund", ledgerKey, "refund", legs)
                 .relatedTo(c.journalTx()).describedAs(refundRef)
                 .withMetadata(Map.of("checkout", c.reference(), "line", String.valueOf(line))));
+        if (posted.replay()) {
+            return findRefundByJournalTx(posted.transactionId()).orElseThrow();
+        }
         db.sql("""
                 UPDATE checkout_allocation SET refunded = refunded + :amount, refunded_fee = refunded_fee + :fee,
                        refunded_platform_fee = refunded_platform_fee + :platform,
@@ -121,6 +155,21 @@ class CheckoutRefundService {
                 toWallet ? "wallet" : "rail", toWallet ? "completed" : "pending", posted.transactionId());
     }
 
+    private Optional<Refund> findRefundByJournalTx(UUID journalTx) {
+        return db.sql("""
+                SELECT r.id, r.reference, c.reference, r.line, r.amount, r.fee_returned,
+                       r.platform_fee_returned, r.destination, r.status, r.journal_tx
+                FROM refund r
+                JOIN checkout c ON c.id = r.checkout_id
+                WHERE r.journal_tx = :tx""")
+                .param("tx", journalTx)
+                .query((rs, i) -> new Refund(
+                        rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                        rs.getInt(4), rs.getLong(5), rs.getLong(6), rs.getLong(7),
+                        rs.getString(8), rs.getString(9), rs.getObject(10, UUID.class)))
+                .optional();
+    }
+
     UUID pendingRefundRailTx(UUID refundId) {
         return db.sql("SELECT rail_tx FROM refund WHERE id = :id").param("id", refundId).query(UUID.class).single();
     }
@@ -129,15 +178,40 @@ class CheckoutRefundService {
     @Transactional
     void onRefundRail(RailEvents.Succeeded event) {
         if (!event.purpose().equals("refund")) return;
-        var refund = db.sql("SELECT reference, amount FROM refund WHERE id = :id AND status = 'pending' FOR UPDATE")
-                .param("id", event.purposeId()).query((rs, i) -> new Object[]{rs.getString(1), rs.getLong(2)}).optional();
-        if (refund.isEmpty()) return;
-        long amount = (long) refund.get()[1];
+        record CompletingRefund(String reference, long amount, String status, UUID railTx,
+                                String checkout, int line, UUID merchant, UUID collector) {}
+        var refundOpt = db.sql("""
+                SELECT r.reference, r.amount, r.status, r.rail_tx, c.reference, r.line, a.merchant_id, c.collector_id
+                FROM refund r
+                JOIN checkout c ON c.id = r.checkout_id
+                JOIN checkout_allocation a ON a.checkout_id = r.checkout_id AND a.line = r.line
+                WHERE r.id = :id FOR UPDATE OF r""")
+                .param("id", event.purposeId())
+                .query((rs, i) -> new CompletingRefund(rs.getString(1), rs.getLong(2), rs.getString(3),
+                        rs.getObject(4, UUID.class), rs.getString(5), rs.getInt(6),
+                        rs.getObject(7, UUID.class), rs.getObject(8, UUID.class)))
+                .optional();
+        if (refundOpt.isEmpty()) return;
+        var refund = refundOpt.get();
+        String reference = refund.reference();
+        long amount = refund.amount();
+        String status = refund.status();
+        UUID currentRailTx = refund.railTx();
+        if (currentRailTx != null && !currentRailTx.equals(event.railTxId())) {
+            ops.raise("refund_stale_rail_event", "high", "refund:" + reference, Map.of(
+                    "event", "succeeded", "eventRailTx", event.railTxId().toString(),
+                    "currentRailTx", currentRailTx.toString(), "status", status));
+            return;
+        }
+        if (!"pending".equals(status)) return;
         String clearing = ledger.openStripedSystem(Ledger.clearing(event.rail()), "clearing", Ledger.GHS, true, event.purposeId());
-        var posted = ledger.post(Ledger.Posting.of("refund-completion", event.purposeId().toString(), "refund_completion",
+        var posted = ledger.post(Ledger.Posting.of("refund-completion", event.railTxId().toString(), "refund_completion",
                 List.of(Leg.debit(Ledger.REFUNDS_IN_FLIGHT, amount), Leg.credit(clearing, amount))));
         db.sql("UPDATE refund SET status = 'completed', completion_tx = :tx WHERE id = :id")
                 .param("tx", posted.transactionId()).param("id", event.purposeId()).update();
+        outbox.publish("refund", reference, "refund.completed", Map.of(
+                "refund", reference, "checkout", refund.checkout(), "line", refund.line(), "amount", amount),
+                CheckoutStore.setOf(refund.merchant(), refund.collector()));
         regulatory.refund(event.purposeId());
     }
 
@@ -145,11 +219,98 @@ class CheckoutRefundService {
     @Transactional
     void onRefundRailFailed(RailEvents.Failed event) {
         if (!event.purpose().equals("refund")) return;
-        int failed = db.sql("UPDATE refund SET status = 'failed' WHERE id = :id AND status = 'pending'")
-                .param("id", event.purposeId()).update();
+        var refundOpt = db.sql("SELECT reference, status, rail_tx FROM refund WHERE id = :id FOR UPDATE")
+                .param("id", event.purposeId())
+                .query((rs, i) -> new Object[]{rs.getString(1), rs.getString(2), rs.getObject(3, UUID.class)})
+                .optional();
+        if (refundOpt.isEmpty()) return;
+        String reference = (String) refundOpt.get()[0];
+        String status = (String) refundOpt.get()[1];
+        UUID currentRailTx = (UUID) refundOpt.get()[2];
+        if (currentRailTx != null && !currentRailTx.equals(event.railTxId())) {
+            ops.raise("refund_stale_rail_event", "high", "refund:" + reference, Map.of(
+                    "event", "failed", "eventRailTx", event.railTxId().toString(),
+                    "currentRailTx", currentRailTx.toString(), "status", status));
+            return;
+        }
+        int failed = db.sql("UPDATE refund SET status = 'failed' WHERE id = :id AND status = 'pending' AND rail_tx = :rtx")
+                .param("id", event.purposeId()).param("rtx", event.railTxId()).update();
         if (failed == 1) regulatory.refund(event.purposeId());
         ops.raise("refund_delivery_failed", "high", "refund:" + event.purposeId(), Map.of(
                 "amount", event.amount(), "reason", String.valueOf(event.reason()),
                 "note", "Funds are held in refunds_in_flight; retry or credit the customer's wallet"));
+    }
+
+    /**
+     * Handles a rail-level return (reversal) of a previously completed customer refund.
+     * Moves the returned funds from clearing back into {@code system:refunds_in_flight:GHS}
+     * and transitions the refund to {@code failed} so it can be safely retried from the Custodian.
+     */
+    @EventListener
+    @Transactional
+    void onRefundRailReturned(RailEvents.Returned event) {
+        if (!event.purpose().equals("refund")) return;
+        var refundOpt = db.sql("SELECT reference, amount, status, rail_tx FROM refund WHERE id = :id FOR UPDATE")
+                .param("id", event.purposeId())
+                .query((rs, i) -> new Object[]{rs.getString(1), rs.getLong(2), rs.getString(3), rs.getObject(4, UUID.class)})
+                .optional();
+        if (refundOpt.isEmpty()) return;
+        String reference = (String) refundOpt.get()[0];
+        long amount = (long) refundOpt.get()[1];
+        String status = (String) refundOpt.get()[2];
+        UUID currentRailTx = (UUID) refundOpt.get()[3];
+        if (currentRailTx != null && !currentRailTx.equals(event.railTxId())) {
+            ops.raise("refund_stale_rail_event", "high", "refund:" + reference, Map.of(
+                    "event", "returned", "eventRailTx", event.railTxId().toString(),
+                    "currentRailTx", currentRailTx.toString(), "status", status));
+            return;
+        }
+        if (!"completed".equals(status)) {
+            ops.raise("refund_return_unexpected", "high", "refund:" + reference, Map.of("status", status));
+            return;
+        }
+        String clearing = ledger.openStripedSystem(Ledger.clearing(event.rail()), "clearing", Ledger.GHS, true, event.purposeId());
+        ledger.post(Ledger.Posting.of("refund-return", event.railTxId().toString(), "refund_return",
+                List.of(Leg.debit(clearing, amount), Leg.credit(Ledger.REFUNDS_IN_FLIGHT, amount)))
+                .describedAs("Returned refund " + reference));
+        db.sql("UPDATE refund SET status = 'failed', completion_tx = NULL WHERE id = :id")
+                .param("id", event.purposeId()).update();
+        ops.raise("refund_returned_by_rail", "high", "refund:" + reference, Map.of(
+                "amount", amount,
+                "reason", String.valueOf(event.reason()),
+                "note", "Returned refund funds restored to refunds_in_flight; retry from Custodian or credit customer wallet"));
+        regulatory.refund(event.purposeId());
+    }
+
+    /**
+     * Retries a failed or returned rail refund using the funds already safeguarded in
+     * {@code system:refunds_in_flight:GHS}, creating a new rail transaction to pull from the Custodian.
+     * Must be submitted to {@code RailTransactions.submit(railTxId)} after this transaction commits.
+     */
+    @Transactional
+    UUID retryFailedRailRefund(UUID refundId, String actor) {
+        if (killSwitch != null) killSwitch.requirePayoutsAllowed(null);
+        record RefundRow(UUID id, String reference, UUID checkoutId, long amount, String destination, String status) {}
+        RefundRow row = db.sql("""
+                SELECT id, reference, checkout_id, amount, destination, status
+                FROM refund WHERE id = :id FOR UPDATE""")
+                .param("id", refundId)
+                .query((rs, i) -> new RefundRow(
+                        rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class),
+                        rs.getLong(4), rs.getString(5), rs.getString(6)))
+                .optional()
+                .orElseThrow(() -> ApiException.notFound("Refund not found"));
+        if (!"rail".equals(row.destination()) || !"failed".equals(row.status())) {
+            throw ApiException.conflict("refund_not_retryable",
+                    "Only failed rail refunds can be retried (current destination=" + row.destination()
+                            + ", status=" + row.status() + ")");
+        }
+        Checkout c = store.load(row.checkoutId(), false);
+        UUID newRailTx = store.railRefund(c, row.id(), row.amount());
+        db.sql("UPDATE refund SET status = 'pending', rail_tx = :rail WHERE id = :id")
+                .param("rail", newRailTx).param("id", row.id()).update();
+        audit.record(actor != null ? actor : "system", "refund.retried", "refund:" + row.reference(),
+                Map.of("refundId", row.id().toString(), "amount", row.amount(), "railTx", newRailTx.toString()));
+        return newRailTx;
     }
 }

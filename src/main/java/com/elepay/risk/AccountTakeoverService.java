@@ -18,9 +18,24 @@ import java.util.UUID;
 public class AccountTakeoverService {
 
     private final JdbcClient db;
+    private final int rejectScoreThreshold;
+    private final int stepUpScoreThreshold;
+    private final int reviewScoreThreshold;
 
     public AccountTakeoverService(JdbcClient db) {
+        this(db, 75, 50, 25);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AccountTakeoverService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.ato.reject-score:75}") int rejectScoreThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.ato.step-up-score:50}") int stepUpScoreThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.ato.review-score:25}") int reviewScoreThreshold) {
         this.db = db;
+        this.rejectScoreThreshold = rejectScoreThreshold;
+        this.stepUpScoreThreshold = stepUpScoreThreshold;
+        this.reviewScoreThreshold = reviewScoreThreshold;
     }
 
     public record AtoSignals(
@@ -79,13 +94,13 @@ public class AccountTakeoverService {
         RiskDecision decision;
         String summary;
 
-        if (finalScore >= 75) {
+        if (finalScore >= rejectScoreThreshold) {
             decision = RiskDecision.REJECT;
             summary = "Critical account takeover risk: multiple correlated compromise indicators detected";
-        } else if (finalScore >= 50) {
+        } else if (finalScore >= stepUpScoreThreshold) {
             decision = RiskDecision.STEP_UP;
             summary = "Elevated account takeover risk: step-up authentication required to confirm identity";
-        } else if (finalScore >= 25) {
+        } else if (finalScore >= reviewScoreThreshold) {
             decision = RiskDecision.REVIEW;
             summary = "Low-to-moderate risk: signals noted for review";
         } else {

@@ -51,6 +51,23 @@ public class GhQrDynamicService {
     ) {}
 
     private final JdbcClient db;
+    private String defaultCurrency = "GHS";
+    private String defaultMerchantCity = "Accra";
+    private String defaultMerchantName = "ELEPAY Merchant";
+    private Duration defaultTtl = Duration.ofMinutes(15);
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setGhQrDefaults(
+            @org.springframework.beans.factory.annotation.Value("${elepay.ghqr.default-currency:GHS}") String defaultCurrency,
+            @org.springframework.beans.factory.annotation.Value("${elepay.ghqr.merchant-city:Accra}") String defaultMerchantCity,
+            @org.springframework.beans.factory.annotation.Value("${elepay.ghqr.default-merchant-name:ELEPAY Merchant}") String defaultMerchantName,
+            @org.springframework.beans.factory.annotation.Value("${elepay.ghqr.default-ttl-minutes:15}") long defaultTtlMinutes
+    ) {
+        if (defaultCurrency != null && !defaultCurrency.isBlank()) this.defaultCurrency = defaultCurrency.trim();
+        if (defaultMerchantCity != null && !defaultMerchantCity.isBlank()) this.defaultMerchantCity = defaultMerchantCity.trim();
+        if (defaultMerchantName != null && !defaultMerchantName.isBlank()) this.defaultMerchantName = defaultMerchantName.trim();
+        if (defaultTtlMinutes > 0) this.defaultTtl = Duration.ofMinutes(defaultTtlMinutes);
+    }
 
     public GhQrDynamicService(JdbcClient db) {
         this.db = db;
@@ -72,9 +89,9 @@ public class GhQrDynamicService {
 
         UUID id = UUID.randomUUID();
         String qrReference = "GHQR-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase();
-        String curr = (currency != null && !currency.isBlank()) ? currency : "GHS";
-        String city = (merchantCity != null && !merchantCity.isBlank()) ? merchantCity : "Accra";
-        String name = (merchantName != null && !merchantName.isBlank()) ? merchantName : "ELEPAY Merchant";
+        String curr = (currency != null && !currency.isBlank()) ? currency : defaultCurrency;
+        String city = (merchantCity != null && !merchantCity.isBlank()) ? merchantCity : defaultMerchantCity;
+        String name = (merchantName != null && !merchantName.isBlank()) ? merchantName : defaultMerchantName;
 
         BigDecimal majorUnits = BigDecimal.valueOf(amountPesewas).divide(BigDecimal.valueOf(100), 2, RoundingMode.UNNECESSARY);
 
@@ -89,7 +106,7 @@ public class GhQrDynamicService {
                 .build();
 
         String crcChecksum = payloadText.substring(payloadText.length() - 4);
-        Duration expiryDuration = (ttl != null && !ttl.isNegative() && !ttl.isZero()) ? ttl : Duration.ofMinutes(15);
+        Duration expiryDuration = (ttl != null && !ttl.isNegative() && !ttl.isZero()) ? ttl : defaultTtl;
         OffsetDateTime now = OffsetDateTime.now();
         OffsetDateTime expiresAt = now.plus(expiryDuration);
 
@@ -184,9 +201,18 @@ public class GhQrDynamicService {
 
         Long amountPesewas = null;
         if (amtStr != null) {
+            if (!amtStr.matches("^\\d{1,12}(\\.\\d{1,2})?$")) {
+                return new QrValidationResult(false, null, null, null, null, "Invalid transaction amount format");
+            }
             try {
-                amountPesewas = new BigDecimal(amtStr).multiply(BigDecimal.valueOf(100)).setScale(0, RoundingMode.HALF_UP).longValue();
-            } catch (Exception ignored) {}
+                long parsed = new BigDecimal(amtStr).movePointRight(2).longValueExact();
+                if (parsed <= 0) {
+                    return new QrValidationResult(false, null, null, null, null, "Transaction amount must be positive");
+                }
+                amountPesewas = parsed;
+            } catch (ArithmeticException | NumberFormatException e) {
+                return new QrValidationResult(false, null, null, null, null, "Invalid transaction amount");
+            }
         }
 
         return new QrValidationResult(true, ref, amountPesewas, curr, name, null);
@@ -225,6 +251,45 @@ public class GhQrDynamicService {
                 intent.crcChecksum(), intent.payloadText(), QrStatus.PAID.name(),
                 paymentReference, intent.expiresAt(), intent.createdAt(), now
         );
+    }
+
+    /**
+     * Records a QR that the payment rail produced (the code the customer actually scans), keyed by the checkout
+     * reference so the payment can find it (gap Q-4: the POS used to show a second, unrelated code).
+     */
+    public GhQrIntentRecord recordRailIntent(UUID merchantId, String terminalId, long amountPesewas,
+                                             String checkoutReference, String payloadText, Duration ttl) {
+        if (payloadText == null || payloadText.length() < 8) {
+            throw new IllegalArgumentException("GhQR payload from the rail is missing");
+        }
+        UUID id = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime expiresAt = now.plus(ttl != null && !ttl.isNegative() && !ttl.isZero() ? ttl : Duration.ofMinutes(15));
+        String crc = payloadText.substring(payloadText.length() - 4);
+        db.sql("""
+            INSERT INTO ghqr_dynamic_intent (
+                id, qr_reference, merchant_id, terminal_id, amount_pesewas, currency, point_of_initiation_method,
+                crc_checksum, payload_text, status, expires_at, created_at
+            ) VALUES (:id, :ref, :m, :t, :amount, 'GHS', '12', :crc, :payload, 'ACTIVE', :exp, :now)
+            ON CONFLICT (qr_reference) DO UPDATE SET payload_text = EXCLUDED.payload_text,
+                crc_checksum = EXCLUDED.crc_checksum, expires_at = EXCLUDED.expires_at
+            WHERE ghqr_dynamic_intent.status = 'ACTIVE'
+        """)
+                .param("id", id).param("ref", checkoutReference).param("m", merchantId).param("t", terminalId)
+                .param("amount", amountPesewas).param("crc", crc).param("payload", payloadText)
+                .param("exp", expiresAt).param("now", now).update();
+        return findByReference(checkoutReference).orElseThrow();
+    }
+
+    /**
+     * Marks an intent paid once the ledger has the money, even if its display window has passed: the payment
+     * is settled, so the intent must say so. No-op when there is no intent for the reference.
+     */
+    public boolean settle(String qrReference, String paymentReference) {
+        return db.sql("""
+            UPDATE ghqr_dynamic_intent SET status = 'PAID', payment_reference = :p, paid_at = now()
+            WHERE qr_reference = :r AND status IN ('ACTIVE', 'EXPIRED')
+        """).param("p", paymentReference).param("r", qrReference).update() > 0;
     }
 
     @Transactional

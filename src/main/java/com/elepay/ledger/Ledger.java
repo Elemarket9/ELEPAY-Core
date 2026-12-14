@@ -94,6 +94,20 @@ public class Ledger {
     public record Account(long id, String code, String ownerType, UUID ownerId, String bucket,
                           String currency, boolean allowNegative, long balance) {}
 
+    /** Looks up a previously posted journal transaction by its idempotency scope and key. */
+    public Optional<UUID> findTransactionByIdempotency(String scope, String key) {
+        if (scope == null || scope.isBlank() || key == null || key.isBlank()) {
+            return Optional.empty();
+        }
+        return db.sql("""
+                SELECT id FROM journal_transaction
+                WHERE idempotency_scope = :scope AND idempotency_key = :key""")
+                .param("scope", scope)
+                .param("key", key)
+                .query(UUID.class)
+                .optional();
+    }
+
     @Transactional
     public Posted post(Posting posting) {
         return write(posting, null);
@@ -342,6 +356,7 @@ public class Ledger {
     public static final String REVENUE = "system:revenue:GHS";
     public static final String DEFERRED_REVENUE = "system:deferred_revenue:GHS";
     public static final String REVENUE_EARNED = "system:revenue:earned:GHS";
+    public static final String REVENUE_SWEEP_RESERVED = "system:revenue_sweep_reserved:GHS";
     public static final String SUSPENSE = "system:suspense:GHS";
     public static final String REFUNDS_IN_FLIGHT = "system:refunds_in_flight:GHS";
 
@@ -467,6 +482,16 @@ public class Ledger {
                 .param("t", ownerType).param("b", bucket).param("c", currency).query(UUID.class).list();
     }
 
+    /** Sum of positive balances for all accounts of {@code ownerType} in {@code bucket} and {@code currency}. */
+    public long sumPositiveOwnerBucket(String ownerType, String bucket, String currency) {
+        return db.sql("""
+                SELECT COALESCE(SUM(balance), 0)::bigint
+                FROM ledger_account
+                WHERE owner_type = :t AND bucket = :b AND currency = :c AND balance > 0""")
+                .param("t", ownerType).param("b", bucket).param("c", currency)
+                .query(Long.class).single();
+    }
+
     /** Creates the account if needed and returns its code. */
     @Transactional
     public String open(String ownerType, UUID ownerId, String bucket, String currency) {
@@ -485,6 +510,32 @@ public class Ledger {
                 .param("code", exactCode).query(Long.class).optional().orElse(0L);
     }
 
+    /** Locks {@code exactCode} row {@code FOR UPDATE} and returns its current balance (or 0 if absent). */
+    public long lockBalance(String exactCode) {
+        return db.sql("SELECT balance FROM ledger_account WHERE code = :code FOR UPDATE")
+                .param("code", exactCode).query(Long.class).optional().orElse(0L);
+    }
+
+    /**
+     * Locks a system base account and all its {@code :sNN} stripes in deterministic {@code id} order
+     * ({@code FOR UPDATE}) and returns the checked sum of their balances.
+     */
+    public long lockStripedBalance(String baseCode) {
+        List<Long> balances = db.sql("""
+                SELECT balance FROM ledger_account
+                WHERE code = :base OR starts_with(code, :prefix)
+                ORDER BY id FOR UPDATE""")
+                .param("base", baseCode)
+                .param("prefix", baseCode + ":s")
+                .query(Long.class)
+                .list();
+        long sum = 0L;
+        for (Long b : balances) {
+            sum = Math.addExact(sum, b == null ? 0L : b);
+        }
+        return sum;
+    }
+
     /**
      * Balance of an account. For unstriped {@code system:} base codes, transparently aggregates
      * the base account plus all {@code :sNN} stripes.
@@ -500,6 +551,24 @@ public class Ledger {
                     .query(Long.class).single();
         }
         return rawBalance(code);
+    }
+
+    /** Posted journal balance strictly before an exclusive reporting cutoff, including system stripes. */
+    public long balanceBefore(String code, OffsetDateTime exclusiveEnd) {
+        Objects.requireNonNull(code, "account code");
+        Objects.requireNonNull(exclusiveEnd, "reporting cutoff");
+        boolean includeStripes = code.startsWith("system:") && !isStripeCode(code);
+        return db.sql("""
+                SELECT COALESCE(SUM(e.amount), 0)::bigint
+                FROM journal_entry e
+                JOIN journal_transaction t ON t.id = e.transaction_id
+                JOIN ledger_account a ON a.id = e.account_id
+                WHERE (a.code = :code OR (:includeStripes AND starts_with(a.code, :stripePrefix)))
+                  AND t.posted_at < :exclusiveEnd
+                """)
+                .param("code", code).param("includeStripes", includeStripes)
+                .param("stripePrefix", code + ":s").param("exclusiveEnd", exclusiveEnd)
+                .query(Long.class).single();
     }
 
     /** Per-stripe balances (including base code if present) ordered by account code. */

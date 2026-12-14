@@ -293,4 +293,84 @@ class RequestSigningFilterTest {
         assertThat(res.getStatus()).isEqualTo(503);
         assertThat(chain.getRequest()).isNull();
     }
+
+    private MockHttpServletRequest signed(MockHttpServletRequest request, String body) {
+        request.setContent(body.getBytes());
+        String timestamp = String.valueOf(Instant.now().getEpochSecond());
+        request.addHeader(RequestSigningFilter.HEADER_SIGNATURE,
+                RequestSigningFilter.computeSignature(globalSecret, timestamp, "POST", "/v1/checkout/orders", body));
+        request.addHeader(RequestSigningFilter.HEADER_TIMESTAMP, timestamp);
+        request.addHeader(RequestSigningFilter.HEADER_NONCE, "nonce-" + UUID.randomUUID());
+        return request;
+    }
+
+    @Test
+    @DisplayName("A body larger than the cap is refused with 413 before it is buffered")
+    void declaredOversizedBodyIsRefused() throws ServletException, IOException {
+        filter.setMaxBodyBytes(16);
+        var request = signed(new MockHttpServletRequest("POST", "/v1/checkout/orders"), "{\"amount\":100000000000}");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        assertThat(response.getStatus()).isEqualTo(413);
+        assertThat(response.getContentAsString()).contains("payload_too_large");
+        assertThat(chain.getRequest()).isNull();
+    }
+
+    @Test
+    @DisplayName("A chunked body with no Content-Length is still capped while it is read")
+    void chunkedOversizedBodyIsRefused() throws ServletException, IOException {
+        filter.setMaxBodyBytes(16);
+        var chunked = new MockHttpServletRequest("POST", "/v1/checkout/orders") {
+            @Override public long getContentLengthLong() { return -1; }
+            @Override public int getContentLength() { return -1; }
+        };
+        var request = signed(chunked, "{\"amount\":100000000000}");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        assertThat(response.getStatus()).isEqualTo(413);
+        assertThat(chain.getRequest()).isNull();
+    }
+
+    @Test
+    @DisplayName("A body exactly at the cap is still verified and passed on")
+    void bodyAtTheCapPasses() throws ServletException, IOException {
+        String body = "{\"amount\":1000}";
+        filter.setMaxBodyBytes(body.getBytes().length);
+        var request = signed(new MockHttpServletRequest("POST", "/v1/checkout/orders"), body);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(request, response, chain);
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(chain.getRequest()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("Duplicate Idempotency-Key headers on a signed v2 request are rejected with 400 duplicate_header")
+    void duplicateIdempotencyKeyHeaderIsRejected() throws Exception {
+        String timestamp = String.valueOf(Instant.now().getEpochSecond());
+        String path = "/v1/merchants/m1/checkouts";
+        String nonce = "dup-hdr-" + UUID.randomUUID();
+        String body = "{\"amount\":1200}";
+        String signature = RequestSigningFilter.computeSignatureV2(globalSecret, timestamp, "POST",
+                path, "", nonce, "idem-first", body);
+
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", path);
+        req.setContent(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        req.addHeader(RequestSigningFilter.HEADER_SIGNATURE, signature);
+        req.addHeader(RequestSigningFilter.HEADER_TIMESTAMP, timestamp);
+        req.addHeader(RequestSigningFilter.HEADER_NONCE, nonce);
+        req.addHeader("X-Elepay-Signature-Version", "2");
+        req.addHeader("Idempotency-Key", "idem-first");
+        req.addHeader("Idempotency-Key", "idem-second");
+
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+        filter.doFilter(req, res, chain);
+
+        assertThat(res.getStatus()).isEqualTo(HttpServletResponse.SC_BAD_REQUEST);
+        assertThat(res.getContentAsString()).contains("duplicate_header");
+        assertThat(chain.getRequest()).isNull();
+    }
 }

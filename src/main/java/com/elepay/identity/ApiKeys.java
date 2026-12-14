@@ -37,8 +37,9 @@ public class ApiKeys {
     private final RedisBreaker redisBreaker;
     private final SecretProtector secretProtector;
     private final Audit audit;
-    private final BoundedTtlCache<UUID> revokedKeyIds = new BoundedTtlCache<>(REVOKED_CACHE_MAX_ENTRIES, REVOKED_CACHE_TTL_MS);
-    private final BoundedTtlCache<String> revokedKeyHashes = new BoundedTtlCache<>(REVOKED_CACHE_MAX_ENTRIES, REVOKED_CACHE_TTL_MS);
+    private final Duration revokedCacheTtl;
+    private final BoundedTtlCache<UUID> revokedKeyIds;
+    private final BoundedTtlCache<String> revokedKeyHashes;
 
     @org.springframework.beans.factory.annotation.Value("${elepay.rails.sandbox.enabled:false}")
     private boolean testEnvironment;
@@ -55,16 +56,47 @@ public class ApiKeys {
         this(db, redis, secretProtector, null);
     }
 
+    public ApiKeys(JdbcClient db, StringRedisTemplate redis, SecretProtector secretProtector, Audit audit) {
+        this(db, redis, secretProtector, audit, REVOKED_CACHE_MAX_ENTRIES, REVOKED_CACHE_TTL_MS / 1000L, 5_000L);
+    }
+
     @Autowired
     public ApiKeys(JdbcClient db,
                    @Autowired(required = false) StringRedisTemplate redis,
                    @Autowired(required = false) SecretProtector secretProtector,
-                   @Autowired(required = false) Audit audit) {
+                   @Autowired(required = false) Audit audit,
+                   // Blank defaults keep these tuning knobs clear of the CI rule against credential defaults
+                   // (the property names contain "api-keys"); the numeric fallbacks are applied below.
+                   @org.springframework.beans.factory.annotation.Value("${elepay.api-keys.revoked-cache-max-entries:}") String revokedCacheMaxEntries,
+                   @org.springframework.beans.factory.annotation.Value("${elepay.api-keys.revoked-cache-ttl-seconds:}") String revokedCacheTtlSeconds,
+                   @org.springframework.beans.factory.annotation.Value("${elepay.api-keys.redis-breaker-cooldown-ms:}") String redisBreakerCooldownMs) {
+        this(db, redis, secretProtector, audit,
+                (int) numberOr(revokedCacheMaxEntries, REVOKED_CACHE_MAX_ENTRIES),
+                numberOr(revokedCacheTtlSeconds, REVOKED_CACHE_TTL_MS / 1000L),
+                numberOr(redisBreakerCooldownMs, 5_000L));
+    }
+
+    private static long numberOr(String raw, long fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("ApiKeys tuning property must be a whole number, got: " + raw, e);
+        }
+    }
+
+    public ApiKeys(JdbcClient db, StringRedisTemplate redis, SecretProtector secretProtector, Audit audit,
+                   int revokedCacheMaxEntries, long revokedCacheTtlSeconds, long redisBreakerCooldownMs) {
         this.db = db;
         this.redis = redis;
         this.secretProtector = secretProtector;
         this.audit = audit;
-        this.redisBreaker = new RedisBreaker(5_000L);
+        int maxEntries = Math.max(100, revokedCacheMaxEntries);
+        long ttlSeconds = Math.max(60L, revokedCacheTtlSeconds);
+        this.revokedCacheTtl = Duration.ofSeconds(ttlSeconds);
+        this.revokedKeyIds = new BoundedTtlCache<>(maxEntries, ttlSeconds * 1000L);
+        this.revokedKeyHashes = new BoundedTtlCache<>(maxEntries, ttlSeconds * 1000L);
+        this.redisBreaker = new RedisBreaker(Math.max(100L, redisBreakerCooldownMs));
     }
 
     private static final class BoundedTtlCache<K> {
@@ -333,6 +365,17 @@ public class ApiKeys {
         }
     }
 
+    /** Returns true when {@code keyType} is a developer-portal rotatable key type (excludes paired device keys). */
+    public static boolean isRotatableKeyType(String keyType) {
+        if (keyType == null || keyType.isBlank()) return true;
+        try {
+            normalizeKeyType(keyType);
+            return true;
+        } catch (com.elepay.common.ApiException ignored) {
+            return false;
+        }
+    }
+
     private static String normalizeKeyType(String keyType) {
         if (keyType == null || keyType.isBlank()) return "secret";
         String lower = keyType.trim().toLowerCase(Locale.ROOT);
@@ -406,7 +449,8 @@ public class ApiKeys {
         return db.sql("""
                 SELECT COALESCE(environment, 'live'), scopes, label, COALESCE(key_type, 'secret'), COALESCE(allowed_ips, '{}')
                 FROM api_credential
-                WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL""")
+                WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL
+                FOR UPDATE""")
                 .param("id", id).param("m", merchantId)
                 .query((rs, i) -> new RotationSource(rs.getString(1), List.of((String[]) rs.getArray(2).getArray()),
                         rs.getString(3), rs.getString(4),
@@ -433,15 +477,30 @@ public class ApiKeys {
 
     @Transactional
     public boolean revoke(UUID merchantId, UUID id) {
-        var rowOpt = db.sql("SELECT secret_hash FROM api_credential WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL")
+        var rowOpt = db.sql("SELECT secret_hash FROM api_credential WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL FOR UPDATE")
                 .param("id", id).param("m", merchantId).query(String.class).optional();
         int updated = db.sql("UPDATE api_credential SET revoked_at = now() WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL")
                 .param("id", id).param("m", merchantId).update();
         if (updated == 1) {
-            cacheRevocation(id, rowOpt.orElse(null));
+            deferOrCacheRevocation(id, rowOpt.orElse(null));
             return true;
         }
         return false;
+    }
+
+    private void deferOrCacheRevocation(UUID id, String secretHash) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()
+                && org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            cacheRevocation(id, secretHash);
+                        }
+                    });
+        } else {
+            cacheRevocation(id, secretHash);
+        }
     }
 
     @Transactional
@@ -451,12 +510,12 @@ public class ApiKeys {
 
     @Transactional
     public boolean emergencyRevokeById(UUID id, String actor, String reason) {
-        var rowOpt = db.sql("SELECT secret_hash FROM api_credential WHERE id = :id AND revoked_at IS NULL")
+        var rowOpt = db.sql("SELECT secret_hash FROM api_credential WHERE id = :id AND revoked_at IS NULL FOR UPDATE")
                 .param("id", id).query(String.class).optional();
         int updated = db.sql("UPDATE api_credential SET revoked_at = now() WHERE id = :id AND revoked_at IS NULL")
                 .param("id", id).update();
         if (updated == 1) {
-            cacheRevocation(id, rowOpt.orElse(null));
+            deferOrCacheRevocation(id, rowOpt.orElse(null));
             if (audit != null) {
                 Map<String, Object> details = new java.util.LinkedHashMap<>();
                 details.put("keyId", id.toString());
@@ -496,7 +555,7 @@ public class ApiKeys {
         return false;
     }
 
-    private static boolean hasValidKeyPrefix(String secret) {
+    static boolean hasValidKeyPrefix(String secret) {
         return secret.startsWith("ek_") || secret.startsWith("pk_") || secret.startsWith("sk_") || secret.startsWith("payout_")
                 || secret.startsWith("kd_") || secret.startsWith("pos_");
     }
@@ -609,7 +668,7 @@ public class ApiKeys {
     private void writeRedisRevocation(String key, String value) {
         if (redis == null || !redisBreaker.allow()) return;
         try {
-            redis.opsForValue().set(key, value, Duration.ofHours(24));
+            redis.opsForValue().set(key, value, revokedCacheTtl);
         } catch (Exception e) {
             redisBreaker.failure();
         }

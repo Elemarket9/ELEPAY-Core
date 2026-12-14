@@ -16,6 +16,10 @@ public interface IngestionQueue {
 
     Optional<IngestionStatus> findStatus(UUID id, UUID tenantId);
 
+    default Optional<String> findScope(UUID id, UUID tenantId) {
+        return Optional.empty();
+    }
+
     IngestionStatus replay(UUID id);
 
     List<IngestionStatus> listDead(int limit);

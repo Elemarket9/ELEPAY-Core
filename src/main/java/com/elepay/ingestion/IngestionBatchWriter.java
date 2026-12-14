@@ -248,6 +248,19 @@ public class IngestionBatchWriter implements IngestionQueue, SmartLifecycle {
     }
 
     @Override
+    public Optional<String> findScope(UUID id, UUID tenantId) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        List<String> rows = tenantId != null
+                ? jdbc.query("SELECT scope FROM ingestion_event WHERE id = ? AND tenant_id = ?",
+                        (rs, i) -> rs.getString(1), id, tenantId)
+                : jdbc.query("SELECT scope FROM ingestion_event WHERE id = ?",
+                        (rs, i) -> rs.getString(1), id);
+        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.getFirst());
+    }
+
+    @Override
     public IngestionStatus replay(UUID id) {
         if (id == null) {
             throw ApiException.badRequest("ingestion_id_required", "Ingestion ID is required");
@@ -402,11 +415,34 @@ public class IngestionBatchWriter implements IngestionQueue, SmartLifecycle {
         try {
             outcomes = tx.execute(status -> commitBatchInTx(uniqueCandidates, grouped));
         } catch (Throwable t) {
-            log.warn("Ingestion micro-batch commit failed (size={}): {}", batch.size(), t.getMessage());
-            for (PendingEntry entry : batch) {
-                entry.future.completeExceptionally(t);
+            if (uniqueCandidates.size() == 1) {
+                log.warn("Ingestion micro-batch commit failed (size={}): {}", batch.size(), t.getMessage());
+                for (PendingEntry entry : batch) {
+                    entry.future.completeExceptionally(t);
+                }
+                return;
             }
-            return;
+            log.warn("Ingestion micro-batch commit failed (size={}); isolating {} unique entries: {}",
+                    batch.size(), uniqueCandidates.size(), t.getMessage());
+            outcomes = new ArrayList<>(batch.size());
+            for (PendingEntry candidate : uniqueCandidates) {
+                ScopeKey key = new ScopeKey(candidate.cmd.scope(), candidate.cmd.idempotencyKey());
+                List<PendingEntry> entriesForKey = grouped.get(key);
+                Map<ScopeKey, List<PendingEntry>> singleGroup = Map.of(key, entriesForKey);
+                try {
+                    List<EntryOutcome> singleOutcomes = tx.execute(
+                            status -> commitBatchInTx(List.of(candidate), singleGroup));
+                    if (singleOutcomes != null) {
+                        outcomes.addAll(singleOutcomes);
+                    }
+                } catch (Throwable entryError) {
+                    log.warn("Isolated ingestion entry failed (scope={}, key={}): {}",
+                            key.scope, key.idempotencyKey, entryError.getMessage());
+                    for (PendingEntry entry : entriesForKey) {
+                        outcomes.add(EntryOutcome.failure(entry, entryError));
+                    }
+                }
+            }
         }
 
         increment(batchCounter);
@@ -545,6 +581,9 @@ public class IngestionBatchWriter implements IngestionQueue, SmartLifecycle {
     }
 
     static String canonicalPayloadHash(String payloadJson) {
+        if (payloadJson == null || payloadJson.indexOf('\0') >= 0) {
+            throw ApiException.badRequest("invalid_payload_json", "Ingestion payload must be valid JSON without NUL characters");
+        }
         try {
             JsonNode tree = CANONICAL.readTree(payloadJson);
             byte[] canonicalBytes = CANONICAL.writeValueAsBytes(sort(tree));
@@ -557,13 +596,21 @@ public class IngestionBatchWriter implements IngestionQueue, SmartLifecycle {
     private static JsonNode sort(JsonNode node) {
         if (node.isObject()) {
             var sorted = CANONICAL.createObjectNode();
-            node.propertyNames().stream().sorted().forEach(name -> sorted.set(name, sort(node.get(name))));
+            node.propertyNames().stream().sorted().forEach(name -> {
+                if (name.indexOf('\0') >= 0) {
+                    throw ApiException.badRequest("invalid_payload_json", "Ingestion payload must not contain NUL characters");
+                }
+                sorted.set(name, sort(node.get(name)));
+            });
             return sorted;
         }
         if (node.isArray()) {
             var array = CANONICAL.createArrayNode();
             node.forEach(child -> array.add(sort(child)));
             return array;
+        }
+        if (node.isString() && node.asString("").indexOf('\0') >= 0) {
+            throw ApiException.badRequest("invalid_payload_json", "Ingestion payload must not contain NUL characters");
         }
         return node;
     }

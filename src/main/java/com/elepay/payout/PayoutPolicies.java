@@ -11,6 +11,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -31,14 +32,27 @@ public class PayoutPolicies {
     private final Payouts payouts;
     private final MerchantAccess merchants;
     private final Audit audit;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PayoutPolicies.class);
     private final OpsQueue ops;
     private final TransactionTemplate tx;
     private final boolean autoEnabled;
     private com.elepay.common.ScheduledJobLock jobLock;
+    private com.elepay.security.DualControl dualControl;
+    private long largePayoutPesewas = 5_000_000L;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setJobLock(com.elepay.common.ScheduledJobLock jobLock) {
         this.jobLock = jobLock;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDualControl(com.elepay.security.DualControl dualControl) {
+        this.dualControl = dualControl;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLargePayoutPesewas(@Value("${elepay.security.large-payout-pesewas:5000000}") long largePayoutPesewas) {
+        this.largePayoutPesewas = largePayoutPesewas;
     }
 
     PayoutPolicies(JdbcClient db, Ledger ledger, Payouts payouts, MerchantAccess merchants, Audit audit, OpsQueue ops,
@@ -50,6 +64,7 @@ public class PayoutPolicies {
         this.audit = audit;
         this.ops = ops;
         this.tx = new TransactionTemplate(tm);
+        this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.autoEnabled = autoEnabled;
     }
 
@@ -236,42 +251,91 @@ public class PayoutPolicies {
         return all.size() == 1 ? Optional.of(DestinationRow.of(all.get(0))) : Optional.empty();
     }
 
-    /** Pays out the available balance of every merchant on automatic withdrawal. Returns the batches created. */
+    /** Error codes that just mean "nothing to pay this merchant right now"; no ops item. */
+    private static final java.util.Set<String> AUTO_WITHDRAWAL_SKIP_CODES = java.util.Set.of(
+            "insufficient_funds", "merchant_not_active", "GLOBAL_KILL_SWITCH_ACTIVE",
+            "MERCHANT_KILL_SWITCH_ACTIVE", "payout_velocity_ceiling_exceeded", "pending_approval");
+
+    /**
+     * Pays out the available balance of every merchant on automatic withdrawal. Returns the batches created.
+     * Each merchant is isolated: a refusal or error for one (risk block, sanctions match, rail outage) is
+     * recorded for operations and the run carries on, so it can never hold up every merchant after it.
+     */
     public List<Payouts.Batch> runAutomatic() {
         List<UUID> candidates = ledger.ownersWithBalance("merchant", "available", Ledger.GHS);
         List<Payouts.Batch> created = new ArrayList<>();
         for (UUID merchant : candidates) {
-            Effective policy = effective(merchant);
-            if (!policy.mode().equals("automatic")) continue;
-            var destination = autoDestination(merchant, policy.destinationId());
-            if (destination.isEmpty()) {
-                ops.raise("auto_withdrawal_no_destination", "medium", "merchant:" + merchant, Map.of(
-                        "note", "Automatic withdrawal is on but the merchant has no single verified destination"));
-                continue;
-            }
-            Payouts.Batch batch;
             try {
-                batch = tx.execute(s -> {
-                    long available = ledger.balance(Ledger.code("merchant", merchant, "available", Ledger.GHS));
-                    if (available <= 0 || available < policy.minAmount()) return null;
-                    return payouts.create("merchant", merchant, List.of(new Payouts.Item(
-                            "auto-withdrawal-" + UUID.randomUUID(), available, destination.get().destination(), null,
-                            destination.get().verifiedName())), null, SYSTEM_ACTOR);
-                });
+                Payouts.Batch batch = runAutomaticFor(merchant);
+                if (batch != null) created.add(batch);
             } catch (ApiException e) {
-                if (e.code().equals("insufficient_funds")
-                        || e.code().equals("GLOBAL_KILL_SWITCH_ACTIVE")
-                        || e.code().equals("MERCHANT_KILL_SWITCH_ACTIVE")
-                        || e.code().equals("payout_velocity_ceiling_exceeded")) {
-                    continue;
-                }
-                throw e;
+                if (AUTO_WITHDRAWAL_SKIP_CODES.contains(e.code())) continue;
+                autoWithdrawalFailed(merchant, e.code(), e.getMessage());
+            } catch (RuntimeException e) {
+                autoWithdrawalFailed(merchant, e.getClass().getSimpleName(), e.getMessage());
             }
-            if (batch == null) continue;
-            payouts.submit(batch.id());
-            created.add(payouts.batch(batch.id()));
         }
         return created;
+    }
+
+    Payouts.Batch runAutomaticFor(UUID merchant) {
+        Effective policy = effective(merchant);
+        if (!policy.mode().equals("automatic")) return null;
+        var destination = autoDestination(merchant, policy.destinationId());
+        if (destination.isEmpty()) {
+            ops.raise("auto_withdrawal_no_destination", "medium", "merchant:" + merchant, Map.of(
+                    "note", "Automatic withdrawal is on but the merchant has no single verified destination"));
+            return null;
+        }
+        Payouts.Batch batch = tx.execute(s -> {
+            String availCode = Ledger.code("merchant", merchant, "available", Ledger.GHS);
+            long available = ledger.lockBalance(availCode);
+            if (available <= 0 || available < policy.minAmount()) return null;
+            if (dualControl != null && dualControl.enforced() && available >= largePayoutPesewas) {
+                long existingPending = db.sql("""
+                        SELECT count(*) FROM maker_checker_proposal
+                        WHERE action_type = 'LARGE_PAYOUT'
+                          AND resource_type = 'withdrawal'
+                          AND merchant_id = :m
+                          AND status = 'PENDING'
+                          AND expires_at > now()""")
+                        .param("m", merchant).query(Long.class).single();
+                if (existingPending > 0) {
+                    return null;
+                }
+                dualControl.hold("LARGE_PAYOUT", "withdrawal", merchant.toString(), merchant,
+                        Map.of("merchantId", merchant.toString(),
+                                "amount", available,
+                                "destinationId", destination.get().id().toString(),
+                                "idempotencyKey", "auto-withdrawal-" + UUID.randomUUID()),
+                        "large automatic withdrawal",
+                        new com.elepay.identity.Actor(SYSTEM_ACTOR, Set.of(), null, null));
+            }
+            return payouts.create("merchant", merchant, List.of(new Payouts.Item(
+                    "auto-withdrawal-" + UUID.randomUUID(), available, destination.get().destination(), null,
+                    destination.get().verifiedName())), null, SYSTEM_ACTOR);
+        });
+        if (batch == null) return null;
+        try {
+            payouts.submit(batch.id());
+        } catch (RuntimeException e) {
+            // The batch and its debit are committed; rail recovery resubmits created rail transactions.
+            autoWithdrawalFailed(merchant, "submit_failed", e.getMessage());
+        }
+        return payouts.batch(batch.id());
+    }
+
+    private void autoWithdrawalFailed(UUID merchant, String code, String message) {
+        log.warn("Automatic withdrawal for merchant {} failed ({}): {}", merchant, code, message);
+        try {
+            // One open item per merchant (OpsQueue de-duplicates on kind + subject); medium so a failure that
+            // repeats every run does not page on-call every minute.
+            ops.raise("auto_withdrawal_failed", "medium", "merchant:" + merchant, Map.of(
+                    "code", code == null ? "unknown" : code,
+                    "message", message == null ? "" : message.length() > 300 ? message.substring(0, 300) : message));
+        } catch (RuntimeException alertFailure) {
+            log.error("Could not record auto_withdrawal_failed for merchant {}: {}", merchant, alertFailure.getMessage());
+        }
     }
 
     /**

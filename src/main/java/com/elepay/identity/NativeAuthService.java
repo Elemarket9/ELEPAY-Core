@@ -1,6 +1,7 @@
 package com.elepay.identity;
 
 import com.elepay.common.ApiException;
+import com.elepay.common.Audit;
 import com.elepay.common.Idempotency;
 import com.elepay.common.References;
 import com.elepay.common.VerificationDelivery;
@@ -11,14 +12,18 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
@@ -69,30 +74,97 @@ public class NativeAuthService {
             String accessToken,
             String tokenType,
             long expiresInSeconds,
-            AuthUserView user
-    ) {}
+            AuthUserView user,
+            /* Both codes are correct; finish with POST /v1/auth/verify-security-key (key or recovery code). */
+            boolean securityKeyRequired,
+            /* navigator.credentials.get() options as JSON, or null if only a recovery code can be used. */
+            String securityKeyOptions,
+            /* Keys are mandatory for this account's privileged roles but this sign-in did not use one: the
+               token omits those roles until the user registers a key and signs in again with it. */
+            boolean securityKeySetupRequired
+    ) {
+        public VerifyResponse(boolean verified, boolean emailVerified, boolean smsVerified, String accessToken,
+                              String tokenType, long expiresInSeconds, AuthUserView user) {
+            this(verified, emailVerified, smsVerified, accessToken, tokenType, expiresInSeconds, user,
+                    false, null, false);
+        }
+    }
+
+    private static final int MAX_SECURITY_KEY_ATTEMPTS = 5;
 
     private final JdbcClient db;
+    private final SecurityKeyService securityKeys;
     private final VerificationDelivery verificationDelivery;
     private final Environment env;
+    private final Audit audit;
+    private final DistributedSessionService sessionService;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final String jwtSigningSecret;
     private final long jwtTtlSeconds;
     private final long resendCooldownSeconds;
+    private final String jwtIssuer;
+    private final String jwtAudience;
+    private final int maxLoginFailures;
+    private final int lockoutMinutes;
+    private final int challengeTtlMinutes;
+    private final int maxChallengeAttempts;
+    private final int maxResends;
+    private final int maxSecurityKeyAttempts;
 
     public NativeAuthService(
             JdbcClient db,
             VerificationDelivery verificationDelivery,
             Environment env,
+            Audit audit,
+            DistributedSessionService sessionService,
+            SecurityKeyService securityKeys,
+            String jwtSigningSecret,
+            long jwtTtlSeconds,
+            long resendCooldownSeconds,
+            String jwtIssuer,
+            String jwtAudience) {
+        this(db, verificationDelivery, env, audit, sessionService, securityKeys,
+                jwtSigningSecret, jwtTtlSeconds, resendCooldownSeconds, jwtIssuer, jwtAudience,
+                MAX_LOGIN_FAILURES, LOCKOUT_MINUTES, CHALLENGE_TTL_MINUTES,
+                MAX_CHALLENGE_ATTEMPTS, MAX_RESENDS, MAX_SECURITY_KEY_ATTEMPTS);
+    }
+
+    @Autowired
+    public NativeAuthService(
+            JdbcClient db,
+            VerificationDelivery verificationDelivery,
+            Environment env,
+            @Autowired(required = false) Audit audit,
+            @Autowired(required = false) DistributedSessionService sessionService,
+            @Autowired(required = false) SecurityKeyService securityKeys,
             @Value("${elepay.auth.jwt-signing-secret:}") String jwtSigningSecret,
             @Value("${elepay.auth.jwt-ttl-seconds:3600}") long jwtTtlSeconds,
-            @Value("${elepay.auth.resend-cooldown-seconds:30}") long resendCooldownSeconds) {
+            @Value("${elepay.auth.resend-cooldown-seconds:30}") long resendCooldownSeconds,
+            @Value("${elepay.auth.jwt-issuer:" + NativeJwtDecoderConfig.DEFAULT_NATIVE_ISSUER + "}") String jwtIssuer,
+            @Value("${elepay.auth.jwt-audience:" + NativeJwtDecoderConfig.DEFAULT_NATIVE_AUDIENCE + "}") String jwtAudience,
+            @Value("${elepay.auth.max-login-failures:5}") int maxLoginFailures,
+            @Value("${elepay.auth.lockout-minutes:15}") int lockoutMinutes,
+            @Value("${elepay.auth.challenge-ttl-minutes:10}") int challengeTtlMinutes,
+            @Value("${elepay.auth.max-challenge-attempts:5}") int maxChallengeAttempts,
+            @Value("${elepay.auth.max-resends:3}") int maxResends,
+            @Value("${elepay.auth.max-security-key-attempts:5}") int maxSecurityKeyAttempts) {
         this.db = db;
         this.verificationDelivery = verificationDelivery;
         this.env = env;
+        this.audit = audit;
+        this.sessionService = sessionService;
+        this.securityKeys = securityKeys;
         this.jwtSigningSecret = jwtSigningSecret == null ? "" : jwtSigningSecret.trim();
         this.jwtTtlSeconds = Math.max(300, jwtTtlSeconds);
         this.resendCooldownSeconds = Math.max(0, resendCooldownSeconds);
+        this.jwtIssuer = (jwtIssuer == null || jwtIssuer.isBlank()) ? NativeJwtDecoderConfig.DEFAULT_NATIVE_ISSUER : jwtIssuer.trim();
+        this.jwtAudience = (jwtAudience == null || jwtAudience.isBlank()) ? NativeJwtDecoderConfig.DEFAULT_NATIVE_AUDIENCE : jwtAudience.trim();
+        this.maxLoginFailures = Math.max(1, maxLoginFailures);
+        this.lockoutMinutes = Math.max(1, lockoutMinutes);
+        this.challengeTtlMinutes = Math.max(1, challengeTtlMinutes);
+        this.maxChallengeAttempts = Math.max(1, maxChallengeAttempts);
+        this.maxResends = Math.max(1, maxResends);
+        this.maxSecurityKeyAttempts = Math.max(1, maxSecurityKeyAttempts);
     }
 
     @Transactional
@@ -104,6 +176,21 @@ public class NativeAuthService {
         String email = normalizeEmail(rawEmail);
         String phone = normalizePhone(rawPhone);
         validatePassword(password);
+
+        // A sign-up that was never verified must not hold an email or phone number forever: anyone who controls
+        // only one of the two could otherwise register it with their own other contact and lock the real owner
+        // out (they could neither register nor reset). Unverified sign-ups older than the code lifetime release
+        // both identifiers and are suspended, so the row stays for audit and can never sign in.
+        db.sql("""
+                UPDATE auth_account
+                SET email = 'released:' || id::text, phone = 'released:' || id::text,
+                    status = 'suspended', updated_at = now()
+                WHERE (email = :email OR phone = :phone)
+                  AND status = 'pending_verification'
+                  AND email_verified_at IS NULL AND phone_verified_at IS NULL
+                  AND created_at < now() - make_interval(mins => :ttl)""")
+                .param("email", email).param("phone", phone).param("ttl", challengeTtlMinutes)
+                .update();
 
         Integer existing = db.sql("SELECT COUNT(*) FROM auth_account WHERE email = :email OR phone = :phone")
                 .param("email", email).param("phone", phone)
@@ -136,7 +223,7 @@ public class NativeAuthService {
         AccountRow account = findByIdentifier(rawIdentifier)
                 .orElseThrow(() -> ApiException.unauthorized("Invalid email/phone or password"));
 
-        if ("suspended".equalsIgnoreCase(account.status())) {
+        if (isAccountBlocked(account.status())) {
             throw ApiException.forbidden("This account is suspended. Contact ELEPAY support.");
         }
         OffsetDateTime now = OffsetDateTime.now();
@@ -145,7 +232,7 @@ public class NativeAuthService {
         }
         if (!passwordEncoder.matches(password, account.passwordHash())) {
             int nextAttempts = account.failedAttempts() + 1;
-            OffsetDateTime lockUntil = nextAttempts >= MAX_LOGIN_FAILURES ? now.plusMinutes(LOCKOUT_MINUTES) : null;
+            OffsetDateTime lockUntil = nextAttempts >= maxLoginFailures ? now.plusMinutes(lockoutMinutes) : null;
             db.sql("""
                     UPDATE auth_account
                     SET failed_login_attempts = :attempts, locked_until = :lockUntil, updated_at = now()
@@ -214,6 +301,10 @@ public class NativeAuthService {
         OffsetDateTime nextEmailVerifiedAt = emailMatch ? (ch.emailVerifiedAt() != null ? ch.emailVerifiedAt() : now) : null;
         OffsetDateTime nextSmsVerifiedAt = smsMatch ? (ch.smsVerifiedAt() != null ? ch.smsVerifiedAt() : now) : null;
         boolean bothVerified = nextEmailVerifiedAt != null && nextSmsVerifiedAt != null;
+        // An account with an active security key needs the key (or a recovery code) as well: the challenge
+        // stays open until POST /v1/auth/verify-security-key succeeds.
+        boolean keyStep = bothVerified && "login".equals(ch.purpose())
+                && securityKeys != null && securityKeys.keyRequiredAtSignIn(ch.accountId());
 
         db.sql("""
                 UPDATE auth_verification_challenge
@@ -223,7 +314,7 @@ public class NativeAuthService {
                 WHERE id = :id""")
                 .param("ev", nextEmailVerifiedAt)
                 .param("sv", nextSmsVerifiedAt)
-                .param("consumed", bothVerified ? now : null)
+                .param("consumed", bothVerified && !keyStep ? now : null)
                 .param("id", challengeId)
                 .update();
 
@@ -231,21 +322,93 @@ public class NativeAuthService {
             return new VerifyResponse(false, nextEmailVerifiedAt != null, nextSmsVerifiedAt != null,
                     null, null, 0, null);
         }
+        if (keyStep) {
+            var options = securityKeys.startLogin(ch.accountId(), challengeId);
+            return new VerifyResponse(false, true, true, null, null, 0, null,
+                    true, options == null ? null : options.publicKeyOptionsJson(), false);
+        }
+        return completeSignIn(ch.accountId(), now, List.of());
+    }
 
-        AccountRow account = findById(ch.accountId());
-        db.sql("""
+    /**
+     * Second step for accounts with a security key: verifies a WebAuthn assertion, or one recovery code,
+     * for a sign-in challenge whose email and SMS codes are already verified, then issues the token.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
+    public VerifyResponse verifySecurityKey(UUID challengeId, String credentialJson, String recoveryCode) {
+        if (challengeId == null) {
+            throw ApiException.badRequest("challenge_required", "Verification challenge ID is required");
+        }
+        if (securityKeys == null) {
+            throw ApiException.badRequest("security_key_unavailable", "Security keys are not available");
+        }
+        ChallengeRow ch = loadChallengeForUpdate(challengeId);
+        OffsetDateTime now = OffsetDateTime.now();
+        if (!"login".equals(ch.purpose()) || ch.emailVerifiedAt() == null || ch.smsVerifiedAt() == null) {
+            throw ApiException.forbidden("Enter the email and SMS codes first");
+        }
+        if (ch.consumedAt() != null) {
+            throw ApiException.forbidden("This verification challenge has already been used");
+        }
+        if (ch.expiresAt().isBefore(now)) {
+            throw ApiException.forbidden("This sign-in has expired. Start again.");
+        }
+        Integer keyAttempts = db.sql("SELECT security_key_attempts FROM auth_verification_challenge WHERE id = :id")
+                .param("id", challengeId).query(Integer.class).single();
+        if (keyAttempts != null && keyAttempts >= maxSecurityKeyAttempts) {
+            throw ApiException.forbidden("Too many failed security key attempts. Start again.");
+        }
+        if (!securityKeys.keyRequiredAtSignIn(ch.accountId())) {
+            throw ApiException.badRequest("no_security_key", "This account has no security key");
+        }
+
+        boolean useRecovery = recoveryCode != null && !recoveryCode.isBlank();
+        boolean ok = useRecovery
+                ? securityKeys.consumeRecoveryCode(ch.accountId(), recoveryCode)
+                : securityKeys.finishLogin(ch.accountId(), challengeId, credentialJson);
+        if (!ok) {
+            db.sql("UPDATE auth_verification_challenge SET security_key_attempts = security_key_attempts + 1 WHERE id = :id")
+                    .param("id", challengeId).update();
+            throw ApiException.forbidden(useRecovery ? "Invalid or already used recovery code"
+                    : "Security key verification failed");
+        }
+        db.sql("UPDATE auth_verification_challenge SET security_key_verified_at = :now, consumed_at = :now WHERE id = :id")
+                .param("now", now).param("id", challengeId).update();
+        return completeSignIn(ch.accountId(), now,
+                List.of(useRecovery ? SecurityKeyService.AMR_RECOVERY : SecurityKeyService.AMR_KEY));
+    }
+
+    private VerifyResponse completeSignIn(UUID accountId, OffsetDateTime now, List<String> extraAmr) {
+        AccountRow account = findByIdForUpdate(accountId);
+        if (isAccountBlocked(account.status())) {
+            throw ApiException.forbidden("This account is suspended. Contact ELEPAY support.");
+        }
+        int updated = db.sql("""
                 UPDATE auth_account
                 SET email_verified_at = COALESCE(email_verified_at, :now),
                     phone_verified_at = COALESCE(phone_verified_at, :now),
                     status = 'active',
                     updated_at = now()
-                WHERE id = :id""")
+                WHERE id = :id AND status NOT IN ('suspended', 'disabled', 'closed')""")
                 .param("now", now)
                 .param("id", account.id())
                 .update();
+        if (updated != 1) {
+            throw ApiException.forbidden("This account is suspended. Contact ELEPAY support.");
+        }
 
         List<String> roles = parseRoles(account.roles());
-        String token = mintJwt(account, roles);
+        List<String> amr = new ArrayList<>(List.of("pwd", "email_otp", "sms_otp"));
+        amr.addAll(extraAmr);
+        boolean keyUsed = !extraAmr.isEmpty();
+        boolean setupRequired = false;
+        if (securityKeys != null && securityKeys.required() && !keyUsed && SecurityKeyService.eligible(roles)) {
+            // Mandatory mode: privileged roles only travel in key-verified tokens.
+            roles = roles.stream().filter(r -> !SecurityKeyService.ELIGIBLE_ROLES.contains(r)).toList();
+            if (roles.isEmpty()) roles = List.of("user");
+            setupRequired = true;
+        }
+        String token = mintJwt(account, roles, amr);
         return new VerifyResponse(
                 true,
                 true,
@@ -253,7 +416,10 @@ public class NativeAuthService {
                 token,
                 "Bearer",
                 jwtTtlSeconds,
-                new AuthUserView(account.id(), account.fullName(), account.email(), account.phone(), roles, true, true)
+                new AuthUserView(account.id(), account.fullName(), account.email(), account.phone(), roles, true, true),
+                false,
+                null,
+                setupRequired
         );
     }
 
@@ -269,7 +435,7 @@ public class NativeAuthService {
         if (ch.attempts() >= ch.maxAttempts()) {
             throw ApiException.forbidden("Verification challenge is locked due to too many failed attempts");
         }
-        if (ch.resendCount() >= MAX_RESENDS) {
+        if (ch.resendCount() >= maxResends) {
             throw ApiException.forbidden("Maximum code resends reached. Please start sign-in again.");
         }
         OffsetDateTime now = OffsetDateTime.now();
@@ -280,9 +446,12 @@ public class NativeAuthService {
         }
 
         AccountRow account = findById(ch.accountId());
+        if (isAccountBlocked(account.status())) {
+            throw ApiException.forbidden("This account is suspended. Contact ELEPAY support.");
+        }
         String emailCode = References.digits(6);
         String smsCode = References.digits(6);
-        OffsetDateTime expiresAt = now.plusMinutes(CHALLENGE_TTL_MINUTES);
+        OffsetDateTime expiresAt = now.plusMinutes(challengeTtlMinutes);
 
         String purposeLabel = switch (ch.purpose()) {
             case "register" -> "account registration";
@@ -314,7 +483,7 @@ public class NativeAuthService {
         return new ChallengeResponse(
                 challengeId, ch.purpose(), List.of("email", "sms"),
                 receipt.maskedEmail(), receipt.maskedPhone(),
-                CHALLENGE_TTL_MINUTES * 60, false, false);
+                challengeTtlMinutes * 60, false, false);
     }
 
     @Transactional
@@ -327,9 +496,14 @@ public class NativeAuthService {
             // Return a synthetic non-enumerating response shape when account is unknown.
             return new ChallengeResponse(
                     UUID.randomUUID(), "reset_password", List.of("email", "sms"),
-                    "***", "****", CHALLENGE_TTL_MINUTES * 60, false, false);
+                    "***", "****", challengeTtlMinutes * 60, false, false);
         }
         AccountRow account = opt.get();
+        if (isAccountBlocked(account.status())) {
+            return new ChallengeResponse(
+                    UUID.randomUUID(), "reset_password", List.of("email", "sms"),
+                    "***", "****", challengeTtlMinutes * 60, false, false);
+        }
         return createAndDispatchChallenge(account.id(), account.email(), account.phone(), "reset_password",
                 "ELEPAY Password Reset Codes", "password reset");
     }
@@ -340,6 +514,10 @@ public class NativeAuthService {
         ChallengeRow ch = loadChallengeForUpdate(challengeId);
         if (!"reset_password".equals(ch.purpose())) {
             throw ApiException.badRequest("invalid_challenge", "Invalid password reset challenge");
+        }
+        AccountRow account = findById(ch.accountId());
+        if (isAccountBlocked(account.status())) {
+            throw ApiException.forbidden("This account is suspended. Contact ELEPAY support.");
         }
         OffsetDateTime now = OffsetDateTime.now();
         if (ch.consumedAt() != null || ch.expiresAt().isBefore(now) || ch.attempts() >= ch.maxAttempts()) {
@@ -363,6 +541,17 @@ public class NativeAuthService {
                 SET email_verified_at = :now, sms_verified_at = :now, consumed_at = :now
                 WHERE id = :id""")
                 .param("now", now).param("id", challengeId).update();
+        if (sessionService != null) {
+            sessionService.revokeAllForUser(account.id().toString(), account.email());
+        }
+    }
+
+    /** Revokes a specific JWT session on explicit logout. */
+    @Transactional
+    public void logout(String jti) {
+        if (sessionService != null && jti != null && !jti.isBlank()) {
+            sessionService.revokeToken(jti, Duration.ofSeconds(jwtTtlSeconds));
+        }
     }
 
     public static final java.util.Set<String> ALLOWED_ROLES = java.util.Set.of(
@@ -457,6 +646,9 @@ public class NativeAuthService {
             }
         }
 
+        List<String> beforeRoles = parseRoles(target.roles());
+        String beforeStatus = target.status();
+
         db.sql("""
                 UPDATE auth_account
                 SET roles = :roles, status = :status, updated_at = now()
@@ -465,6 +657,21 @@ public class NativeAuthService {
                 .param("status", nextStatus)
                 .param("id", accountId)
                 .update();
+
+        if (audit != null) {
+            audit.record(actor.subject(), "auth.account_roles_status_updated", "auth_account:" + accountId,
+                    Map.of("email", target.email(),
+                            "beforeRoles", beforeRoles,
+                            "afterRoles", cleanRoles,
+                            "beforeStatus", beforeStatus,
+                            "afterStatus", nextStatus));
+        }
+
+        boolean statusChanged = !beforeStatus.equalsIgnoreCase(nextStatus);
+        boolean rolesChanged = !beforeRoles.equals(cleanRoles);
+        if (sessionService != null && ("suspended".equalsIgnoreCase(nextStatus) || statusChanged || rolesChanged)) {
+            sessionService.revokeAllForUser(target.id().toString(), target.email());
+        }
 
         return db.sql("""
                 SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at
@@ -489,7 +696,7 @@ public class NativeAuthService {
         String emailCode = References.digits(6);
         String smsCode = References.digits(6);
         OffsetDateTime now = OffsetDateTime.now();
-        OffsetDateTime expiresAt = now.plusMinutes(CHALLENGE_TTL_MINUTES);
+        OffsetDateTime expiresAt = now.plusMinutes(challengeTtlMinutes);
 
         var receipt = verificationDelivery.sendBoth(
                 email, emailCode,
@@ -506,7 +713,7 @@ public class NativeAuthService {
                 .param("purpose", purpose)
                 .param("eh", Idempotency.sha256(emailCode))
                 .param("sh", Idempotency.sha256(smsCode))
-                .param("maxAttempts", MAX_CHALLENGE_ATTEMPTS)
+                .param("maxAttempts", maxChallengeAttempts)
                 .param("now", now)
                 .param("exp", expiresAt)
                 .update();
@@ -514,14 +721,27 @@ public class NativeAuthService {
         return new ChallengeResponse(
                 challengeId, purpose, List.of("email", "sms"),
                 receipt.maskedEmail(), receipt.maskedPhone(),
-                CHALLENGE_TTL_MINUTES * 60, false, false);
+                challengeTtlMinutes * 60, false, false);
     }
 
-    private String mintJwt(AccountRow account, List<String> roles) {
+    private String mintJwt(AccountRow account, List<String> roles, List<String> amr) {
         byte[] secret = resolveSigningSecret();
         try {
             Instant now = Instant.now();
+            String jti;
+            if (sessionService != null) {
+                var session = sessionService.createSession(
+                        account.id().toString(),
+                        Map.of("email", account.email()),
+                        Duration.ofSeconds(jwtTtlSeconds));
+                jti = session.sessionId();
+            } else {
+                jti = UUID.randomUUID().toString();
+            }
             var claims = new JWTClaimsSet.Builder()
+                    .issuer(jwtIssuer)
+                    .audience(jwtAudience)
+                    .jwtID(jti)
                     .subject(account.email())
                     .claim("uid", account.id().toString())
                     .claim("name", account.fullName())
@@ -530,7 +750,7 @@ public class NativeAuthService {
                     .claim("email_verified", true)
                     .claim("phone_number_verified", true)
                     .claim("roles", roles)
-                    .claim("amr", List.of("pwd", "email_otp", "sms_otp"))
+                    .claim("amr", amr)
                     .issueTime(Date.from(now))
                     .expirationTime(Date.from(now.plusSeconds(jwtTtlSeconds)))
                     .build();
@@ -542,6 +762,12 @@ public class NativeAuthService {
         }
     }
 
+    private static boolean isAccountBlocked(String status) {
+        return "suspended".equalsIgnoreCase(status)
+                || "disabled".equalsIgnoreCase(status)
+                || "closed".equalsIgnoreCase(status);
+    }
+
     private byte[] resolveSigningSecret() {
         if (!jwtSigningSecret.isBlank()) {
             byte[] bytes = jwtSigningSecret.getBytes(StandardCharsets.UTF_8);
@@ -550,7 +776,7 @@ public class NativeAuthService {
             }
             return bytes;
         }
-        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production"))
+        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
                 && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
         if (!isProd && env != null) {
             String devSecret = env.getProperty("elepay.security.dev-jwt-secret", "");
@@ -581,6 +807,13 @@ public class NativeAuthService {
         return db.sql("""
                 SELECT id, email, phone, full_name, password_hash, roles, failed_login_attempts, locked_until, status
                 FROM auth_account WHERE id = :id""")
+                .param("id", id).query(this::mapAccount).single();
+    }
+
+    private AccountRow findByIdForUpdate(UUID id) {
+        return db.sql("""
+                SELECT id, email, phone, full_name, password_hash, roles, failed_login_attempts, locked_until, status
+                FROM auth_account WHERE id = :id FOR UPDATE""")
                 .param("id", id).query(this::mapAccount).single();
     }
 

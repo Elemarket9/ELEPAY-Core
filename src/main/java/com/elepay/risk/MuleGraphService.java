@@ -20,9 +20,27 @@ import java.util.UUID;
 public class MuleGraphService {
 
     private final JdbcClient db;
+    private final long minInflowMinorUnits;
+    private final double extremeDrainRatio;
+    private final double highDrainRatio;
+    private final int suspectScoreThreshold;
 
     public MuleGraphService(JdbcClient db) {
+        this(db, 100_000L, 0.95, 0.85, 50);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MuleGraphService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.min-inflow-minor-units:100000}") long minInflowMinorUnits,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.extreme-drain-ratio:0.95}") double extremeDrainRatio,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.high-drain-ratio:0.85}") double highDrainRatio,
+            @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.suspect-score:50}") int suspectScoreThreshold) {
         this.db = db;
+        this.minInflowMinorUnits = minInflowMinorUnits >= 0 ? minInflowMinorUnits : 100_000L;
+        this.extremeDrainRatio = extremeDrainRatio;
+        this.highDrainRatio = highDrainRatio;
+        this.suspectScoreThreshold = suspectScoreThreshold;
     }
 
     public record TransactionFlow(
@@ -135,11 +153,11 @@ public class MuleGraphService {
         int score = 0;
 
         // Drain ratio evaluation: mules retain very little money
-        if (inStats.totalInflow >= 100_000L) { // at least 1,000 GHS moved
-            if (drainRatio >= 0.95) {
+        if (inStats.totalInflow >= minInflowMinorUnits) {
+            if (drainRatio >= extremeDrainRatio) {
                 score += 35;
                 factors.add(String.format("EXTREME_DRAIN_RATIO (%.1f%% of inflow transferred out immediately)", drainRatio * 100));
-            } else if (drainRatio >= 0.85) {
+            } else if (drainRatio >= highDrainRatio) {
                 score += 20;
                 factors.add(String.format("HIGH_DRAIN_RATIO (%.1f%% of inflow transferred out)", drainRatio * 100));
             }
@@ -161,7 +179,7 @@ public class MuleGraphService {
         }
 
         int muleScore = Math.min(100, score);
-        boolean isSuspect = muleScore >= 50;
+        boolean isSuspect = muleScore >= suspectScoreThreshold;
 
         // Upsert node
         db.sql("""

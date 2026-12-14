@@ -1,6 +1,7 @@
 package com.elepay.bills;
 
 import com.elepay.PostgresTestBase;
+import com.elepay.ledger.Ledger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +16,17 @@ class BulkAirtimeBatchEngineTest extends PostgresTestBase {
     @Autowired
     private BulkAirtimeBatchEngine bulkEngine;
 
+    @Autowired
+    private Ledger ledger;
+
+    /** Tops up a customer's wallet from sandbox clearing so the purchase has real funds to draw on. */
+    private void fund(UUID customerId, long pesewas) {
+        String wallet = ledger.open("customer", customerId, "available", Ledger.GHS);
+        ledger.post(Ledger.Posting.of("airtime-test-funding-" + customerId, customerId.toString(), "topup", List.of(
+                Ledger.Leg.debit(Ledger.clearing("sandbox"), pesewas),
+                Ledger.Leg.credit(wallet, pesewas))));
+    }
+
     @Test
     @DisplayName("Bulk airtime batch: mass multi-carrier top-up with atomic funding deduction")
     void testBulkAirtimeBatch() {
@@ -27,6 +39,7 @@ class BulkAirtimeBatchEngineTest extends PostgresTestBase {
                 new BulkAirtimeBatchEngine.AirtimeBatchItem("+233263334455", "AIRTELTIGO", 3000L, "ITEM-3")
         );
 
+        fund(sponsorId, 10_000L);
         var result = bulkEngine.processBatch(sponsorId, batchRef, items);
 
         assertThat(result).isNotNull();

@@ -36,6 +36,13 @@ public class CustomerDirectory {
                 .query(Long.class).single() > 0;
     }
 
+    /** The customer a wallet operation (top-up, withdrawal) belongs to. */
+    public Optional<UUID> customerOfOperation(UUID operationId) {
+        if (operationId == null) return Optional.empty();
+        return db.sql("SELECT customer_id FROM wallet_operation WHERE id = :id").param("id", operationId)
+                .query(UUID.class).optional();
+    }
+
     public Optional<String> phoneOf(UUID customer) {
         return db.sql("SELECT phone FROM customer WHERE id = :id").param("id", customer)
                 .query(String.class).optional();

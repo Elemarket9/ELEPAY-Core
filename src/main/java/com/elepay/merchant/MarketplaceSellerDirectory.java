@@ -18,9 +18,9 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/v1/merchants/{marketplace}/seller-directory")
 class MarketplaceSellerDirectory {
-    record Entry(@NotBlank @Pattern(regexp="[A-Za-z0-9._:-]{1,128}") String externalSellerId,
+    record SellerSyncEntry(@NotBlank @Pattern(regexp="[A-Za-z0-9._:-]{1,128}") String externalSellerId,
                  String merchantCode, Merchants.Application profile, Boolean marketplaceApproved, @Size(max=200) String evidenceReference) {}
-    record Result(String externalSellerId, UUID merchantId, String status, boolean payoutDestinationReady, String detail) {}
+    record SellerSyncResult(String externalSellerId, UUID merchantId, String status, boolean payoutDestinationReady, String detail) {}
 
     private final JdbcClient db;
     private final MerchantAccess access;
@@ -40,25 +40,25 @@ class MarketplaceSellerDirectory {
     }
 
     @PostMapping("/sync")
-    public List<Result> sync(@PathVariable UUID marketplace, @RequestBody List<Entry> entries) {
+    public List<SellerSyncResult> sync(@PathVariable UUID marketplace, @RequestBody List<SellerSyncEntry> entries) {
         var actor = access.require(marketplace, MerchantAccess.Permission.SELLER_SYNC).actor();
         if (!access.find(marketplace).orElseThrow().kind().equals("marketplace"))
             throw ApiException.forbidden("Seller sync requires a marketplace");
         if (entries.isEmpty() || entries.size() > 500)
             throw ApiException.badRequest("invalid_batch", "Send between 1 and 500 sellers");
-        List<Result> results = new ArrayList<>();
-        for (Entry entry : entries) {
+        List<SellerSyncResult> results = new ArrayList<>();
+        for (SellerSyncEntry entry : entries) {
             try {
                 results.add(tx.execute(s -> syncOne(marketplace, entry, actor.subject())));
             } catch (ApiException error) {
-                results.add(new Result(entry == null ? null : entry.externalSellerId(), null,
+                results.add(new SellerSyncResult(entry == null ? null : entry.externalSellerId(), null,
                         error.code(), false, error.getMessage()));
             }
         }
         return results;
     }
 
-    private Result syncOne(UUID marketplace, Entry entry, String actor) {
+    private SellerSyncResult syncOne(UUID marketplace, SellerSyncEntry entry, String actor) {
         if (entry == null || !validation.validate(entry).isEmpty())
             throw ApiException.badRequest("invalid_entry", "Check the seller ID and evidence reference");
         // Serialize concurrent creation and retries for this external identity.
@@ -169,12 +169,12 @@ class MarketplaceSellerDirectory {
     }
 
     @GetMapping("/{externalId}")
-    public Result lookup(@PathVariable UUID marketplace, @PathVariable String externalId) {
+    public SellerSyncResult lookup(@PathVariable UUID marketplace, @PathVariable String externalId) {
         access.require(marketplace, MerchantAccess.Permission.VIEW);
         return status(marketplace, externalId);
     }
 
-    private Result status(UUID marketplace, String externalId) {
+    private SellerSyncResult status(UUID marketplace, String externalId) {
         return db.sql("""
                 SELECT d.seller_id, CASE WHEN r.status <> 'active' THEN r.status ELSE m.status END,
                   EXISTS (SELECT 1 FROM settlement_destination t WHERE t.owner_type='merchant' AND t.owner_id=m.id
@@ -184,7 +184,7 @@ class MarketplaceSellerDirectory {
                 JOIN marketplace_seller r USING (marketplace_id,seller_id)
                 WHERE d.marketplace_id=:m AND d.external_id=:e""")
                 .param("m", marketplace).param("e", externalId)
-                .query((rs,i) -> new Result(externalId, rs.getObject(1, UUID.class), rs.getString(2), rs.getBoolean(3), null))
+                .query((rs,i) -> new SellerSyncResult(externalId, rs.getObject(1, UUID.class), rs.getString(2), rs.getBoolean(3), null))
                 .optional().orElseThrow(() -> ApiException.notFound("Unknown external seller"));
     }
 }

@@ -53,19 +53,12 @@ public class BehavioralBiometricsService {
         int anomalyScore = 0;
         boolean botDetected = false;
 
-        // 1. Accessibility check: do not penalize assistive technologies or tremor patterns
-        if (telemetry.accessibilityAssistiveTechActive()) {
-            signals.add("ACCESSIBILITY_ASSISTIVE_TECH_ACTIVE: Bypassing strict timing gates");
-            persistProfile(telemetry, false, 0, "ASSISTIVE_TECH_ACTIVE", now);
-            return new BiometricAssessment(
-                    telemetry.actorId(),
-                    telemetry.sessionId(),
-                    false,
-                    0,
-                    "ASSISTIVE_TECH_ACTIVE",
-                    signals,
-                    RiskDecision.ALLOW
-            );
+        // 1. Accessibility flag: exempt linear pointer trajectory (e.g. switch/head-tracking devices),
+        // but NEVER short-circuit superhuman keystroke speed, zero-variance cadence, or extreme velocity.
+        boolean assistive = telemetry.accessibilityAssistiveTechActive();
+        String accessFlag = assistive ? "ASSISTIVE_TECH_ACTIVE" : "STANDARD";
+        if (assistive) {
+            signals.add("ACCESSIBILITY_ASSISTIVE_TECH_ACTIVE: Linear pointer trajectory exempted");
         }
 
         // 2. Keystroke timing anomaly checks:
@@ -84,13 +77,14 @@ public class BehavioralBiometricsService {
         // Human mouse movements naturally follow curved arcs (curvature > 1.05).
         // Bots and synthetic scripts typically move in strictly Euclidean straight lines (curvature == 1.0).
         if (telemetry.pointerVelocityAvg() > 0) {
-            if (telemetry.pointerCurvatureScore() <= 1.001) {
+            if (telemetry.pointerVelocityAvg() > 5000.0) {
+                anomalyScore += 30;
+                signals.add("ABNORMAL_POINTER_VELOCITY (> 5000 px/s)");
+            }
+            if (!assistive && telemetry.pointerCurvatureScore() <= 1.001) {
                 anomalyScore += 40;
                 botDetected = true;
                 signals.add("PERFECT_LINEAR_POINTER_TRAJECTORY: Zero human arc curvature");
-            } else if (telemetry.pointerVelocityAvg() > 5000.0) {
-                anomalyScore += 30;
-                signals.add("ABNORMAL_POINTER_VELOCITY (> 5000 px/s)");
             }
         }
 
@@ -100,18 +94,20 @@ public class BehavioralBiometricsService {
             decision = RiskDecision.REJECT;
         } else if (finalScore >= 35) {
             decision = RiskDecision.STEP_UP;
+        } else if (finalScore > 0) {
+            decision = RiskDecision.STEP_UP;
         } else {
             decision = RiskDecision.ALLOW;
         }
 
-        persistProfile(telemetry, botDetected, finalScore, "STANDARD", now);
+        persistProfile(telemetry, botDetected, finalScore, accessFlag, now);
 
         return new BiometricAssessment(
                 telemetry.actorId(),
                 telemetry.sessionId(),
                 botDetected,
                 finalScore,
-                "STANDARD",
+                accessFlag,
                 signals,
                 decision
         );

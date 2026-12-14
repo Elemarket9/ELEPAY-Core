@@ -38,7 +38,7 @@ services:
       redis:
         condition: service_healthy
     environment:
-      SPRING_PROFILES_ACTIVE: sandbox,dev
+      SPRING_PROFILES_ACTIVE: ${ELEPAY_SANDBOX_PROFILES:-sandbox,dev}
       ELEPAY_BIND_ADDRESS: 0.0.0.0
       ELEPAY_MANAGEMENT_ADDRESS: 0.0.0.0
       ELEPAY_DB_URL: jdbc:postgresql://postgres:5432/elepay
@@ -46,7 +46,8 @@ services:
       ELEPAY_DB_PASSWORD: ${ELEPAY_DB_PASSWORD:-local-sandbox-only}
       ELEPAY_REDIS_HOST: redis
       ELEPAY_REDIS_PORT: 6379
-      ELEPAY_PUBLIC_BASE_URL: http://localhost:8080
+      ELEPAY_PUBLIC_BASE_URL: ${ELEPAY_PUBLIC_BASE_URL:-http://localhost:8080}
+      ELEPAY_CORS_ALLOWED_ORIGINS: ${ELEPAY_CORS_ALLOWED_ORIGINS:-}
       ELEPAY_SANDBOX_ENABLED: "true"
       ELEPAY_RAILS_DEFAULT: sandbox
       ELEPAY_SECURITY_DEV_JWT_SECRET: ${ELEPAY_DEV_JWT_SECRET:-sandbox-only-dev-secret-change-me-32bytes}

@@ -52,6 +52,9 @@ public class ReadWriteDataSourceConfig {
             @Value("${spring.datasource.hikari.maximum-pool-size:50}") int maxPoolSize,
             @Value("${spring.datasource.hikari.minimum-idle:10}") int minIdle,
             @Value("${spring.datasource.hikari.leak-detection-threshold:60000}") long leakThreshold,
+            @Value("${spring.datasource.hikari.idle-timeout:300000}") long idleTimeout,
+            @Value("${spring.datasource.hikari.connection-timeout:20000}") long connectionTimeout,
+            @Value("${spring.datasource.hikari.max-lifetime:1800000}") long maxLifetime,
             @Value("${elepay.datasource.pgbouncer.transaction-pooling:false}") boolean pgBouncerTxMode,
             @Value("${elepay.datasource.ssl-mode:prefer}") String sslMode,
             ReplicaHealthTracker replicaHealthTracker,
@@ -59,13 +62,13 @@ public class ReadWriteDataSourceConfig {
 
         HikariDataSource primaryDs = createHikariDataSource(
                 "ElepayPrimaryPool", primaryUrl, username, password, maxPoolSize, minIdle, leakThreshold, false,
-                pgBouncerTxMode, sslMode);
+                pgBouncerTxMode, sslMode, idleTimeout, connectionTimeout, maxLifetime);
 
         HikariDataSource replicaDs = null;
         if (isDistinctReplicaUrl(primaryUrl, replicaUrl)) {
             replicaDs = createHikariDataSource(
                     "ElepayReplicaPool", replicaUrl.trim(), username, password, maxPoolSize, minIdle, leakThreshold, true,
-                    pgBouncerTxMode, sslMode);
+                    pgBouncerTxMode, sslMode, idleTimeout, connectionTimeout, maxLifetime);
             log.info("Configured CellAwareRoutingDataSource with distinct primary and read-replica pools for {}",
                     CellDataSourceKey.DEFAULT_CELL_ID);
         } else {
@@ -109,9 +112,20 @@ public class ReadWriteDataSourceConfig {
             String poolName, String jdbcUrl, String user, String pass,
             int maxPool, int minIdle, long leakThreshold, boolean readOnly,
             boolean pgBouncerTxMode, String sslMode) {
+        return createHikariDataSource(
+                poolName, jdbcUrl, user, pass, maxPool, minIdle, leakThreshold, readOnly,
+                pgBouncerTxMode, sslMode, 300_000L, 20_000L, 1_800_000L);
+    }
+
+    public static HikariDataSource createHikariDataSource(
+            String poolName, String jdbcUrl, String user, String pass,
+            int maxPool, int minIdle, long leakThreshold, boolean readOnly,
+            boolean pgBouncerTxMode, String sslMode,
+            long idleTimeout, long connectionTimeout, long maxLifetime) {
 
         HikariConfig config = buildHikariConfig(
-                poolName, jdbcUrl, user, pass, maxPool, minIdle, leakThreshold, readOnly, pgBouncerTxMode, sslMode);
+                poolName, jdbcUrl, user, pass, maxPool, minIdle, leakThreshold, readOnly,
+                pgBouncerTxMode, sslMode, idleTimeout, connectionTimeout, maxLifetime);
         return new HikariDataSource(config);
     }
 
@@ -126,6 +140,16 @@ public class ReadWriteDataSourceConfig {
             String poolName, String jdbcUrl, String user, String pass,
             int maxPool, int minIdle, long leakThreshold, boolean readOnly,
             boolean pgBouncerTxMode, String sslMode) {
+        return buildHikariConfig(
+                poolName, jdbcUrl, user, pass, maxPool, minIdle, leakThreshold, readOnly,
+                pgBouncerTxMode, sslMode, 300_000L, 20_000L, 1_800_000L);
+    }
+
+    static HikariConfig buildHikariConfig(
+            String poolName, String jdbcUrl, String user, String pass,
+            int maxPool, int minIdle, long leakThreshold, boolean readOnly,
+            boolean pgBouncerTxMode, String sslMode,
+            long idleTimeout, long connectionTimeout, long maxLifetime) {
 
         HikariConfig config = new HikariConfig();
         config.setPoolName(poolName);
@@ -134,9 +158,9 @@ public class ReadWriteDataSourceConfig {
         config.setPassword(pass);
         config.setMaximumPoolSize(maxPool);
         config.setMinimumIdle(minIdle);
-        config.setIdleTimeout(300000);
-        config.setConnectionTimeout(20000);
-        config.setMaxLifetime(1800000);
+        config.setIdleTimeout(Math.max(10_000L, idleTimeout));
+        config.setConnectionTimeout(Math.max(1_000L, connectionTimeout));
+        config.setMaxLifetime(Math.max(30_000L, maxLifetime));
         config.setLeakDetectionThreshold(leakThreshold);
         config.setReadOnly(readOnly);
         PgBouncerConnectionPoolManager.applyPgBouncerAndTlsProperties(config, pgBouncerTxMode, sslMode);

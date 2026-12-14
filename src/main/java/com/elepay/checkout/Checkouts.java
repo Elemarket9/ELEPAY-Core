@@ -113,7 +113,11 @@ class Checkouts {
     public CheckoutCreated create(@PathVariable UUID merchantId, @RequestHeader("Idempotency-Key") String key,
                                   @Valid @RequestBody CreateCheckout request) {
         var a = access.require(merchantId, COLLECT);
-        return idempotency.execute("checkout-create:" + merchantId, key, request, CheckoutCreated.class, () -> {
+        UUID branch = branchFor(a, request.branchId());
+        String idempotencyScope = branch == null
+                ? "checkout-create:" + merchantId
+                : "checkout-create:" + merchantId + ":branch:" + branch;
+        return idempotency.execute(idempotencyScope, key, request, CheckoutCreated.class, () -> {
             List<CheckoutService.AllocationRequest> allocations;
             if (request.allocations() == null || request.allocations().isEmpty()) {
                 if (request.amount() == null) throw ApiException.badRequest("amount_required", "Provide an amount or allocations");
@@ -124,7 +128,6 @@ class Checkouts {
                         x.recipient(merchantId, access), x.kind(), x.amount(), x.description(), x.category(),
                         x.reserveBps(), x.releaseCondition())).toList();
             }
-            UUID branch = branchFor(a, request.branchId());
             var c = checkouts.create(merchantId, branch, null, allocations, request.description(),
                     request.expiresInMinutes() == null ? 60 : request.expiresInMinutes(), a.actor().subject(),
                     request.orderReference());
@@ -240,6 +243,12 @@ class Checkouts {
     public CheckoutSummary delivered(@PathVariable UUID merchantId, @PathVariable String reference,
                                      @Valid @RequestBody(required = false) DeliveryRequest request) {
         var a = access.require(merchantId, COLLECT);
+        if (a.branchScoped()) {
+            var existing = checkouts.load(reference, false);
+            if (!existing.collectorId().equals(merchantId) || !a.branchId().equals(existing.branchId())) {
+                throw ApiException.notFound("Checkout not found");
+            }
+        }
         var c = checkouts.confirmDelivery(merchantId, reference, request == null ? null : request.lines(),
                 a.actor().subject());
         checkouts.settleDue(false, null, c.id());
@@ -271,7 +280,7 @@ class Checkouts {
                 rules, request.changeReason(), a.actor().subject());
     }
 
-    /** Releases retained merchant reserves (ops only, idempotent, dual-controlled when enforced). */
+    /** Releases retained merchant reserves (finance ops only, idempotent, dual-controlled when enforced). */
     @PostMapping("/checkouts/{reference}/allocations/{line}/release-reserve")
     public CheckoutService.ReserveRelease releaseReserve(@PathVariable UUID merchantId,
                                                          @PathVariable String reference,
@@ -279,7 +288,7 @@ class Checkouts {
                                                          @RequestHeader(value = "Idempotency-Key", required = false) String key,
                                                          @Valid @RequestBody ReserveReleaseRequest request) {
         var actor = com.elepay.identity.Actor.current();
-        actor.requireOps();
+        actor.requireFinance();
         if (key == null || key.isBlank()) {
             throw ApiException.badRequest("missing_idempotency_key", "Idempotency-Key header is required");
         }
@@ -321,12 +330,37 @@ class Checkouts {
         return refund;
     }
 
+    @PostMapping("/refunds/{refundId}/retry")
+    public Map<String, Object> retryRefund(@PathVariable UUID merchantId, @PathVariable UUID refundId,
+                                           @RequestHeader("Idempotency-Key") String key) {
+        var a = access.require(merchantId, REFUND);
+        boolean belongsToMerchant = Boolean.TRUE.equals(db.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM refund r
+                    JOIN checkout c ON c.id = r.checkout_id
+                    JOIN checkout_allocation al ON al.checkout_id = r.checkout_id AND al.line = r.line
+                    WHERE r.id = :rid AND (al.merchant_id = :m OR c.collector_id = :m)
+                )""")
+                .param("rid", refundId).param("m", merchantId).query(Boolean.class).single());
+        if (!belongsToMerchant) {
+            throw ApiException.notFound("Refund not found");
+        }
+        UUID railTx = txRetry.execute(() -> idempotency.execute("refund-retry:" + merchantId, key,
+                Map.of("refundId", refundId.toString()), UUID.class,
+                () -> checkouts.retryFailedRailRefund(refundId, a.actor().subject())));
+        if (railTx != null) {
+            rails.submit(railTx);
+        }
+        String status = db.sql("SELECT status FROM refund WHERE id = :id").param("id", refundId).query(String.class).single();
+        return Map.of("refundId", refundId.toString(), "railTxId", String.valueOf(railTx), "status", status);
+    }
+
     @GetMapping("/refunds")
     @Transactional(readOnly = true)
     public List<Map<String, Object>> refunds(@PathVariable UUID merchantId) {
         access.require(merchantId, FINANCE_VIEW);
         return db.sql("""
-                SELECT r.reference, c.reference AS checkout, r.line, r.amount, r.fee_returned,
+                SELECT r.id, r.reference, c.reference AS checkout, r.line, r.amount, r.fee_returned,
                        r.platform_fee_returned, r.destination, r.status, r.reason, r.created_at
                 FROM refund r JOIN checkout c ON c.id = r.checkout_id
                 JOIN checkout_allocation a ON a.checkout_id = r.checkout_id AND a.line = r.line

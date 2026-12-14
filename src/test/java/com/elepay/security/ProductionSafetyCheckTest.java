@@ -26,6 +26,7 @@ class ProductionSafetyCheckTest {
                 .withProperty("elepay.pos.dukpt.bdk-hex", "A1B2C3D4E5F60718293A4B5C6D7E8F90")
                 .withProperty("elepay.environment", "production")
                 .withProperty("elepay.security.trusted-proxies", "10.0.0.0/8")
+                .withProperty("server.tomcat.remoteip.internal-proxies", "10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}")
                 .withProperty("elepay.outbound.partner-egress.allowed-hosts", "api.ghipss.com,proxy.momoapi.mtn.com");
     }
 
@@ -126,5 +127,21 @@ class ProductionSafetyCheckTest {
         var upperFalse = safe().withProperty(DormantModules.PROPERTY, " FALSE ");
         assertThat(ProductionSafetyCheck.problems(upperFalse)).isEmpty();
         new ProductionSafetyCheck(upperFalse);
+    }
+
+    @Test
+    void disablingEdgeProtectionIsRefused() {
+        var env = safe().withProperty("elepay.edge.enabled", "false");
+        assertThat(ProductionSafetyCheck.problems(env)).anyMatch(p -> p.contains("elepay.edge.enabled"));
+    }
+
+    @Test
+    void anUnboundedOrHugeEdgeBodyCapIsRefused() {
+        assertThat(ProductionSafetyCheck.problems(safe().withProperty("elepay.edge.max-body-bytes", "0")))
+                .anyMatch(p -> p.contains("elepay.edge.max-body-bytes"));
+        assertThat(ProductionSafetyCheck.problems(safe().withProperty("elepay.edge.max-body-bytes", "1073741824")))
+                .anyMatch(p -> p.contains("elepay.edge.max-body-bytes"));
+        assertThat(ProductionSafetyCheck.problems(safe().withProperty("elepay.edge.max-body-bytes", "1048576")))
+                .noneMatch(p -> p.contains("elepay.edge.max-body-bytes"));
     }
 }

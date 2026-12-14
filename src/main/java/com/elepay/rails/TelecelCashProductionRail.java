@@ -72,6 +72,20 @@ public class TelecelCashProductionRail implements PaymentRail {
     private final NetworkHealthDetector health;
     private final HttpClient client;
     private final Map<String, CachedToken> tokenCache = new ConcurrentHashMap<>();
+    private Duration requestTimeout = Duration.ofSeconds(15);
+    private int feeBps = 75;
+    private long feeCapPesewas = 750L;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRailTuning(
+            @Value("${elepay.rails.telecel.request-timeout-seconds:15}") long requestTimeoutSeconds,
+            @Value("${elepay.rails.telecel.fee-bps:75}") int feeBps,
+            @Value("${elepay.rails.telecel.fee-cap-pesewas:750}") long feeCapPesewas
+    ) {
+        if (requestTimeoutSeconds > 0) this.requestTimeout = Duration.ofSeconds(requestTimeoutSeconds);
+        if (feeBps >= 0) this.feeBps = feeBps;
+        if (feeCapPesewas >= 0) this.feeCapPesewas = feeCapPesewas;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public TelecelCashProductionRail(
@@ -81,16 +95,29 @@ public class TelecelCashProductionRail implements PaymentRail {
             @Value("${elepay.rails.telecel.client-id:}") String clientId,
             @Value("${elepay.rails.telecel.client-secret:}") String clientSecret,
             @Value("${elepay.rails.telecel.merchant-id:}") String merchantId,
-            @Value("${elepay.rails.telecel.webhook-secret:}") String webhookSecret
+            @Value("${elepay.rails.telecel.webhook-secret:}") String webhookSecret,
+            @Value("${elepay.rails.telecel.connect-timeout-seconds:5}") long connectTimeoutSeconds
     ) {
         this(
                 json,
                 health,
                 (baseUrl == null || baseUrl.isBlank()) ? URI.create("https://api.telecel.com.gh") : productionBase(baseUrl),
                 new Credentials(clientId, clientSecret, merchantId, webhookSecret),
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.max(1L, connectTimeoutSeconds)))
                         .followRedirects(HttpClient.Redirect.NEVER).build()
         );
+    }
+
+    public TelecelCashProductionRail(
+            ObjectMapper json,
+            NetworkHealthDetector health,
+            String baseUrl,
+            String clientId,
+            String clientSecret,
+            String merchantId,
+            String webhookSecret
+    ) {
+        this(json, health, baseUrl, clientId, clientSecret, merchantId, webhookSecret, 5L);
     }
 
     public TelecelCashProductionRail(
@@ -127,6 +154,14 @@ public class TelecelCashProductionRail implements PaymentRail {
     public static long calculateFee(long amount) {
         long fee = (amount * 75L) / 10000L; // 0.75%
         return Math.min(fee, 750L); // Capped at 750 pesewas
+    }
+
+    private long computeFee(long amount) {
+        long fee = java.math.BigInteger.valueOf(amount)
+                .multiply(java.math.BigInteger.valueOf(feeBps))
+                .divide(java.math.BigInteger.valueOf(10_000L))
+                .longValue();
+        return feeCapPesewas > 0 ? Math.min(fee, feeCapPesewas) : fee;
     }
 
     public boolean isConfigured() {
@@ -200,7 +235,7 @@ public class TelecelCashProductionRail implements PaymentRail {
             return new Result(Status.FAILED, null, amount, currency, null, null, "Invalid Ghana currency or amount");
         }
         long start = System.currentTimeMillis();
-        long fee = calculateFee(amount);
+        long fee = computeFee(amount);
         try {
             String msisdn = References.msisdn(phone);
             String token = getOrRefreshToken(false);
@@ -315,7 +350,7 @@ public class TelecelCashProductionRail implements PaymentRail {
             } catch (RuntimeException parseError) {
                 return Result.unknown("Telecel Cash status unavailable: invalid non-JSON response");
             }
-            return parseStatus(statusNode, reference);
+            return parseStatus(statusNode, reference, this::computeFee);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Result.unknown("Telecel Cash status request interrupted");
@@ -329,6 +364,10 @@ public class TelecelCashProductionRail implements PaymentRail {
     }
 
     public static Result parseStatus(JsonNode node, String reference) {
+        return parseStatus(node, reference, TelecelCashProductionRail::calculateFee);
+    }
+
+    static Result parseStatus(JsonNode node, String reference, java.util.function.LongUnaryOperator feeCalculator) {
         String ref = node.path("reference").asString("");
         if (ref.isBlank()) ref = node.path("externalId").asString("");
         if (!reference.equals(ref)) {
@@ -355,7 +394,7 @@ public class TelecelCashProductionRail implements PaymentRail {
             if (amount <= 0 || !"GHS".equals(currency) || financialId.isBlank()) {
                 return Result.unknown("Telecel success lacks financial evidence");
             }
-            long fee = calculateFee(amount);
+            long fee = feeCalculator.applyAsLong(amount);
             return new Result(Status.SUCCEEDED, financialId, amount, currency, fee, null, "Telecel Cash confirmed");
         } catch (RuntimeException e) {
             return Result.unknown("Telecel amount evidence malformed");
@@ -363,7 +402,7 @@ public class TelecelCashProductionRail implements PaymentRail {
     }
 
     private HttpRequest.Builder buildRequest(String path) {
-        return HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(15))
+        return HttpRequest.newBuilder(base.resolve(path)).timeout(requestTimeout)
                 .header("User-Agent", "ELEPAY-Core/1.0")
                 .header("Accept", "application/json");
     }
@@ -468,7 +507,7 @@ public class TelecelCashProductionRail implements PaymentRail {
                 default -> Status.PENDING;
             };
 
-            Result result = new Result(outcome, railRef, amount, currency, calculateFee(amount), null, "Telecel callback processed");
+            Result result = new Result(outcome, railRef, amount, currency, computeFee(amount), null, "Telecel callback processed");
             return new Callback("telecel:" + reference + ":" + status, event, "charge", reference, railRef, result);
         } catch (InvalidCallbackException e) {
             throw e;

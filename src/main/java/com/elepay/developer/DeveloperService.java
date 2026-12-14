@@ -29,9 +29,19 @@ public class DeveloperService {
     private static final Logger log = LoggerFactory.getLogger(DeveloperService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
     public static final Set<String> ALLOWED_SCOPES = com.elepay.identity.ApiKeys.SCOPES;
-    public static final Set<String> DEFAULT_EVENT_TYPES = Set.of(
-            "checkout.paid", "payment.failed", "payout.completed", "refund.created", "mandate.active"
-    );
+    /**
+     * New endpoints receive every event unless the merchant picks types. Subscriptions match an exact type
+     * ({@code checkout.paid}), a group ({@code refund.*}) or everything ({@code *}).
+     */
+    public static final Set<String> DEFAULT_EVENT_TYPES = Set.of("*");
+
+    /** Event types the platform publishes to merchant webhooks. */
+    public static final List<String> SUPPORTED_EVENT_TYPES = List.of(
+            "checkout.paid", "checkout.cancelled", "checkout.delivered", "checkout.reserve.released",
+            "refund.pending", "refund.completed", "dispute.opened", "dispute.resolved",
+            "mandate.created", "mandate.charge_succeeded", "mandate.charge_failed", "mandate.suspended",
+            "mandate.cancelled", "settlement.completed", "fx.transfer.paid", "fx.transfer.failed",
+            "fx.transfer.returned");
 
     private final JdbcClient db;
     private final MerchantAccess access;
@@ -39,16 +49,26 @@ public class DeveloperService {
     private final ObjectMapper json;
     private final com.elepay.identity.ApiKeys apiKeys;
     private final Webhooks webhooks;
+    private final String defaultApiBaseUrl;
 
     public DeveloperService(JdbcClient db, MerchantAccess access, Audit audit, ObjectMapper json,
                             com.elepay.identity.ApiKeys apiKeys, Webhooks webhooks) {
+        this(db, access, audit, json, apiKeys, webhooks, "https://api.elepay.com");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DeveloperService(JdbcClient db, MerchantAccess access, Audit audit, ObjectMapper json,
+                            com.elepay.identity.ApiKeys apiKeys, Webhooks webhooks,
+                            @org.springframework.beans.factory.annotation.Value("${elepay.developer.default-api-base-url:https://api.elepay.com}") String defaultApiBaseUrl) {
         this.db = db;
         this.access = access;
         this.audit = audit;
         this.json = json;
         this.apiKeys = apiKeys;
         this.webhooks = webhooks;
-
+        this.defaultApiBaseUrl = (defaultApiBaseUrl == null || defaultApiBaseUrl.isBlank())
+                ? "https://api.elepay.com"
+                : defaultApiBaseUrl.trim().replaceAll("/+$", "");
     }
 
     // --- Records / DTOs ---
@@ -126,8 +146,14 @@ public class DeveloperService {
         access.require(merchantId, MerchantAccess.Permission.MANAGE);
         var old = apiKeys.rotationSource(merchantId, oldKeyId)
                 .orElseThrow(() -> ApiException.notFound("Active API key not found to rotate"));
+        if (!com.elepay.identity.ApiKeys.isRotatableKeyType(old.keyType())) {
+            throw ApiException.badRequest("device_key_not_rotatable",
+                    "Paired device keys (" + old.keyType() + ") cannot be rotated via the developer portal; revoke and re-pair the device");
+        }
 
-        revokeApiKey(merchantId, oldKeyId, rotatedBy);
+        if (!revokeApiKey(merchantId, oldKeyId, rotatedBy)) {
+            throw ApiException.conflict("api_key_already_revoked", "API key has already been revoked or rotated");
+        }
         String newLabel = (label != null && !label.isBlank()) ? label : (old.label() == null ? "Rotated key" : old.label());
         ApiKeyCreated created = createApiKey(merchantId, newLabel, old.environment(), old.scopes(),
                 old.keyType(), old.allowedIps(), rotatedBy);
@@ -290,19 +316,21 @@ public class DeveloperService {
                 )).optional().orElseThrow(() -> ApiException.notFound("Delivery log entry not found"));
     }
 
-    @Transactional
     public ReplayResult replayDelivery(UUID merchantId, UUID logId, String replayedBy) {
         access.require(merchantId, MerchantAccess.Permission.MANAGE);
         var old = getDeliveryLog(merchantId, logId);
-        var ep = webhooks.endpoint(merchantId, old.endpointId()).map(Webhooks.EndpointView::secret)
+        var ep = webhooks.endpoint(merchantId, old.endpointId())
                 .orElseThrow(() -> ApiException.badRequest("endpoint_missing", "Associated webhook endpoint no longer exists"));
+        if (!ep.active()) {
+            throw ApiException.conflict("webhook_inactive", "Cannot replay deliveries for a deactivated webhook endpoint");
+        }
 
         audit.record(replayedBy, "developer.webhook_delivery_replayed", "merchant:" + merchantId,
                 Map.of("originalLogId", logId.toString(), "endpointId", old.endpointId().toString()));
 
         UUID headerEventId = old.eventId() != null ? old.eventId() : UUID.randomUUID();
         return executeAndLogDelivery(merchantId, old.endpointId(), old.eventId(), headerEventId, old.eventType(),
-                old.requestUrl(), ep, old.requestPayload(), true);
+                ep.url(), ep.secret(), old.requestPayload(), true);
     }
 
     private ReplayResult executeAndLogDelivery(UUID merchantId, UUID endpointId, UUID eventId, UUID headerEventId,
@@ -366,7 +394,7 @@ public class DeveloperService {
 
     public SdkSnippet generateSnippet(String action, String language, String apiKey, String baseUrl) {
         String key = (apiKey != null && !apiKey.isBlank()) ? apiKey : "ek_live_sample_key_123456789";
-        String host = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl : "https://api.elepay.com";
+        String host = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl : defaultApiBaseUrl;
         String lang = (language != null) ? language.toLowerCase() : "curl";
         String act = (action != null) ? action.toLowerCase() : "create_checkout";
 
@@ -648,7 +676,9 @@ public class DeveloperService {
         String checklistJson = "{}";
         try {
             if (checklist != null) checklistJson = json.writeValueAsString(checklist);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            throw ApiException.badRequest("invalid_checklist", "The compliance checklist could not be read");
+        }
 
         db.sql("""
                 INSERT INTO partner_certification (id, merchant_id, partner_name, partner_type, certification_level,

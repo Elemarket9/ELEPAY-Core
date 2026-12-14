@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { colors, ElepayClient, radius, spacing } from "@elepay/mobile-core";
+import { colors, ElepayClient, getMobileConfig, isDevSignInEnabled, radius, serverUrlProblem, spacing } from "@elepay/mobile-core";
 
 interface Props {
   initialBaseUrl: string;
@@ -43,8 +43,9 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
 
   async function submit() {
     const cleanUrl = baseUrl.trim();
-    if (!cleanUrl) {
-      setError("Enter your ELEPAY server URL.");
+    const urlProblem = serverUrlProblem(cleanUrl, __DEV__);
+    if (urlProblem) {
+      setError(urlProblem);
       return;
     }
     setBusy(true);
@@ -155,13 +156,13 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
             autoCapitalize="none"
             autoCorrect={false}
             editable={!challengeId}
-            placeholder="https://api.elepay.gh"
+            placeholder={getMobileConfig().apiUrl || "https://api.example.com"}
             placeholderTextColor={colors.subtle}
           />
 
           {!challengeId && (
             <View style={styles.segment}>
-              {(["login", "register", "dev", "token"] as Mode[]).map((m) => (
+              {(isDevSignInEnabled(__DEV__) ? (["login", "register", "dev", "token"] as Mode[]) : (["login", "register", "token"] as Mode[])).map((m) => (
                 <Pressable
                   key={m}
                   style={[styles.segBtn, mode === m && styles.segBtnActive]}
@@ -257,7 +258,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
                 value={phone}
                 onChangeText={setPhone}
                 keyboardType="phone-pad"
-                placeholder="+233241234567 or 0241234567"
+                placeholder={`+${getMobileConfig().phoneCountryCode}241234567 or 0241234567`}
                 placeholderTextColor={colors.subtle}
               />
               <Text style={styles.label}>Password (min. 8 chars)</Text>

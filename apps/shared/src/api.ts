@@ -1,5 +1,12 @@
+import { getMobileConfig } from "./config";
 import { canonicalV2, hmacSha256Hex } from "./hmac";
-import type { DeviceCredential } from "./types";
+import type { AvailableTenders } from "./tenders";
+import type {
+  DeviceCredential,
+  PushDeviceListResponse,
+  PushDeviceRegistration,
+  RegisteredPushDevice,
+} from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -29,7 +36,9 @@ export function newKey(): string {
   return out;
 }
 
-const DEFAULT_TIMEOUT_MS = 20_000;
+function defaultTimeoutMs(): number {
+  return getMobileConfig().apiTimeoutMs;
+}
 
 export interface CallOptions {
   method?: string;
@@ -153,7 +162,7 @@ export class ElepayClient {
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
       },
-      options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      options.timeoutMs ?? defaultTimeoutMs(),
     );
 
     const text = await response.text();
@@ -319,6 +328,39 @@ export class ElepayClient {
     return res.accessToken;
   }
 
+  /** Register or refresh a Firebase Cloud Messaging (FCM) device token for push notifications. */
+  async registerPushDevice(input: PushDeviceRegistration): Promise<RegisteredPushDevice> {
+    return this.call<RegisteredPushDevice>("/v1/notifications/devices", {
+      method: "POST",
+      body: {
+        token: input.token.trim(),
+        platform: input.platform,
+        appId: input.appId,
+        merchantId: input.merchantId ?? null,
+      },
+    });
+  }
+
+  /** List the authenticated user's active registered FCM push devices (tokens are masked). */
+  async listPushDevices(): Promise<PushDeviceListResponse> {
+    return this.call<PushDeviceListResponse>("/v1/notifications/devices", {
+      method: "GET",
+    });
+  }
+
+  /** Unregister an FCM device token on sign-out so this device stops receiving push alerts. */
+  async unregisterPushDevice(token: string): Promise<{ unregistered: boolean }> {
+    return this.call<{ unregistered: boolean }>("/v1/notifications/devices", {
+      method: "DELETE",
+      body: { token: token.trim() },
+    });
+  }
+
+  /** Payment methods the till may offer right now (driven by admin switches; cash is always included). */
+  async getAvailableTenders(): Promise<AvailableTenders> {
+    return this.call<AvailableTenders>("/v1/pos/tenders/available");
+  }
+
   /** Pair a dedicated KDS tablet using the manager's 6-digit merchant code + 6-digit pairing code. */
   async pairKitchenDevice(merchantCode: string, code: string, deviceName: string): Promise<DeviceCredential> {
     return this.call<DeviceCredential>("/v1/public/kitchen/pair", {
@@ -365,7 +407,7 @@ export class ElepayClient {
         headers,
         body: options.body === undefined ? undefined : body,
       },
-      options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      options.timeoutMs ?? defaultTimeoutMs(),
     );
     const text = await response.text();
     let data: ErrorBody | null = null;

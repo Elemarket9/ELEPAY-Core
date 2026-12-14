@@ -60,11 +60,15 @@ public class PartnerCircuitBreaker {
         if (current == State.OPEN) {
             long elapsed = System.currentTimeMillis() - lastStateTransitionTime;
             if (elapsed >= waitDurationInOpenStateMs) {
-                if (state.compareAndSet(State.OPEN, State.HALF_OPEN)) {
-                    transition(State.OPEN, State.HALF_OPEN, "Wait duration elapsed; entering half-open for probing");
-                    halfOpenProbeCount.set(0);
-                    halfOpenSuccessCount.set(0);
-                    return State.HALF_OPEN;
+                synchronized (this) {
+                    if (state.get() == State.OPEN
+                            && System.currentTimeMillis() - lastStateTransitionTime >= waitDurationInOpenStateMs) {
+                        halfOpenProbeCount.set(0);
+                        halfOpenSuccessCount.set(0);
+                        state.set(State.HALF_OPEN);
+                        transition(State.OPEN, State.HALF_OPEN, "Wait duration elapsed; entering half-open for probing");
+                        return State.HALF_OPEN;
+                    }
                 }
             }
         }
@@ -74,11 +78,12 @@ public class PartnerCircuitBreaker {
     public void recordSuccess() {
         State current = getState();
         if (current == State.HALF_OPEN) {
-            int probes = halfOpenProbeCount.incrementAndGet();
             int successes = halfOpenSuccessCount.incrementAndGet();
             if (successes >= permittedHalfOpenProbes) {
                 if (state.compareAndSet(State.HALF_OPEN, State.CLOSED)) {
                     transition(State.HALF_OPEN, State.CLOSED, "Probes succeeded (" + successes + "/" + permittedHalfOpenProbes + "); circuit recovered");
+                    halfOpenProbeCount.set(0);
+                    halfOpenSuccessCount.set(0);
                     outcomeWindow.clear();
                 }
             }
@@ -95,6 +100,8 @@ public class PartnerCircuitBreaker {
         if (current == State.HALF_OPEN) {
             if (state.compareAndSet(State.HALF_OPEN, State.OPEN)) {
                 transition(State.HALF_OPEN, State.OPEN, "Half-open probe failed; tripping back to open");
+                halfOpenProbeCount.set(0);
+                halfOpenSuccessCount.set(0);
             }
         } else if (current == State.CLOSED) {
             outcomeWindow.addLast(false);
@@ -119,6 +126,13 @@ public class PartnerCircuitBreaker {
         if (current == State.OPEN) {
             long remaining = Math.max(0, waitDurationInOpenStateMs - (System.currentTimeMillis() - lastStateTransitionTime));
             throw new CircuitBreakerOpenException(partnerId, remaining);
+        }
+        if (current == State.HALF_OPEN) {
+            int probe = halfOpenProbeCount.incrementAndGet();
+            if (probe > permittedHalfOpenProbes) {
+                halfOpenProbeCount.decrementAndGet();
+                throw new CircuitBreakerOpenException(partnerId, 0L);
+            }
         }
     }
 

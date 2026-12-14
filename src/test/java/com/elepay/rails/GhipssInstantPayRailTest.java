@@ -77,7 +77,7 @@ class GhipssInstantPayRailTest {
         );
 
         PaymentRail.Payout payout = new PaymentRail.Payout(
-                "GIP-PAYOUT-1", 50000L, "GHS", "bank", "ghipss", "100200300", "Beneficiary", "Interbank"
+                "GIP-PAYOUT-1", 50000L, "GHS", "bank", "GCB", "100200300", "Beneficiary", "Interbank"
         );
         PaymentRail.Result result = unconfigured.payout(payout);
         assertThat(result.status()).isEqualTo(PaymentRail.Status.UNAVAILABLE);
@@ -155,7 +155,7 @@ class GhipssInstantPayRailTest {
         GhipssInstantPayRail rail = new GhipssInstantPayRail(json, health, serverUri, creds, client);
 
         PaymentRail.Payout payout = new PaymentRail.Payout(
-                "GIP-PAY-1", 50000L, "GHS", "bank", "ghipss", "0123456789", "Kwame Mensah", "Salary Payment"
+                "GIP-PAY-1", 50000L, "GHS", "bank", "GCB", "0123456789", "Kwame Mensah", "Salary Payment"
         );
         PaymentRail.Result result = rail.payout(payout);
         assertThat(result.status()).isEqualTo(PaymentRail.Status.SUCCEEDED);
@@ -177,7 +177,7 @@ class GhipssInstantPayRailTest {
         GhipssInstantPayRail rail = new GhipssInstantPayRail(json, health, serverUri, creds, client);
 
         PaymentRail.Payout payout = new PaymentRail.Payout(
-                "GIP-PAY-2", 50000L, "GHS", "bank", "ghipss", "0123456789", "Kwame Mensah", "Salary Payment"
+                "GIP-PAY-2", 50000L, "GHS", "bank", "GCB", "0123456789", "Kwame Mensah", "Salary Payment"
         );
         PaymentRail.Result submitResult = rail.payout(payout);
         assertThat(submitResult.status()).isEqualTo(PaymentRail.Status.PENDING);

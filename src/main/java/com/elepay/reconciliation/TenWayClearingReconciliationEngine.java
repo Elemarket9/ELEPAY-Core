@@ -63,6 +63,14 @@ public class TenWayClearingReconciliationEngine {
     private final ReconSuspenseService suspenseService;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     private final Ledger ledger;
+    private String defaultCurrency = "GHS";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDefaultCurrency(@org.springframework.beans.factory.annotation.Value("${elepay.reconciliation.default-currency:GHS}") String defaultCurrency) {
+        if (defaultCurrency != null && !defaultCurrency.isBlank()) {
+            this.defaultCurrency = defaultCurrency.trim();
+        }
+    }
 
     public TenWayClearingReconciliationEngine(JdbcClient db, ReconSuspenseService suspenseService) {
         this(db, suspenseService, null, null);
@@ -145,7 +153,7 @@ public class TenWayClearingReconciliationEngine {
                 .orElseThrow(() -> ApiException.notFound("Statement batch not found: " + batchId));
 
         String bankCode = batchRow[0] != null ? (String) batchRow[0] : "GENERAL";
-        String currency = batchRow[1] != null ? (String) batchRow[1] : "GHS";
+        String currency = batchRow[1] != null ? (String) batchRow[1] : defaultCurrency;
         String currentStatus = (String) batchRow[2];
         LocalDate statementDate = batchRow[3] != null ? (LocalDate) batchRow[3] : LocalDate.now(ZoneOffset.UTC);
 

@@ -1,6 +1,7 @@
 package com.elepay.identity;
 
 import com.elepay.common.ApiException;
+import com.elepay.common.PaymentCustody;
 import com.elepay.common.Audit;
 import com.elepay.common.OpsQueue;
 import com.elepay.common.RedisBreaker;
@@ -10,10 +11,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.context.annotation.DependsOn;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,6 +46,20 @@ public class KillSwitchService {
     public static final String MTN_PAYOUTS = "mtn-payouts";
     public static final String CHECKOUT = "checkout";
     public static final String RESTAURANT = "restaurant";
+    /** ELEPAY-processed payments at the till: MoMo push, GhQR, card and tap-to-pay. Needs a payments licence. */
+    public static final String POS_ELEPAY_TENDERS = "pos-elepay-tenders";
+    /** Non-cash payments the restaurant receives directly (own MoMo, own card machine, bank) recorded at the till. */
+    public static final String POS_RECORDED_TENDERS = "pos-recorded-tenders";
+
+    /**
+     * Switches that move or hold customer funds through ELEPAY. In a non-custodial deployment they are
+     * permanently off: {@link #isModuleEnabled} reports false and {@link #setModuleEnabled} refuses to turn
+     * them on, whatever Redis or the database says.
+     */
+    public static final Set<String> CUSTODIAL_ONLY_SWITCHES = Set.of(
+            CARD_PAYMENTS, MTN_COLLECTIONS, MTN_PAYOUTS, CHECKOUT,
+            "consumer-wallet", "consumer-w2w", "ussd", "mandates", "fx", "fx-trading",
+            "lending", "virtual-cards", "bill-payments", "agent-banking");
 
     /**
      * The switch that governs NEW money movement on a rail, or null when none applies. Refunds are never
@@ -60,15 +76,30 @@ public class KillSwitchService {
 
     /** True unless the rail switch for this direction is off. */
     public boolean isRailAllowed(String direction, String rail) {
+        // Non-custodial: no NEW collection or payout on any ELEPAY rail. Refunds of past payments stay open.
+        if (isNonCustodialDeployment() && direction != null && !"refund".equals(direction)) {
+            return false;
+        }
         String key = railSwitch(direction, rail);
         return key == null || isModuleEnabled(key);
     }
+
+    public static final Map<String, String> OPTIONAL_MODULE_CONFIG_BEANS = Map.of(
+            "merchanttools", "MerchantToolsModuleConfiguration",
+            "lending", "LendingModuleConfiguration",
+            "credit", "CreditModuleConfiguration",
+            "ussd", "UssdModuleConfiguration",
+            "growth", "GrowthModuleConfiguration",
+            "bills", "BillsModuleConfiguration",
+            "agents", "AgentsModuleConfiguration"
+    );
 
     private final JdbcClient db;
     private final Audit audit;
     private final OpsQueue ops;
     private final StringRedisTemplate redis;
     private final RedisBreaker redisBreaker;
+    private volatile ApplicationContext applicationContext;
 
     private final AtomicBoolean globalFrozen = new AtomicBoolean(false);
     private volatile String globalFreezeReason = null;
@@ -81,6 +112,80 @@ public class KillSwitchService {
     private final Map<String, String> moduleDisabledBy = new ConcurrentHashMap<>();
     private volatile boolean controlsUnreadable = false;
     private volatile boolean redisObservedHealthy = false;
+
+    private volatile PaymentCustody custody;
+
+    @Autowired(required = false)
+    public void setPaymentCustody(PaymentCustody custody) {
+        this.custody = custody;
+    }
+
+    /** True when this deployment may not move customer funds through ELEPAY at all. */
+    public boolean isNonCustodialDeployment() {
+        PaymentCustody c = custody;
+        return c != null && !c.isDeploymentCustodial();
+    }
+
+    private boolean forcedOffByCustody(String key) {
+        return key != null && CUSTODIAL_ONLY_SWITCHES.contains(key) && isNonCustodialDeployment();
+    }
+
+    /** True when this switch moves or holds funds and the deployment is non-custodial, so it cannot be turned on. */
+    public boolean isLockedOffByCustody(String moduleKey) {
+        return moduleKey != null && forcedOffByCustody(moduleKey.toLowerCase(Locale.ROOT));
+    }
+
+    @Autowired(required = false)
+    public void setApplicationContext(ApplicationContext applicationContext) {
+        this.applicationContext = applicationContext;
+    }
+
+    /** Returns true if the given optional product module's Spring configuration is loaded in the context. */
+    public boolean isOptionalModuleLoaded(String optionalModule) {
+        if (optionalModule == null) return true;
+        String key = optionalModule.toLowerCase(Locale.ROOT);
+        String simpleClassName = OPTIONAL_MODULE_CONFIG_BEANS.get(key);
+        if (simpleClassName == null) return true;
+        ApplicationContext ctx = this.applicationContext;
+        if (ctx == null) return true;
+        String shortBeanName = Character.toLowerCase(simpleClassName.charAt(0)) + simpleClassName.substring(1);
+        String fqnBeanName = "com.elepay." + key + "." + simpleClassName;
+        return ctx.containsBean(fqnBeanName) || ctx.containsBean(shortBeanName);
+    }
+
+    /** Returns true if the kill-switch module key maps to a loaded module (or core module). */
+    public boolean isModuleLoadedForKillSwitch(String moduleKey) {
+        if (moduleKey == null) return false;
+        String optionalModule = switch (moduleKey.toLowerCase(Locale.ROOT)) {
+            case "pos", "restaurant", "merchanttools", POS_ELEPAY_TENDERS, POS_RECORDED_TENDERS -> "merchanttools";
+            case "lending" -> "lending";
+            case "credit" -> "credit";
+            case "ussd" -> "ussd";
+            case "growth" -> "growth";
+            case "bill-payments", "bills" -> "bills";
+            case "agent-banking", "agents" -> "agents";
+            default -> null;
+        };
+        return optionalModule == null || isOptionalModuleLoaded(optionalModule);
+    }
+
+    /** Returns true if the optional product module is both loaded in Spring context and enabled via kill switches. */
+    public boolean isOptionalModuleActive(String optionalModule) {
+        String key = optionalModule.toLowerCase(Locale.ROOT);
+        if (!isOptionalModuleLoaded(key)) {
+            return false;
+        }
+        return switch (key) {
+            case "merchanttools" -> isModuleEnabled("merchanttools") && isModuleEnabled("pos");
+            case "lending" -> isModuleEnabled("lending");
+            case "credit" -> isModuleEnabled("lending") && isModuleEnabled("credit");
+            case "ussd" -> isModuleEnabled("ussd") && isConsumerWalletEnabled();
+            case "growth" -> isConsumerWalletEnabled();
+            case "bills" -> isModuleEnabled("bill-payments");
+            case "agents" -> isModuleEnabled("agent-banking");
+            default -> true;
+        };
+    }
 
     public KillSwitchService(
             JdbcClient db,
@@ -95,7 +200,24 @@ public class KillSwitchService {
             boolean mandatesEnabled
     ) {
         this(db, audit, ops, redis, strictStage1, posEnabled, fxEnabled,
-                consumerWalletEnabled, ussdEnabled, mandatesEnabled, true);
+                consumerWalletEnabled, ussdEnabled, mandatesEnabled, true, true, true);
+    }
+
+    public KillSwitchService(
+            JdbcClient db,
+            Audit audit,
+            OpsQueue ops,
+            StringRedisTemplate redis,
+            boolean strictStage1,
+            boolean posEnabled,
+            boolean fxEnabled,
+            boolean consumerWalletEnabled,
+            boolean ussdEnabled,
+            boolean mandatesEnabled,
+            boolean restaurantEnabled
+    ) {
+        this(db, audit, ops, redis, strictStage1, posEnabled, fxEnabled,
+                consumerWalletEnabled, ussdEnabled, mandatesEnabled, restaurantEnabled, true, true);
     }
 
     @Autowired
@@ -110,7 +232,9 @@ public class KillSwitchService {
             @Value("${elepay.stage1.module.consumer-wallet.enabled:true}") boolean consumerWalletEnabled,
             @Value("${elepay.stage1.module.ussd.enabled:true}") boolean ussdEnabled,
             @Value("${elepay.stage1.module.mandates.enabled:true}") boolean mandatesEnabled,
-            @Value("${elepay.stage1.module.restaurant.enabled:true}") boolean restaurantEnabled
+            @Value("${elepay.stage1.module.restaurant.enabled:true}") boolean restaurantEnabled,
+            @Value("${elepay.pos.tenders.elepay.enabled:true}") boolean posElepayTendersEnabled,
+            @Value("${elepay.pos.tenders.recorded.enabled:true}") boolean posRecordedTendersEnabled
     ) {
         this.db = db;
         this.audit = audit;
@@ -128,6 +252,7 @@ public class KillSwitchService {
 
         // Runtime-togglable modules
         defaults.put("pos", posEnabled);
+        defaults.put("merchanttools", posEnabled);
         defaults.put("fx", fxEnabled);
         defaults.put("consumer-wallet", consumerWalletEnabled);
         defaults.put("consumer-w2w", consumerWalletEnabled);
@@ -141,6 +266,9 @@ public class KillSwitchService {
         defaults.put(MTN_PAYOUTS, true);
         defaults.put(CHECKOUT, true);
         defaults.put(RESTAURANT, restaurantEnabled);
+        // Till payment-method switches (cash is always allowed). Admin turns these on once licences are in place.
+        defaults.put(POS_ELEPAY_TENDERS, posElepayTendersEnabled);
+        defaults.put(POS_RECORDED_TENDERS, posRecordedTendersEnabled);
 
         this.configuredDefaults = Map.copyOf(defaults);
         moduleStates.putAll(this.configuredDefaults);
@@ -234,6 +362,7 @@ public class KillSwitchService {
         if (controlsUnreadable) return false;
         if (moduleKey == null) return true;
         String key = moduleKey.toLowerCase(Locale.ROOT);
+        if (forcedOffByCustody(key)) return false;
         if (redis != null) {
             if (!redisBreaker.allow()) {
                 return moduleStates.getOrDefault(key, true);
@@ -261,13 +390,18 @@ public class KillSwitchService {
     @Transactional
     public void setModuleEnabled(String moduleKey, boolean enabled, String reason, String actor) {
         String key = moduleKey.toLowerCase(Locale.ROOT);
+        if (enabled && forcedOffByCustody(key)) {
+            throw ApiException.conflict(PaymentCustody.ERROR_CODE,
+                    "Module '" + key + "' moves or holds customer funds and cannot be enabled while "
+                            + PaymentCustody.PROPERTY + " is NON_CUSTODIAL");
+        }
         moduleStates.put(key, enabled);
-        writeRedis(REDIS_MODULE_PREFIX + key, Boolean.toString(enabled));
+        writeRedisSafely(REDIS_MODULE_PREFIX + key, Boolean.toString(enabled), "true");
         if ("consumer-wallet".equals(key) || "consumer-w2w".equals(key)) {
             moduleStates.put("consumer-wallet", enabled);
             moduleStates.put("consumer-w2w", enabled);
-            writeRedis(REDIS_MODULE_PREFIX + "consumer-wallet", Boolean.toString(enabled));
-            writeRedis(REDIS_MODULE_PREFIX + "consumer-w2w", Boolean.toString(enabled));
+            writeRedisSafely(REDIS_MODULE_PREFIX + "consumer-wallet", Boolean.toString(enabled), "true");
+            writeRedisSafely(REDIS_MODULE_PREFIX + "consumer-w2w", Boolean.toString(enabled), "true");
         }
         if (actor != null) {
             moduleChangedBy.put(key, actor);
@@ -317,12 +451,23 @@ public class KillSwitchService {
      * Returns the disabled module name if blocked, or {@code null} if allowed.
      */
     public String resolveDisabledModuleForPath(String path) {
+        return resolveDisabledModuleForPath(null, path);
+    }
+
+    /**
+     * Resolves whether a request (HTTP method + normalized path) belongs to a disabled module.
+     * Returns the disabled module name if blocked, or {@code null} if allowed.
+     */
+    public String resolveDisabledModuleForPath(String method, String path) {
         if (path == null) return null;
 
         // 1. Lending & Credit
-        if (path.startsWith("/v1/lending") || path.startsWith("/v1/loans") || path.startsWith("/v1/credit")
-                || path.startsWith("/v1/ops/lending") || path.startsWith("/v1/ops/credit")) {
-            return isModuleEnabled("lending") ? null : "lending";
+        if (path.startsWith("/v1/credit") || path.startsWith("/v1/ops/credit")) {
+            return (isOptionalModuleLoaded("credit") && isModuleEnabled("lending")) ? null : "lending";
+        }
+        if (path.startsWith("/v1/lending") || path.startsWith("/v1/loans")
+                || path.startsWith("/v1/ops/lending")) {
+            return (isOptionalModuleLoaded("lending") && isModuleEnabled("lending")) ? null : "lending";
         }
         // 2. Virtual Cards & Card Issuing (Note: /v1/rails/card/** acquiring tokenization remains ON)
         if (path.startsWith("/v1/cards") || path.startsWith("/v1/virtual-cards") || path.startsWith("/v1/ops/cards")) {
@@ -331,11 +476,11 @@ public class KillSwitchService {
         // 3. Bill Payments, Airtime & Utilities
         if (path.startsWith("/v1/bills") || path.startsWith("/v1/bill-payments")
                 || path.startsWith("/v1/airtime") || path.startsWith("/v1/utilities")) {
-            return isModuleEnabled("bill-payments") ? null : "bill-payments";
+            return (isOptionalModuleLoaded("bills") && isModuleEnabled("bill-payments")) ? null : "bill-payments";
         }
         // 4. Agent Banking
         if (path.startsWith("/v1/agents") || path.startsWith("/v1/agent-banking") || path.startsWith("/v1/ops/agents")) {
-            return isModuleEnabled("agent-banking") ? null : "agent-banking";
+            return (isOptionalModuleLoaded("agents") && isModuleEnabled("agent-banking")) ? null : "agent-banking";
         }
         // 5. FX Trading (explicitly disabled route prefix /v1/fx-trading/**, plus /v1/fx/** when fx or fx-trading off)
         if (path.startsWith("/v1/fx-trading")) {
@@ -346,39 +491,54 @@ public class KillSwitchService {
         }
         // 6. Physical POS Terminals
         if (path.startsWith("/v1/pos")) {
-            return isModuleEnabled("pos") ? null : "pos";
+            return (isOptionalModuleLoaded("merchanttools") && isModuleEnabled("pos")) ? null : "pos";
         }
         // 6a. Card payments: new card tokenisation (charges are also stopped at the rail by isRailAllowed)
         if (path.startsWith("/v1/rails/card/tokens")) {
             return isModuleEnabled(CARD_PAYMENTS) ? null : CARD_PAYMENTS;
         }
-        // 6b. Checkout: creating checkouts (merchant API, public links, merchant codes) and paying them.
-        // Order lookups and status pages stay up so customers who already paid can still see their order.
-        if (path.matches("/v1/merchants/[^/]+/checkouts/?")
+        // 6b. Checkout: creating checkouts (merchant API sync/async/batch, public links, merchant codes) and paying them.
+        // Order lookups and status pages (GET/HEAD/OPTIONS) stay up so customers and merchants who already paid can still see orders.
+        boolean isReadMethod = "GET".equalsIgnoreCase(method)
+                || "HEAD".equalsIgnoreCase(method)
+                || "OPTIONS".equalsIgnoreCase(method);
+        if (!isReadMethod && (path.matches("/v1/merchants/[^/]+/checkouts(?:/(?:async|batch))?/?")
                 || path.matches("/v1/public/checkouts/[^/]+/pay(/.*)?")
                 || path.matches("/v1/public/links/[^/]+/checkouts/?")
+                || path.matches("/v1/public/merchant-codes/[^/]+/checkouts/?")
                 || path.matches("/v1/public/merchants/[^/]+/checkouts/?")
-                || (path.startsWith("/v1/checkouts/") && path.endsWith("/pay/wallet"))) {
+                || (path.startsWith("/v1/checkouts/") && path.endsWith("/pay/wallet")))) {
             if (!isModuleEnabled(CHECKOUT)) {
                 return CHECKOUT;
             }
         }
         // 6c. Restaurant ordering and kitchen screens (waiter orders also respect the POS kill switch)
-        if (path.startsWith("/v1/restaurant/waiter/") && !isModuleEnabled("pos")) {
+        if (path.startsWith("/v1/restaurant/waiter/") && (!isOptionalModuleLoaded("merchanttools") || !isModuleEnabled("pos"))) {
             return "pos";
         }
         if (path.startsWith("/v1/restaurant") || path.startsWith("/v1/public/kitchen")) {
-            return isModuleEnabled(RESTAURANT) ? null : RESTAURANT;
+            return (isOptionalModuleLoaded("merchanttools") && isModuleEnabled(RESTAURANT)) ? null : RESTAURANT;
+        }
+        // 6d. MerchantTools sub-modules: Inventory, Invoicing, Accounting, Payroll, CRM Customers (excluding /v1/customers/mandates)
+        if (path.startsWith("/v1/inventory")
+                || path.startsWith("/v1/invoicing")
+                || path.startsWith("/v1/accounting")
+                || path.startsWith("/v1/payroll")
+                || (path.startsWith("/v1/customers") && !path.startsWith("/v1/customers/mandates"))) {
+            return (isOptionalModuleLoaded("merchanttools") && isModuleEnabled("merchanttools") && isModuleEnabled("pos"))
+                    ? null : "merchanttools";
         }
         // 7. Consumer Wallet / W2W / Growth
+        if (path.startsWith("/v1/growth") || path.startsWith("/v1/savings")) {
+            return (isOptionalModuleLoaded("growth") && isConsumerWalletEnabled()) ? null : "consumer-w2w";
+        }
         if (path.startsWith("/v1/wallet") || path.startsWith("/v1/ops/customers")
-                || path.startsWith("/v1/growth") || path.startsWith("/v1/savings")
                 || (path.startsWith("/v1/checkouts/") && path.endsWith("/pay/wallet"))) {
             return isConsumerWalletEnabled() ? null : "consumer-w2w";
         }
         // 8. Consumer USSD
         if (path.startsWith("/v1/ussd")) {
-            return (isModuleEnabled("ussd") && isConsumerWalletEnabled()) ? null : "ussd";
+            return (isOptionalModuleLoaded("ussd") && isModuleEnabled("ussd") && isConsumerWalletEnabled()) ? null : "ussd";
         }
         // 9. Consumer Recurring Mandates
         if (path.startsWith("/v1/customers/mandates")
@@ -431,7 +591,7 @@ public class KillSwitchService {
         globalFrozen.set(frozen);
         globalFreezeReason = frozen ? (reason != null ? reason : "Emergency global kill switch activated") : null;
         globalFrozenBy = frozen ? actor : null;
-        writeRedis(REDIS_GLOBAL_KEY, Boolean.toString(frozen));
+        writeRedisSafely(REDIS_GLOBAL_KEY, Boolean.toString(frozen), "false");
         if (db != null) {
             db.sql("""
                     UPDATE payout_safety_control
@@ -496,7 +656,7 @@ public class KillSwitchService {
         } else {
             frozenMerchants.remove(merchantId);
             merchantFrozenBy.remove(merchantId);
-            removeSetRedis(REDIS_MERCHANTS_KEY, merchantId.toString());
+            afterCommit(() -> removeSetRedis(REDIS_MERCHANTS_KEY, merchantId.toString()));
         }
         if (db != null) {
             db.sql("""
@@ -518,8 +678,19 @@ public class KillSwitchService {
                 isGlobalFrozen(),
                 globalFreezeReason,
                 Set.copyOf(frozenMerchants),
-                new TreeMap<>(moduleStates)
+                effectiveModuleStates()
         );
+    }
+
+    /** Stored module states, with custodial-only switches shown off in a non-custodial deployment. */
+    private Map<String, Boolean> effectiveModuleStates() {
+        Map<String, Boolean> states = new TreeMap<>(moduleStates);
+        if (isNonCustodialDeployment()) {
+            for (String key : CUSTODIAL_ONLY_SWITCHES) {
+                states.put(key, false);
+            }
+        }
+        return states;
     }
 
     /** Reset helper for test isolation so global/merchant kill switches don't leak across tests. */
@@ -551,6 +722,8 @@ public class KillSwitchService {
         moduleStates.put(MTN_PAYOUTS, true);
         moduleStates.put(CHECKOUT, true);
         moduleStates.put(RESTAURANT, true);
+        moduleStates.put(POS_ELEPAY_TENDERS, true);
+        moduleStates.put(POS_RECORDED_TENDERS, true);
         for (var entry : moduleStates.entrySet()) {
             writeRedis(REDIS_MODULE_PREFIX + entry.getKey(), Boolean.toString(entry.getValue()));
         }
@@ -568,6 +741,35 @@ public class KillSwitchService {
     }
 
     // ---- Redis helpers ----------------------------------------------------------------------
+
+    /**
+     * Bug-hunt C2: other instances read Redis first, so a change that makes payouts or modules MORE permissive
+     * (unfreeze, enable, remove a merchant freeze) must only reach Redis once the database change has
+     * committed. A rolled-back unfreeze would otherwise leave every instance unfrozen while the database of
+     * record says frozen. Restrictive changes (freeze, disable) are written at once: the safe direction.
+     */
+    private void afterCommit(Runnable write) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            write.run();
+                        }
+                    });
+        } else {
+            write.run();
+        }
+    }
+
+    /** Writes a flag whose permissive value is {@code permissiveValue} with the ordering described above. */
+    private void writeRedisSafely(String key, String value, String permissiveValue) {
+        if (permissiveValue.equals(value)) {
+            afterCommit(() -> writeRedis(key, value));
+        } else {
+            writeRedis(key, value);
+        }
+    }
 
     private void writeRedis(String key, String value) {
         if (redis == null || !redisBreaker.allow()) return;

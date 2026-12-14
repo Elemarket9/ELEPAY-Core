@@ -62,11 +62,11 @@ class CompliancePersistenceIT extends PostgresTestBase {
                 .param("phone", TestApi.uniquePhone())
                 .update();
 
-        RetentionRedactionService writer = new RetentionRedactionService(db);
+        Retention writer = new Retention(db);
         var hold = writer.applyLegalHold(customerId, "CASE-99", "Subpoena", officerId);
 
         // Fresh instance simulates process restart
-        RetentionRedactionService reader = new RetentionRedactionService(db);
+        Retention reader = new Retention(db);
         assertThat(reader.hasActiveLegalHold(customerId)).isTrue();
 
         Instant oldClosed = Instant.now().minus(Duration.ofDays(3650));

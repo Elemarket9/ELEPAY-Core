@@ -36,6 +36,12 @@ public class ConditionalSettlementReleaseEngine {
     private final DeliveryEscrowService escrowService;
     private final EnterpriseTreasuryService treasuryService;
     private final Payouts payouts;
+    private com.elepay.merchant.MerchantAccess merchantAccess;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMerchantAccess(com.elepay.merchant.MerchantAccess merchantAccess) {
+        this.merchantAccess = merchantAccess;
+    }
 
     public ConditionalSettlementReleaseEngine(
             JdbcClient db,
@@ -151,7 +157,8 @@ public class ConditionalSettlementReleaseEngine {
 
         SettlementRule rule = getSettlementRule(enterpriseId, null, cur);
 
-        // 1. Fetch eligible delivered items and unconfirmed held items (bounded per batch for 1M+ scale)
+        // Prioritize eligible records before applying the bounded batch size.
+        // Keep the existing Java eligibility checks and row locks as a second check.
         List<DeliveryEscrowRecord> allHeld = db.sql("""
                 SELECT id, enterprise_id, order_reference, item_reference, merchant_id,
                        gross_amount_pesewas, net_payable_pesewas, commission_pesewas,
@@ -159,12 +166,17 @@ public class ConditionalSettlementReleaseEngine {
                        ledger_hold_tx_id, ledger_release_tx_id, notes, created_at, updated_at
                 FROM enterprise_delivery_escrow
                 WHERE enterprise_id = :enterpriseId AND escrow_status = 'HELD' AND currency = :cur
-                ORDER BY created_at ASC, id ASC
+                ORDER BY CASE
+                    WHEN delivery_status = 'DELIVERED' THEN 0
+                    WHEN NOT :deliveryRequired AND delivery_status NOT IN ('MISSING_CONFIRMATION', 'DISPUTED') THEN 0
+                    ELSE 1 END,
+                    created_at ASC, id ASC
                 LIMIT 500
                 FOR UPDATE SKIP LOCKED
                 """)
                 .param("cur", cur)
                 .param("enterpriseId", enterpriseId)
+                .param("deliveryRequired", rule.deliveryConditionRequired())
                 .query(this::mapEscrowRecord)
                 .list();
 
@@ -200,11 +212,14 @@ public class ConditionalSettlementReleaseEngine {
             );
         }
 
-        long totalGross = eligibleItems.stream().mapToLong(DeliveryEscrowRecord::grossAmountPesewas).sum();
-        long totalNet = eligibleItems.stream().mapToLong(DeliveryEscrowRecord::netPayablePesewas).sum();
-        long totalCommission = eligibleItems.stream().mapToLong(DeliveryEscrowRecord::commissionPesewas).sum();
+        long totalGross = 0L;
+        long totalNet = 0L;
+        long totalCommission = 0L;
         Set<UUID> uniqueMerchants = new HashSet<>();
         for (DeliveryEscrowRecord r : eligibleItems) {
+            totalGross = Math.addExact(totalGross, r.grossAmountPesewas());
+            totalNet = Math.addExact(totalNet, r.netPayablePesewas());
+            totalCommission = Math.addExact(totalCommission, r.commissionPesewas());
             uniqueMerchants.add(r.merchantId());
         }
 
@@ -258,7 +273,7 @@ public class ConditionalSettlementReleaseEngine {
         Map<UUID, Long> merchantNetTotals = new HashMap<>();
 
         for (DeliveryEscrowRecord item : eligibleItems) {
-            merchantNetTotals.merge(item.merchantId(), item.netPayablePesewas(), Long::sum);
+            merchantNetTotals.merge(item.merchantId(), item.netPayablePesewas(), Math::addExact);
         }
 
         for (Map.Entry<UUID, Long> entry : merchantNetTotals.entrySet()) {
@@ -355,30 +370,116 @@ public class ConditionalSettlementReleaseEngine {
 
     /**
      * Executes payout batch for released merchant balances to their designated destination accounts.
+     *
+     * <p>Strictly verifies that every target merchant belongs to {@code enterpriseId} and locks each
+     * merchant's {@code available} ledger account {@code FOR UPDATE} in deterministic order before
+     * reserving funds, preventing cross-enterprise fund access and concurrent TOCTOU races.
      */
     @Transactional
     public UUID executeMerchantPayoutBatch(UUID enterpriseId, List<UUID> merchantIds, String currency) {
+        Objects.requireNonNull(enterpriseId, "enterpriseId cannot be null");
+        if (merchantIds == null || merchantIds.isEmpty()) {
+            throw ApiException.badRequest("invalid_merchants", "At least one merchantId is required");
+        }
         String cur = currency != null ? currency.toUpperCase(Locale.ROOT) : GHS;
         UUID batchId = UUID.randomUUID();
 
-        // Check each merchant's available balance and initiate payout
-        for (UUID mId : merchantIds) {
-            long avail = ledger.balance(Ledger.code("merchant", mId, "available", cur));
-            if (avail > 0) {
-                // Reserve available balance for payout
-                String availAcc = Ledger.code("merchant", mId, "available", cur);
-                String reservedAcc = Ledger.code("merchant", mId, "reserved", cur);
-                ledger.open("merchant", mId, "reserved", cur);
+        // Deduplicate and sort merchant IDs deterministically to prevent AB-BA deadlocks
+        List<UUID> sortedMerchants = merchantIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .toList();
 
+        // Enforce enterprise-to-merchant boundary: reject any merchant not associated with this enterprise
+        for (UUID mId : sortedMerchants) {
+            boolean belongsToEnterprise = Boolean.TRUE.equals(db.sql("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM enterprise_delivery_escrow
+                        WHERE enterprise_id = :eid AND merchant_id = :mid
+                    ) OR EXISTS (
+                        SELECT 1 FROM enterprise_settlement_batch_item i
+                        JOIN enterprise_settlement_batch b ON b.id = i.batch_id
+                        WHERE b.enterprise_id = :eid AND i.merchant_id = :mid
+                    )""")
+                    .param("eid", enterpriseId)
+                    .param("mid", mId)
+                    .query(Boolean.class)
+                    .single());
+            if (!belongsToEnterprise) {
+                throw new ApiException(
+                        org.springframework.http.HttpStatus.FORBIDDEN,
+                        "merchant_not_in_enterprise",
+                        "Merchant " + mId + " is not associated with enterprise " + enterpriseId
+                );
+            }
+        }
+
+        // Lock each merchant's available account FOR UPDATE and dispatch a real Payouts batch
+        // when the merchant has a single verified, non-cooling-off settlement destination;
+        // otherwise reserve available -> reserved pending destination onboarding.
+        OffsetDateTime now = OffsetDateTime.now();
+        List<UUID> batchesToSubmit = new ArrayList<>();
+        for (UUID mId : sortedMerchants) {
+            String availAcc = Ledger.code("merchant", mId, "available", cur);
+            long avail = ledger.lockBalance(availAcc);
+            if (avail <= 0) {
+                continue;
+            }
+            ledger.open("merchant", mId, "reserved", cur);
+
+            var readyDestinations = (GHS.equals(cur) && merchantAccess != null)
+                    ? merchantAccess.verifiedDestinations(mId).stream()
+                            .filter(d -> !d.isCoolingOff(now))
+                            .toList()
+                    : List.<com.elepay.merchant.MerchantAccess.SettlementDestination>of();
+
+            if (readyDestinations.size() == 1) {
+                var dest = readyDestinations.get(0);
+                var createdBatch = payouts.create(
+                        "merchant",
+                        mId,
+                        List.of(new Payouts.Item(
+                                "ent-settle-" + batchId + "-" + mId,
+                                avail,
+                                new Payouts.Destination(dest.type(), dest.network(), dest.accountNumber(), dest.accountName()),
+                                null,
+                                dest.verifiedName()
+                        )),
+                        "Enterprise settlement payout batch " + batchId,
+                        "enterprise:" + enterpriseId
+                );
+                batchesToSubmit.add(createdBatch.id());
+            } else {
+                String reservedAcc = Ledger.code("merchant", mId, "reserved", cur);
                 ledger.post(Posting.of(
                         "merchant:payout",
-                        "PAYOUT-" + UUID.randomUUID(),
+                        "PAYOUT-" + batchId + "-" + mId,
                         "payout:reserve",
                         List.of(
                                 Leg.debit(availAcc, avail),
                                 Leg.credit(reservedAcc, avail)
                         )
                 ).describedAs("Payout reserve for merchant " + mId));
+            }
+        }
+
+        if (!batchesToSubmit.isEmpty()) {
+            Runnable submitAll = () -> {
+                for (UUID bId : batchesToSubmit) {
+                    payouts.submit(bId);
+                }
+            };
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                submitAll.run();
+                            }
+                        });
+            } else {
+                submitAll.run();
             }
         }
 

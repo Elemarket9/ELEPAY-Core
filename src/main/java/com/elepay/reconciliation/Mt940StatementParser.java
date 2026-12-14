@@ -24,7 +24,10 @@ import java.util.regex.Pattern;
 @Service
 public class Mt940StatementParser {
 
-    private static final DateTimeFormatter DATE_FORMAT_6_DIGIT = DateTimeFormatter.ofPattern("yyMMdd");
+    private static final DateTimeFormatter DATE_FORMAT_6_DIGIT = new java.time.format.DateTimeFormatterBuilder()
+            .appendValueReduced(java.time.temporal.ChronoField.YEAR, 2, 2, 2000)
+            .appendPattern("MMdd").toFormatter(Locale.ROOT)
+            .withResolverStyle(java.time.format.ResolverStyle.STRICT);
 
     // Pattern for Field 61: :61:YYMMDD[MMDD]D/C[funds_code]AmountN[trans_type]Reference[//BankReference]
     private static final Pattern FIELD_61_PATTERN = Pattern.compile(
@@ -74,6 +77,14 @@ public class Mt940StatementParser {
 
     private final JdbcClient db;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private String defaultCurrency = "GHS";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setDefaultCurrency(@org.springframework.beans.factory.annotation.Value("${elepay.reconciliation.default-currency:GHS}") String defaultCurrency) {
+        if (defaultCurrency != null && !defaultCurrency.isBlank()) {
+            this.defaultCurrency = defaultCurrency.trim();
+        }
+    }
 
     public Mt940StatementParser(JdbcClient db) {
         this(db, null);
@@ -98,7 +109,7 @@ public class Mt940StatementParser {
         String accountNumber = null;
         String statementNumber = "1";
         String sequenceNumber = "1";
-        String currency = "GHS";
+        String currency = defaultCurrency;
         long openingBalance = 0L;
         long closingBalance = 0L;
         LocalDate statementDate = LocalDate.now();
@@ -327,7 +338,7 @@ public class Mt940StatementParser {
         try {
             return LocalDate.parse(str, DATE_FORMAT_6_DIGIT);
         } catch (Exception e) {
-            return LocalDate.now();
+            throw ApiException.badRequest("invalid_statement_date", "Invalid MT940 value or balance date");
         }
     }
 
@@ -343,7 +354,7 @@ public class Mt940StatementParser {
             }
             return LocalDate.of(year, month, day);
         } catch (Exception e) {
-            return valDate;
+            throw ApiException.badRequest("invalid_statement_date", "Invalid MT940 entry date");
         }
     }
 

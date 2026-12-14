@@ -16,9 +16,19 @@ import org.springframework.transaction.annotation.Transactional;
 public class DynamicCreditLimitService {
 
     private final JdbcClient db;
+    private final long expansionCooldownHours;
 
     public DynamicCreditLimitService(JdbcClient db) {
+        this(db, 24L);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DynamicCreditLimitService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.credit.dynamic-limit.expansion-cooldown-hours:24}")
+            long expansionCooldownHours) {
         this.db = db;
+        this.expansionCooldownHours = Math.max(1L, expansionCooldownHours);
     }
 
     public record CreditLimitProfile(
@@ -34,6 +44,9 @@ public class DynamicCreditLimitService {
 
     @Transactional
     public CreditLimitProfile initializeProfile(UUID entityId, String entityType, long baselineLimitPesewas) {
+        if (baselineLimitPesewas <= 0) {
+            throw new IllegalArgumentException("Baseline credit limit must be positive");
+        }
         UUID id = UUID.randomUUID();
         db.sql("""
             INSERT INTO dynamic_credit_limit
@@ -67,12 +80,52 @@ public class DynamicCreditLimitService {
     @Transactional
     public CreditLimitProfile adjustLimit(UUID entityId, String entityType, double salesTrendRatio,
                                          int refundRateBps, boolean hasDelinquencies, long hardCeilingPesewas) {
-        CreditLimitProfile profile = getProfile(entityId, entityType);
+        if (!Double.isFinite(salesTrendRatio) || salesTrendRatio < 0.0) {
+            throw new IllegalArgumentException("salesTrendRatio must be finite and non-negative");
+        }
+        if (refundRateBps < 0 || refundRateBps > 10000) {
+            throw new IllegalArgumentException("refundRateBps must be between 0 and 10000");
+        }
+        if (hardCeilingPesewas < 0) {
+            throw new IllegalArgumentException("hardCeilingPesewas cannot be negative");
+        }
 
+        record LockedProfile(CreditLimitProfile profile, java.time.OffsetDateTime lastAdjustedAt) {}
+        LockedProfile locked = db.sql("""
+                SELECT id, entity_id, entity_type, baseline_limit_pesewas, current_limit_pesewas,
+                       utilization_pesewas, health_score, reason, last_adjusted_at
+                FROM dynamic_credit_limit
+                WHERE entity_id = ? AND entity_type = ?
+                FOR UPDATE
+                """)
+                .params(entityId, entityType)
+                .query((rs, rowNum) -> new LockedProfile(
+                        new CreditLimitProfile(
+                                rs.getObject("id", UUID.class),
+                                rs.getObject("entity_id", UUID.class),
+                                rs.getString("entity_type"),
+                                rs.getLong("baseline_limit_pesewas"),
+                                rs.getLong("current_limit_pesewas"),
+                                rs.getLong("utilization_pesewas"),
+                                rs.getDouble("health_score"),
+                                rs.getString("reason")
+                        ),
+                        rs.getObject("last_adjusted_at", java.time.OffsetDateTime.class)
+                )).single();
+
+        CreditLimitProfile profile = locked.profile();
         long currentLimit = profile.currentLimitPesewas();
         long newLimit = currentLimit;
         String reason;
         double healthScore = 75.0;
+        long policyMaxCeiling = Math.min(hardCeilingPesewas, Math.multiplyExact(profile.baselineLimitPesewas(), 5L));
+
+        boolean recentlyExpanded = locked.lastAdjustedAt() != null
+                && locked.lastAdjustedAt().isAfter(java.time.OffsetDateTime.now().minusHours(expansionCooldownHours))
+                && profile.reason() != null
+                && (profile.reason().startsWith("Expanded limit")
+                    || profile.reason().contains("expansion cooldown active"));
+        boolean preserveLastAdjustedAt = false;
 
         if (hasDelinquencies) {
             // Immediate curtailment down to current utilization or 50% cut
@@ -85,30 +138,52 @@ public class DynamicCreditLimitService {
             healthScore = 50.0;
             reason = "Contracted limit by 20% due to elevated refund rate (" + (refundRateBps / 100.0) + "%)";
         } else if (salesTrendRatio >= 1.25) {
-            // Strong sales growth (+25%) -> expand limit by 20% bounded by ceiling
-            long expanded = Math.round(currentLimit * 1.20);
-            newLimit = Math.min(hardCeilingPesewas, expanded);
-            healthScore = 90.0;
-            reason = "Expanded limit by 20% based on strong sales growth (" + Math.round(salesTrendRatio * 100) + "%)";
+            // Cooldown guard: prevent unbounded 1.2^N compounding within 24h of a prior expansion
+            if (recentlyExpanded) {
+                newLimit = currentLimit;
+                healthScore = 90.0;
+                reason = "Maintained existing limit; expansion cooldown active";
+                preserveLastAdjustedAt = true;
+            } else {
+                long expanded = Math.round(currentLimit * 1.20);
+                newLimit = Math.max(profile.utilizationPesewas(), Math.min(policyMaxCeiling, expanded));
+                healthScore = 90.0;
+                reason = "Expanded limit by 20% based on strong sales growth (" + Math.round(salesTrendRatio * 100) + "%)";
+            }
         } else if (salesTrendRatio <= 0.70) {
             // Sales contraction (-30%) -> decrease limit by 15%
             newLimit = Math.max(profile.utilizationPesewas(), Math.round(currentLimit * 0.85));
             healthScore = 55.0;
             reason = "Decreased limit by 15% reflecting 30%+ sales decline";
+        } else if (recentlyExpanded) {
+            reason = "Maintained existing limit; expansion cooldown active";
+            healthScore = 80.0;
+            preserveLastAdjustedAt = true;
         } else {
             reason = "Maintained existing limit; healthy operations";
             healthScore = 80.0;
         }
 
-        db.sql("""
-            UPDATE dynamic_credit_limit
-            SET current_limit_pesewas = ?,
-                health_score = ?,
-                reason = ?,
-                last_adjusted_at = now()
-            WHERE entity_id = ? AND entity_type = ?
-        """).params(newLimit, BigDecimal.valueOf(healthScore).setScale(2, RoundingMode.HALF_UP), reason, entityId, entityType)
-        .update();
+        if (preserveLastAdjustedAt) {
+            db.sql("""
+                UPDATE dynamic_credit_limit
+                SET current_limit_pesewas = ?,
+                    health_score = ?,
+                    reason = ?
+                WHERE entity_id = ? AND entity_type = ?
+            """).params(newLimit, BigDecimal.valueOf(healthScore).setScale(2, RoundingMode.HALF_UP), reason, entityId, entityType)
+            .update();
+        } else {
+            db.sql("""
+                UPDATE dynamic_credit_limit
+                SET current_limit_pesewas = ?,
+                    health_score = ?,
+                    reason = ?,
+                    last_adjusted_at = now()
+                WHERE entity_id = ? AND entity_type = ?
+            """).params(newLimit, BigDecimal.valueOf(healthScore).setScale(2, RoundingMode.HALF_UP), reason, entityId, entityType)
+            .update();
+        }
 
         return new CreditLimitProfile(profile.id(), entityId, entityType, profile.baselineLimitPesewas(),
                 newLimit, profile.utilizationPesewas(), healthScore, reason);

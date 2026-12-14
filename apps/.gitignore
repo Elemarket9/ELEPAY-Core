@@ -9,3 +9,7 @@ web-build/
 *.mobileprovision
 *.orig.*
 .DS_Store
+
+# Firebase app config: provided locally or as EAS file env vars, never committed (public repo)
+google-services.json
+GoogleService-Info.plist

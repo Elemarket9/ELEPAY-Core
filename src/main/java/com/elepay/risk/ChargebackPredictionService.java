@@ -48,8 +48,10 @@ public class ChargebackPredictionService {
             if (rate != null && rate > 0) {
                 return Math.round(1_500L * rate);
             }
-        } catch (Exception ignored) {
-            // DB table might not exist or empty
+        } catch (Exception e) {
+            // Rate table missing or unreadable: use the GHS default, but say so.
+            org.slf4j.LoggerFactory.getLogger(ChargebackPredictionService.class)
+                    .warn("FX rate lookup for chargeback threshold failed; using default: {}", e.getMessage());
         }
         return 1_500L;
     }

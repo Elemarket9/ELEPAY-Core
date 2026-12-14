@@ -59,9 +59,21 @@ public class PepScreeningService {
     private final JdbcClient db;
     private final Map<UUID, PepEntry> pepRegistry = new ConcurrentHashMap<>();
     private final Map<UUID, PepScreeningCase> cases = new ConcurrentHashMap<>();
+    private final double jaroWinklerThreshold;
+    private final double soundexSecondaryThreshold;
 
     public PepScreeningService(JdbcClient db) {
+        this(db, 0.85, 0.70);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PepScreeningService(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.pep.jaro-winkler-threshold:0.85}") double jaroWinklerThreshold,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.pep.soundex-secondary-threshold:0.70}") double soundexSecondaryThreshold) {
         this.db = db;
+        this.jaroWinklerThreshold = jaroWinklerThreshold;
+        this.soundexSecondaryThreshold = soundexSecondaryThreshold;
     }
 
     public void registerPep(PepEntry entry) {
@@ -127,10 +139,10 @@ public class PepScreeningService {
             }
 
             double jw = SanctionsScreeningService.computeJaroWinkler(normQuery, normPep);
-            if (jw >= 0.85 && jw > highestConfidence) {
+            if (jw >= jaroWinklerThreshold && jw > highestConfidence) {
                 bestMatch = entry;
                 highestConfidence = jw;
-            } else if (querySoundex.equals(entry.soundexCode()) && jw >= 0.70 && jw > highestConfidence) {
+            } else if (querySoundex.equals(entry.soundexCode()) && jw >= soundexSecondaryThreshold && jw > highestConfidence) {
                 bestMatch = entry;
                 highestConfidence = jw;
             }
@@ -155,7 +167,7 @@ public class PepScreeningService {
                 null
         );
 
-        cases.put(caseId, pepCase);
+        if (db == null) cases.put(caseId, pepCase);
 
         if (db != null) {
             db.sql("""
@@ -171,13 +183,15 @@ public class PepScreeningService {
     }
 
     public PepScreeningCase seniorSignOff(UUID caseId, UUID seniorReviewerId, PepCaseStatus decision, String eddNotes) {
-        PepScreeningCase existing = cases.get(caseId);
-        if (existing == null && db != null) {
+        // The database is the record: lock the case so two reviewers cannot decide it at once, and never trust a
+        // copy cached on this instance (another instance may already have decided it).
+        PepScreeningCase existing = db == null ? cases.get(caseId) : null;
+        if (db != null) {
             existing = db.sql("""
                     SELECT id, customer_id, query_name, matched_pep_id, match_confidence, status,
                            senior_reviewer_id, edd_notes, created_at, signed_off_at
                     FROM pep_screening_case
-                    WHERE id = :id""")
+                    WHERE id = :id FOR UPDATE""")
                     .param("id", caseId)
                     .query((rs, i) -> new PepScreeningCase(
                             rs.getObject("id", UUID.class),
@@ -196,6 +210,10 @@ public class PepScreeningService {
         }
         if (existing == null) {
             throw ApiException.notFound("PEP case not found: " + caseId);
+        }
+        if (existing.status() != PepCaseStatus.SENIOR_REVIEW_REQUIRED) {
+            throw ApiException.conflict("pep_case_decided",
+                    "This PEP case was already decided (" + existing.status() + "); open a new screening to revisit it");
         }
         if (decision == PepCaseStatus.SENIOR_REVIEW_REQUIRED) {
             throw ApiException.badRequest("invalid_decision", "Decision must be APPROVED_BY_SENIOR or REJECTED");
@@ -218,7 +236,7 @@ public class PepScreeningService {
                 now
         );
 
-        cases.put(caseId, updated);
+        if (db == null) cases.put(caseId, updated);
 
         if (db != null) {
             db.sql("""

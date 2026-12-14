@@ -34,6 +34,23 @@ public class PayoutVelocityService {
     private final OpsQueue ops;
     private final Audit audit;
     private final TransactionTemplate requiresNewTx;
+    private long defaultHourlyCeilingPesewas = 50_000_000_000L;
+    private long defaultDailyCeilingPesewas = 200_000_000_000L;
+    private long defaultMaxSinglePayoutPesewas = 10_000_000_000L;
+    private boolean defaultAutoFreeze = true;
+
+    @Autowired(required = false)
+    void setDefaultCeilings(
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-hourly-ceiling-pesewas:50000000000}") long hourly,
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-daily-ceiling-pesewas:200000000000}") long daily,
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-max-single-payout-pesewas:10000000000}") long maxSingle,
+            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.velocity.default-auto-freeze:true}") boolean autoFreeze
+    ) {
+        if (hourly > 0) this.defaultHourlyCeilingPesewas = hourly;
+        if (daily > 0) this.defaultDailyCeilingPesewas = daily;
+        if (maxSingle > 0) this.defaultMaxSinglePayoutPesewas = maxSingle;
+        this.defaultAutoFreeze = autoFreeze;
+    }
 
     @Autowired
     public PayoutVelocityService(
@@ -74,12 +91,29 @@ public class PayoutVelocityService {
                         rs.getBoolean(6)
                 ))
                 .optional()
-                .orElse(new SafetyConfig(false, null, 50_000_000_000L, 200_000_000_000L, 10_000_000_000L, true));
+                .orElseGet(() -> new SafetyConfig(false, null, defaultHourlyCeilingPesewas,
+                        defaultDailyCeilingPesewas, defaultMaxSinglePayoutPesewas, defaultAutoFreeze));
+    }
+
+    public static void validateCeilings(long hourlyCeilingPesewas, long dailyCeilingPesewas, long maxSinglePayoutPesewas) {
+        if (hourlyCeilingPesewas <= 0 || dailyCeilingPesewas <= 0 || maxSinglePayoutPesewas <= 0) {
+            throw ApiException.badRequest("invalid_velocity_ceilings",
+                    "Hourly, daily, and max single payout ceilings must all be strictly positive");
+        }
+        if (maxSinglePayoutPesewas > hourlyCeilingPesewas) {
+            throw ApiException.badRequest("invalid_velocity_ceilings",
+                    "Max single payout ceiling cannot exceed hourly ceiling");
+        }
+        if (hourlyCeilingPesewas > dailyCeilingPesewas) {
+            throw ApiException.badRequest("invalid_velocity_ceilings",
+                    "Hourly ceiling cannot exceed daily ceiling");
+        }
     }
 
     @Transactional
     public void updateCeilings(long hourlyCeilingPesewas, long dailyCeilingPesewas, long maxSinglePayoutPesewas,
                                boolean autoFreezeOnBreach, String actor) {
+        validateCeilings(hourlyCeilingPesewas, dailyCeilingPesewas, maxSinglePayoutPesewas);
         db.sql("""
                 UPDATE payout_safety_control
                 SET hourly_ceiling_pesewas = :h,
@@ -185,6 +219,34 @@ public class PayoutVelocityService {
                     updated_at = now()
                 WHERE window_type = 'DAILY' AND window_start = :ws""")
                 .param("amt", totalBatchPesewas).param("cnt", itemCount).param("ws", dayStart).update();
+    }
+
+    /**
+     * Releases previously recorded outflow from the hourly and daily velocity windows when a
+     * payout fails before disbursement or is returned by the receiving rail.
+     */
+    public void releaseOutflow(long amountPesewas, OffsetDateTime createdAt) {
+        if (amountPesewas <= 0) return;
+        OffsetDateTime ts = (createdAt != null ? createdAt : OffsetDateTime.now(ZoneOffset.UTC))
+                .withOffsetSameInstant(ZoneOffset.UTC);
+        OffsetDateTime hourStart = ts.truncatedTo(ChronoUnit.HOURS);
+        OffsetDateTime dayStart = ts.truncatedTo(ChronoUnit.DAYS);
+
+        db.sql("""
+                UPDATE payout_global_velocity_window
+                SET total_outflow_pesewas = GREATEST(0, total_outflow_pesewas - :amt),
+                    payout_count = GREATEST(0, payout_count - 1),
+                    updated_at = now()
+                WHERE window_type = 'HOURLY' AND window_start = :ws""")
+                .param("amt", amountPesewas).param("ws", hourStart).update();
+
+        db.sql("""
+                UPDATE payout_global_velocity_window
+                SET total_outflow_pesewas = GREATEST(0, total_outflow_pesewas - :amt),
+                    payout_count = GREATEST(0, payout_count - 1),
+                    updated_at = now()
+                WHERE window_type = 'DAILY' AND window_start = :ws""")
+                .param("amt", amountPesewas).param("ws", dayStart).update();
     }
 
     private void ensureWindowExists(String windowType, OffsetDateTime windowStart) {

@@ -238,15 +238,13 @@ public class Reporting {
         reportStore.put(reportId, approved);
 
         if (db != null) {
-            try {
-                db.sql("""
-                    UPDATE regulatory_report
-                    SET status = 'APPROVED_FOR_FILING', approved_by = ?, approved_at = ?
-                    WHERE id = ?
-                    """)
-                    .params(complianceOfficerId, now, reportId)
-                    .update();
-            } catch (Exception ignored) {}
+            db.sql("""
+                UPDATE regulatory_report
+                SET status = 'APPROVED_FOR_FILING', approved_by = ?, approved_at = ?
+                WHERE id = ?
+                """)
+                .params(complianceOfficerId, java.sql.Timestamp.from(now), reportId)
+                .update();
         }
 
         return approved;
@@ -262,15 +260,13 @@ public class Reporting {
         reportStore.put(id, report);
 
         if (db != null) {
-            try {
-                db.sql("""
-                    INSERT INTO regulatory_report
-                    (id, report_reference, report_type, reporting_period, status, prepared_by, content_payload, created_at)
-                    VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?)
-                    """)
-                    .params(id, ref, type.name(), period, preparedBy, payload, now)
-                    .update();
-            } catch (Exception ignored) {}
+            db.sql("""
+                INSERT INTO regulatory_report
+                (id, report_reference, report_type, reporting_period, status, prepared_by, content_payload, created_at)
+                VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?)
+                """)
+                .params(id, ref, type.name(), period, preparedBy, payload, java.sql.Timestamp.from(now))
+                .update();
         }
 
         return report;

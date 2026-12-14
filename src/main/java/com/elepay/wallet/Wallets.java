@@ -27,8 +27,9 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/v1")
-public class Wallets {
+public class Wallets implements com.elepay.common.MoneyControlsReport {
     private static final List<String> BUCKETS = List.of("available", "pending", "reserved");
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final JdbcClient db;
     private final Ledger ledger;
     private final Idempotency idempotency;
@@ -42,6 +43,12 @@ public class Wallets {
     @org.springframework.beans.factory.annotation.Value("${elepay.wallet.require-recipient-confirmation:true}")
     private boolean requireRecipientConfirmation = true;
 
+    @org.springframework.beans.factory.annotation.Value("${elepay.wallet.statement.default-days:30}")
+    private int statementDefaultDays = 30;
+
+    @org.springframework.beans.factory.annotation.Value("${elepay.wallet.statement.max-days:31}")
+    private int statementMaxDays = 31;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setRiskEngine(com.elepay.risk.RiskEngineService riskEngine) {
         this.riskEngine = riskEngine;
@@ -49,7 +56,10 @@ public class Wallets {
 
     Wallets(JdbcClient db, Ledger ledger, Idempotency idempotency, Audit audit, TransferLimits limits, Outbox outbox,
             EmtechCapture regulatory,
-            @org.springframework.beans.factory.annotation.Autowired(required = false) KillSwitchService killSwitch) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) KillSwitchService killSwitch,
+            @org.springframework.beans.factory.annotation.Autowired(required = false)
+            org.springframework.context.ApplicationEventPublisher events) {
+        this.events = events;
         this.db = db;
         this.ledger = ledger;
         this.idempotency = idempotency;
@@ -58,6 +68,24 @@ public class Wallets {
         this.outbox = outbox;
         this.regulatory = regulatory;
         this.killSwitch = killSwitch;
+    }
+
+    /**
+     * Names of the money-movement controls this bean was built without. Empty in a correctly wired application;
+     * the production boot check refuses to start otherwise, because the
+     * transfer path skips a control whose bean is absent.
+     */
+    @Override
+    public String moneyComponentName() {
+        return "Wallets";
+    }
+
+    @Override
+    public java.util.List<String> missingMoneyControls() {
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        if (killSwitch == null) missing.add("KillSwitchService");
+        if (riskEngine == null) missing.add("RiskEngineService");
+        return missing;
     }
 
     public record Enrollment(@NotBlank @Size(max = 255) String subject,
@@ -98,6 +126,9 @@ public class Wallets {
         if (inserted == 0) throw ApiException.conflict("customer_exists", "Customer subject or phone is already registered");
         for (String bucket : BUCKETS) ledger.open("customer", id, bucket, Ledger.GHS);
         audit.record(actor.subject(), "customer.enrolled", id.toString(), Map.of());
+        if (events != null && request.displayName() != null) {
+            events.publishEvent(new com.elepay.common.SubjectOnboarded("customer", id, request.displayName()));
+        }
         return wallet(id);
     }
 
@@ -112,9 +143,11 @@ public class Wallets {
             @RequestParam(required = false) Instant to) {
         UUID id = customer(Actor.current());
         Instant toVal = to != null ? to : Instant.now();
-        Instant fromVal = from != null ? from : toVal.minus(Duration.ofDays(30));
-        if (!fromVal.isBefore(toVal) || Duration.between(fromVal, toVal).compareTo(Duration.ofDays(31)) > 0) {
-            throw ApiException.badRequest("statement_range", "Select a statement range of up to 31 days");
+        int defaultDays = Math.max(1, statementDefaultDays);
+        int maxDays = Math.max(defaultDays, statementMaxDays);
+        Instant fromVal = from != null ? from : toVal.minus(Duration.ofDays(defaultDays));
+        if (!fromVal.isBefore(toVal) || Duration.between(fromVal, toVal).compareTo(Duration.ofDays(maxDays)) > 0) {
+            throw ApiException.badRequest("statement_range", "Select a statement range of up to " + maxDays + " days");
         }
         return ledger.statement(available(id), fromVal, toVal);
     }
@@ -201,23 +234,26 @@ public class Wallets {
 
         // Verify single-use confirmation token if supplied (Algorithm 038)
         if (confirmationId != null) {
-            record ConfRow(UUID id, UUID sender, UUID recipient, String status, OffsetDateTime expiresAt,
+            record ConfRow(UUID id, UUID sender, String rail, UUID recipient, String status, OffsetDateTime expiresAt,
                            Long amount, String currency) {}
             ConfRow conf = db.sql("""
-                    SELECT id, sender_customer_id, recipient_customer_id, status, expires_at, amount, currency
+                    SELECT id, sender_customer_id, rail, recipient_customer_id, status, expires_at, amount, currency
                     FROM recipient_confirmation WHERE id = :id FOR UPDATE""")
                     .param("id", confirmationId)
                     .query((rs, i) -> new ConfRow(
                             rs.getObject(1, UUID.class),
                             rs.getObject(2, UUID.class),
-                            rs.getObject(3, UUID.class),
-                            rs.getString(4),
-                            rs.getObject(5, OffsetDateTime.class),
-                            rs.getObject(6, Long.class),
-                            rs.getString(7)
+                            rs.getString(3),
+                            rs.getObject(4, UUID.class),
+                            rs.getString(5),
+                            rs.getObject(6, OffsetDateTime.class),
+                            rs.getObject(7, Long.class),
+                            rs.getString(8)
                     )).optional().orElseThrow(() -> ApiException.notFound("Recipient confirmation not found"));
 
-            if (!conf.sender().equals(sender) || !conf.recipient().equals(recipient)) {
+            if (!"wallet".equals(conf.rail())
+                    || !java.util.Objects.equals(conf.sender(), sender)
+                    || !java.util.Objects.equals(conf.recipient(), recipient)) {
                 throw ApiException.conflict("confirmation_mismatch", "Confirmation does not match sender and recipient");
             }
             if (!"active".equals(conf.status())) {

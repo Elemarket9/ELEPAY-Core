@@ -96,5 +96,15 @@ class RollingReserveScheduleTest extends PostgresTestBase {
         // Verify ledger balance: remaining 40,000 pesewas returned to available balance
         assertThat(ledger.balance(Ledger.code("merchant", merchantId, "reserved", Ledger.GHS))).isEqualTo(0L);
         assertThat(ledger.balance(Ledger.code("merchant", merchantId, "available", Ledger.GHS))).isEqualTo(990_000L);
+
+        var earlier = reserveService.createReserveTranche(merchantId, Ledger.GHS, 10_000L, 1000, 1);
+        var later = reserveService.createReserveTranche(merchantId, Ledger.GHS, 10_000L, 1000, 2);
+        OffsetDateTime cutoff = OffsetDateTime.now().plusDays(3);
+        var batch1 = reserveService.releaseMaturedTranches(cutoff, 1);
+        assertThat(batch1).extracting(RollingReserveScheduleService.ReserveTranche::id).containsExactly(earlier.id());
+        var batch2 = reserveService.releaseMaturedTranches(cutoff, 1);
+        assertThat(batch2).extracting(RollingReserveScheduleService.ReserveTranche::id).containsExactly(later.id());
+        assertThat(ledger.balance(Ledger.code("merchant", merchantId, "reserved", Ledger.GHS))).isZero();
+        assertThat(ledger.balance(Ledger.code("merchant", merchantId, "available", Ledger.GHS))).isEqualTo(990_000L);
     }
 }

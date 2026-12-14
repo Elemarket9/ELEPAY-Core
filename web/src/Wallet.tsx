@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, newKey } from "./api";
+import { config } from "./config";
 import { formatMoney, normalizeGhanaPhone, parseMoney } from "./money";
 
 interface Account { code: string; bucket: string; balance: number }
@@ -21,17 +22,26 @@ export function Wallet() {
   const [operations, setOperations] = useState<Operation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activityError, setActivityError] = useState<string | null>(null);
   const [moduleDisabled, setModuleDisabled] = useState(false);
-  const [activeTab, setActiveTab] = useState<(typeof WALLET_TABS)[number]>("Send Money");
+  const [activeTab, setActiveTab] = useState<(typeof WALLET_TABS)[number]>(() => "Send Money");
 
   async function load() {
     setError(null);
     setModuleDisabled(false);
     setLoading(true);
+    setActivityError(null);
+    setOperations([]);
     try {
       const w = await api<{ accounts: Account[] }>("/v1/wallet");
       setAccounts(w.accounts);
-      setOperations(await api<Operation[]>("/v1/wallet/operations?limit=200"));
+      try {
+        setOperations(await api<Operation[]>(`/v1/wallet/operations?limit=${config.walletOperationsLimit}`));
+      } catch (e) {
+        setActivityError(e instanceof ApiError && e.status === 429
+          ? "Too many requests. Wait a moment before reloading activity."
+          : "Wallet activity is unavailable. Try again.");
+      }
     } catch (e) {
       if (e instanceof ApiError && e.code === "FEATURE_NOT_ENABLED") {
         setModuleDisabled(true);
@@ -78,9 +88,10 @@ export function Wallet() {
       {activeTab === "Pay Bills" && <PayBills />}
       {activeTab === "Virtual Cards" && <VirtualCards />}
       {activeTab === "Savings Goals" && <SavingsGoals />}
-      {activeTab === "Export Statements" && <ExportStatements operations={operations} />}
+      {activeTab === "Export Statements" && (activityError || loading ? <p>Load wallet activity before exporting a statement.</p> : <ExportStatements operations={operations} />)}
 
       <h2 style={{ marginTop: "2rem" }}>Recent Activity</h2>
+      {(activityError || error) && <p role="alert">{activityError} <button type="button" onClick={() => void load()}>Retry wallet</button></p>}
       <table className="grid">
         <thead>
           <tr>
@@ -99,7 +110,7 @@ export function Wallet() {
               <td>{o.kind}</td>
               <td>{o.counterparty ?? "—"}</td>
               <td className="num">{formatMoney(o.amount)}</td>
-              <td><span className={`tag ${o.status === "completed" || o.status === "success" ? "active" : "pending"}`}>{o.status}</span></td>
+              <td><span className={`tag ${operationStatusClass(o.status)}`}>{operationStatusLabel(o.kind, o.status)}</span></td>
               <td>
                 <button
                   className="small secondary"
@@ -111,7 +122,7 @@ export function Wallet() {
             </tr>
           ))}
           {operations.length === 0 && (
-            <tr><td colSpan={6} className="muted">{loading ? "Loading…" : "No transactions found."}</td></tr>
+            <tr><td colSpan={6} className="muted">{loading ? "Loading…" : (activityError || error) ? "Wallet activity not loaded." : "No transactions found."}</td></tr>
           )}
         </tbody>
       </table>
@@ -142,7 +153,7 @@ function SendMoney({ onSent }: { onSent: () => void }) {
   async function check() {
     if (busy) return;
     const msisdn = normalizeGhanaPhone(phone);
-    if (!msisdn) { setMessage("Enter the full number, e.g. 024 123 4567 or +233 24 123 4567"); return; }
+    if (!msisdn) { setMessage(`Enter the full number, e.g. 024 123 4567 or +${config.phoneCountryCode} 24 123 4567`); return; }
     setBusy(true);
     try {
       setLookup(await api<Lookup>("/v1/wallet/recipients/lookup", { body: { rail, phone: msisdn, network } }));
@@ -197,7 +208,7 @@ function SendMoney({ onSent }: { onSent: () => void }) {
       {lookup?.status === "verified" && !preview && (
         <>
           <p className="notice ok">Recipient: <strong>{lookup.verifiedName}</strong> ({lookup.destination})</p>
-          <label>Amount (GH₵)<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+          <label>Amount ({config.defaultCurrencySymbol})<input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           <button disabled={busy} onClick={() => void review()}>{busy ? "Reviewing…" : "Review"}</button>
         </>
       )}
@@ -308,7 +319,7 @@ function ExportStatements({ operations }: { operations: Operation[] }) {
 
   function exportCsv() {
     const filtered = filterOperationsByRange(operations, range);
-    const headers = "Reference,Type,Counterparty,Amount (Pesewas),Amount (GHS),Status,CreatedAt\n";
+    const headers = `Reference,Type,Counterparty,Amount (Minor),Amount (${config.defaultCurrency}),Status,CreatedAt\n`;
     const rows = filtered.map((o) =>
       [
         o.reference,
@@ -381,4 +392,17 @@ Verify payment completion using the transaction reference and authoritative back
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/** A top-up that could not be credited (for example, over the KYC tier limit) is sent back to the payer. */
+export function operationStatusLabel(kind: string, status: string): string {
+  if (status === "returned" && kind === "topup") return "returned to sender";
+  return status;
+}
+
+export function operationStatusClass(status: string): string {
+  if (status === "completed" || status === "success") return "active";
+  if (status === "failed") return "failed";
+  if (status === "returned") return "warn";
+  return "pending";
 }

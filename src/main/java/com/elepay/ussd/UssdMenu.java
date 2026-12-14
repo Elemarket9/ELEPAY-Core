@@ -25,12 +25,18 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 class UssdMenu {
     static final String ROOT = "ELEPAY\n1. Balance\n2. Send money\n3. Pay merchant\n0. Exit";
-    private static final long SESSION_IDLE_SECONDS = 300;
+    private static final long DEFAULT_SESSION_IDLE_SECONDS = 300;
 
     private final JdbcClient db;
     private final WalletChannel wallet;
     private final CheckoutChannel checkout;
     private final ObjectMapper json;
+    private long sessionIdleSeconds = DEFAULT_SESSION_IDLE_SECONDS;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSessionIdleSeconds(@org.springframework.beans.factory.annotation.Value("${elepay.ussd.session-idle-seconds:300}") long sessionIdleSeconds) {
+        if (sessionIdleSeconds > 0) this.sessionIdleSeconds = sessionIdleSeconds;
+    }
 
     UssdMenu(JdbcClient db, WalletChannel wallet, CheckoutChannel checkout, ObjectMapper json) {
         this.db = db;
@@ -55,8 +61,8 @@ class UssdMenu {
         String msisdn = References.msisdn(request.msisdn());
         Map<String, String> state = load(request, msisdn);
         Optional<WalletChannel.Customer> customer = wallet.activeCustomerByPhone(msisdn);
-        if (customer.isEmpty()) return finish(request, Response.done("This number has no active ELEPAY wallet. Register in the ELEPAY app."));
-        if (!customer.get().hasPin()) return finish(request, Response.done("Set your USSD PIN in the ELEPAY app first."));
+        if (customer.isEmpty()) return finish(request, msisdn, Response.done("This number has no active ELEPAY wallet. Register in the ELEPAY app."));
+        if (!customer.get().hasPin()) return finish(request, msisdn, Response.done("Set your USSD PIN in the ELEPAY app first."));
         String input = request.input() == null ? "" : request.input().trim();
         Response response;
         try {
@@ -65,9 +71,27 @@ class UssdMenu {
             state.clear();
             response = Response.done(e.getMessage());
         }
-        if (response.end()) return finish(request, response);
-        save(request, msisdn, state);
+        if (response.end()) return finish(request, msisdn, response);
+        if (!save(request, msisdn, state)) {
+            return Response.done("Session conflict. Please dial again.");
+        }
         return response;
+    }
+
+    /** Deletes an active session on explicit gateway end notification, scoped to the caller MSISDN. */
+    void end(String gateway, String sessionId, String rawMsisdn) {
+        if (sessionId == null || sessionId.isBlank() || rawMsisdn == null || rawMsisdn.isBlank()) {
+            return;
+        }
+        try {
+            String msisdn = References.msisdn(rawMsisdn);
+            db.sql("DELETE FROM ussd_session WHERE session_id = :id AND msisdn = :m")
+                    .param("id", gateway + ":" + sessionId)
+                    .param("m", msisdn)
+                    .update();
+        } catch (ApiException ignored) {
+            // Invalid MSISDN format on end event; nothing to delete
+        }
     }
 
     private Response step(WalletChannel.Customer c, Map<String, String> s, String input, String sessionId) {
@@ -164,6 +188,10 @@ class UssdMenu {
     }
 
     static String money(long pesewas) {
+        if (pesewas < 0) {
+            long abs = Math.abs(pesewas);
+            return "-GHS %d.%02d".formatted(abs / 100, abs % 100);
+        }
         return "GHS %d.%02d".formatted(pesewas / 100, pesewas % 100);
     }
 
@@ -171,23 +199,41 @@ class UssdMenu {
         return db.sql("SELECT msisdn, state::text, updated_at FROM ussd_session WHERE session_id = :id")
                 .param("id", request.gateway() + ":" + request.sessionId())
                 .query((rs, i) -> {
-                    boolean fresh = rs.getObject(3, OffsetDateTime.class).isAfter(OffsetDateTime.now().minusSeconds(SESSION_IDLE_SECONDS));
+                    boolean fresh = rs.getObject(3, OffsetDateTime.class).isAfter(OffsetDateTime.now().minusSeconds(sessionIdleSeconds));
                     if (!rs.getString(1).equals(msisdn) || !fresh) return new HashMap<String, String>();
                     return new HashMap<>(json.readValue(rs.getString(2), new TypeReference<Map<String, String>>() {}));
                 }).optional().orElseGet(HashMap::new);
     }
 
-    private void save(Request request, String msisdn, Map<String, String> state) {
-        db.sql("""
+    /**
+     * Persists session state while enforcing strict MSISDN ownership:
+     * only overwrites an existing session row if it belongs to the same MSISDN
+     * or has expired past {@link #DEFAULT_SESSION_IDLE_SECONDS}.
+     */
+    private boolean save(Request request, String msisdn, Map<String, String> state) {
+        int updated = db.sql("""
                 INSERT INTO ussd_session (session_id, msisdn, state, gateway, updated_at)
                 VALUES (:id, :m, CAST(:s AS jsonb), :g, now())
-                ON CONFLICT (session_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()""")
-                .param("id", request.gateway() + ":" + request.sessionId()).param("m", msisdn)
-                .param("s", json.writeValueAsString(state)).param("g", request.gateway()).update();
+                ON CONFLICT (session_id) DO UPDATE
+                SET msisdn = EXCLUDED.msisdn,
+                    state = EXCLUDED.state,
+                    updated_at = now()
+                WHERE ussd_session.msisdn = EXCLUDED.msisdn
+                   OR ussd_session.updated_at < now() - make_interval(secs => :idleSeconds)""")
+                .param("id", request.gateway() + ":" + request.sessionId())
+                .param("m", msisdn)
+                .param("s", json.writeValueAsString(state))
+                .param("g", request.gateway())
+                .param("idleSeconds", sessionIdleSeconds)
+                .update();
+        return updated > 0;
     }
 
-    private Response finish(Request request, Response response) {
-        db.sql("DELETE FROM ussd_session WHERE session_id = :id").param("id", request.gateway() + ":" + request.sessionId()).update();
+    private Response finish(Request request, String msisdn, Response response) {
+        db.sql("DELETE FROM ussd_session WHERE session_id = :id AND msisdn = :m")
+                .param("id", request.gateway() + ":" + request.sessionId())
+                .param("m", msisdn)
+                .update();
         return response;
     }
 }

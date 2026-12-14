@@ -36,6 +36,12 @@ public class PosCartService {
             String cartPayloadJson,
             long totalPesewas
     ) {
+        if (cartPayloadJson == null || cartPayloadJson.isBlank()) {
+            throw com.elepay.common.ApiException.badRequest("cart_payload_required", "Held cart payload is required");
+        }
+        if (totalPesewas < 0) {
+            throw com.elepay.common.ApiException.badRequest("invalid_amount", "Held cart total cannot be negative");
+        }
         UUID id = UUID.randomUUID();
         db.sql("""
             INSERT INTO pos_cart_held (
@@ -83,9 +89,16 @@ public class PosCartService {
 
     @Transactional
     public HeldCart recallHeldCart(UUID id) {
-        HeldCart cart = getHeldCart(id).orElseThrow(() -> new IllegalArgumentException("Held cart not found: " + id));
-        db.sql("DELETE FROM pos_cart_held WHERE id = :id").param("id", id).update();
-        return cart;
+        return db.sql("""
+            DELETE FROM pos_cart_held
+            WHERE id = :id
+            RETURNING id, terminal_id, cashier_id, merchant_id, customer_name,
+                      cart_payload_json, total_pesewas, held_at
+            """)
+            .param("id", id)
+            .query(HeldCart.class)
+            .optional()
+            .orElseThrow(() -> com.elepay.common.ApiException.notFound("Held cart not found"));
     }
 
     @Transactional

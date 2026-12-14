@@ -12,7 +12,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,21 +26,35 @@ import org.springframework.transaction.support.TransactionTemplate;
 @DisplayName("OutboxDispatcher & Webhooks Transaction Boundary Remediation Tests")
 class OutboxAndWebhooksRemediationIT extends PostgresTestBase {
 
-    @Autowired JdbcClient db;
-    @Autowired PlatformTransactionManager tm;
-    @Autowired DataSource dataSource;
+    @Autowired HikariDataSource applicationPool;
+    private HikariDataSource hikari;
+    private JdbcClient db;
+    private PlatformTransactionManager tm;
+
+    @BeforeEach
+    void openWorkerPool() {
+        // Pool metrics must count only the worker under test, even when background jobs run.
+        hikari = new HikariDataSource();
+        hikari.setJdbcUrl(applicationPool.getJdbcUrl());
+        hikari.setUsername(applicationPool.getUsername());
+        hikari.setPassword(applicationPool.getPassword());
+        hikari.setMaximumPoolSize(2);
+        db = JdbcClient.create(hikari);
+        tm = new JdbcTransactionManager(hikari);
+    }
+
+    @AfterEach
+    void closeWorkerPool() {
+        hikari.close();
+    }
 
     @Test
     void webhooksSendBatchDoesNotHoldDbConnectionDuringHttpIo() throws Exception {
         AtomicInteger activeConnectionsDuringHttp = new AtomicInteger(-1);
-        HikariDataSource hikari = (HikariDataSource) dataSource;
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/hook", exchange -> {
             activeConnectionsDuringHttp.set(hikari.getHikariPoolMXBean().getActiveConnections());
-            try {
-                Thread.sleep(200);
-            } catch (InterruptedException ignored) {}
             byte[] resp = "ok".getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, resp.length);
             try (OutputStream os = exchange.getResponseBody()) {
@@ -69,8 +85,8 @@ class OutboxAndWebhooksRemediationIT extends PostgresTestBase {
                         .param("id", endpointId).param("m", merchantId).param("url", url).update();
                 db.sql("""
                         INSERT INTO outbox_event (id, aggregate_type, aggregate_id, event_type, payload, merchant_ids)
-                        VALUES (:id, 'test', '1', 'test.event', '{"ok":true}'::jsonb, :m)""")
-                        .param("id", eventId).param("m", new UUID[]{merchantId}).update();
+                        VALUES (:id, 'test', :aid, 'test.event', '{"ok":true}'::jsonb, :m)""")
+                        .param("id", eventId).param("aid", eventId.toString()).param("m", new UUID[]{merchantId}).update();
                 db.sql("""
                         INSERT INTO webhook_delivery (event_id, endpoint_id, status, next_attempt_at)
                         VALUES (:e, :w, 'pending', now() - interval '1 second')""")
@@ -91,7 +107,6 @@ class OutboxAndWebhooksRemediationIT extends PostgresTestBase {
 
     @Test
     void outboxDispatcherReleasesClaimTxBeforeConsumerTx() {
-        HikariDataSource hikari = (HikariDataSource) dataSource;
         AtomicInteger activeDuringConsumer = new AtomicInteger(-1);
 
         OutboxConsumer consumer = new OutboxConsumer() {
@@ -107,8 +122,8 @@ class OutboxAndWebhooksRemediationIT extends PostgresTestBase {
         UUID eventId = UUID.randomUUID();
         db.sql("""
                 INSERT INTO outbox_event (id, aggregate_type, aggregate_id, event_type, payload, next_attempt_at)
-                VALUES (:id, 'test', '1', 'remediation.test', '{"ok":true}'::jsonb, now() - interval '1 second')""")
-                .param("id", eventId).update();
+                VALUES (:id, 'test', :aid, 'remediation.test', '{"ok":true}'::jsonb, now() - interval '1 second')""")
+                .param("id", eventId).param("aid", eventId.toString()).update();
 
         int published = dispatcher.dispatchBatch(1000);
         assertThat(published).isGreaterThanOrEqualTo(1);

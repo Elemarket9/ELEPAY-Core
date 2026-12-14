@@ -48,13 +48,29 @@ public class RequestSigningFilter extends OncePerRequestFilter {
 
     private final String defaultSigningSecret;
     private final boolean enforceSigning;
+    private final long maxSkewSeconds;
     @Value("${elepay.security.request-signing.require-v2:false}")
     private boolean requireV2;
+    /**
+     * Largest body this filter will buffer to verify a signature. Shares the edge cap so the two cannot drift;
+     * {@link EdgeProtectionFilter} normally rejects larger bodies first, and this bound keeps the filter safe on
+     * its own if the edge filter is disabled or reordered.
+     */
+    @Value("${elepay.edge.max-body-bytes:1048576}")
+    private long maxBodyBytes = 1_048_576L;
     private final DistributedNonceStore nonceStore;
     private final ApiKeys apiKeys;
 
     public RequestSigningFilter(String defaultSigningSecret) {
-        this(defaultSigningSecret, false, new DistributedNonceStore(), null);
+        this(defaultSigningSecret, false, new DistributedNonceStore(), null, MAX_SKEW_SECONDS);
+    }
+
+    public RequestSigningFilter(
+            String defaultSigningSecret,
+            boolean enforceSigning,
+            DistributedNonceStore nonceStore,
+            ApiKeys apiKeys) {
+        this(defaultSigningSecret, enforceSigning, nonceStore, apiKeys, MAX_SKEW_SECONDS);
     }
 
     @Autowired
@@ -62,11 +78,18 @@ public class RequestSigningFilter extends OncePerRequestFilter {
             @Value("${elepay.security.signing-secret:}") String defaultSigningSecret,
             @Value("${elepay.security.request-signing.enforce:false}") boolean enforceSigning,
             DistributedNonceStore nonceStore,
-            @Autowired(required = false) ApiKeys apiKeys) {
+            @Autowired(required = false) ApiKeys apiKeys,
+            @Value("${elepay.security.request-signing.max-skew-seconds:300}") long maxSkewSeconds) {
         this.defaultSigningSecret = defaultSigningSecret;
         this.enforceSigning = enforceSigning;
         this.nonceStore = nonceStore;
         this.apiKeys = apiKeys;
+        this.maxSkewSeconds = Math.max(1L, maxSkewSeconds);
+    }
+
+    /** Test hook; production takes the value from {@code elepay.edge.max-body-bytes}. */
+    void setMaxBodyBytes(long maxBodyBytes) {
+        this.maxBodyBytes = maxBodyBytes;
     }
 
     @Override
@@ -99,8 +122,24 @@ public class RequestSigningFilter extends OncePerRequestFilter {
                         "X-Elepay-Signature header required for non-public mutations");
                 return;
             }
+            if (hasMultipleValues(request, "Idempotency-Key")) {
+                sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "duplicate_header",
+                        "Duplicate Idempotency-Key header is not allowed");
+                return;
+            }
             chain.doFilter(request, response);
             return;
+        }
+
+        // 0. Reject duplicate signing or idempotency headers (request.getHeader returns only the first value,
+        //    whereas Spring MVC @RequestHeader joins multi-value headers with commas).
+        for (String h : List.of("Idempotency-Key", HEADER_SIGNATURE, HEADER_TIMESTAMP, HEADER_NONCE,
+                "X-Elepay-Signature-Version", HEADER_API_KEY, HEADER_ENFORCE)) {
+            if (hasMultipleValues(request, h)) {
+                sendJsonError(response, HttpServletResponse.SC_BAD_REQUEST, "duplicate_header",
+                        "Duplicate header is not allowed: " + h);
+                return;
+            }
         }
 
         // 1. Validate Timestamp (within strict 300s window)
@@ -122,9 +161,9 @@ public class RequestSigningFilter extends OncePerRequestFilter {
         }
 
         long nowSeconds = Instant.now().getEpochSecond();
-        if (timestampSeconds < nowSeconds - MAX_SKEW_SECONDS || timestampSeconds > nowSeconds + MAX_SKEW_SECONDS) {
+        if (timestampSeconds < nowSeconds - maxSkewSeconds || timestampSeconds > nowSeconds + maxSkewSeconds) {
             sendJsonError(response, HttpServletResponse.SC_UNAUTHORIZED, "request_expired",
-                    "Timestamp outside 300-second window");
+                    "Timestamp outside " + maxSkewSeconds + "-second window");
             return;
         }
 
@@ -146,7 +185,17 @@ public class RequestSigningFilter extends OncePerRequestFilter {
         }
 
         // 4. Cache Body and Validate HMAC-SHA256 Signature
-        CachedBodyRequestWrapper wrappedRequest = new CachedBodyRequestWrapper(request);
+        if (request.getContentLengthLong() > maxBodyBytes) {
+            sendJsonError(response, 413, "payload_too_large", "Request body is too large");
+            return;
+        }
+        CachedBodyRequestWrapper wrappedRequest;
+        try {
+            wrappedRequest = new CachedBodyRequestWrapper(request, maxBodyBytes);
+        } catch (BodyTooLargeException e) {
+            sendJsonError(response, 413, "payload_too_large", "Request body is too large");
+            return;
+        }
         String body = wrappedRequest.getBodyString();
 
         String canonicalPayload = timestampHeader.trim() + "\n" + method + "\n" + path + "\n" + body;
@@ -177,7 +226,7 @@ public class RequestSigningFilter extends OncePerRequestFilter {
         try {
             String replayKey = com.elepay.common.Idempotency.sha256(v2
                     ? "v2:" + hmacSha256(nonce, signingSecret) : "v1:" + calculatedSig);
-            if (!nonceStore.recordNonceIfAbsent(replayKey, Duration.ofSeconds(MAX_SKEW_SECONDS * 2 + 1))) {
+            if (!nonceStore.recordNonceIfAbsent(replayKey, Duration.ofSeconds(maxSkewSeconds * 2 + 1))) {
                 sendJsonError(response, HttpServletResponse.SC_CONFLICT, "replay_detected", "Request has already been used");
                 return;
             }
@@ -186,6 +235,13 @@ public class RequestSigningFilter extends OncePerRequestFilter {
             return;
         }
         chain.doFilter(wrappedRequest, response);
+    }
+
+    private static boolean hasMultipleValues(HttpServletRequest request, String headerName) {
+        var values = request.getHeaders(headerName);
+        if (values == null || !values.hasMoreElements()) return false;
+        values.nextElement();
+        return values.hasMoreElements();
     }
 
     private boolean isPublicPath(String path) {
@@ -254,13 +310,29 @@ public class RequestSigningFilter extends OncePerRequestFilter {
         }
     }
 
+    private static final class BodyTooLargeException extends IOException {
+        BodyTooLargeException() {
+            super("Request body exceeds the signing filter limit");
+        }
+    }
+
     private static class CachedBodyRequestWrapper extends HttpServletRequestWrapper {
         private final byte[] cachedBody;
 
-        public CachedBodyRequestWrapper(HttpServletRequest request) throws IOException {
+        /** Reads at most {@code maxBytes}; a longer body (including a chunked one with no Content-Length) is refused. */
+        CachedBodyRequestWrapper(HttpServletRequest request, long maxBytes) throws IOException {
             super(request);
             InputStream is = request.getInputStream();
-            this.cachedBody = is != null ? is.readAllBytes() : new byte[0];
+            if (is == null) {
+                this.cachedBody = new byte[0];
+                return;
+            }
+            int limit = (int) Math.min(Integer.MAX_VALUE - 16L, Math.max(0L, maxBytes));
+            byte[] read = is.readNBytes(limit + 1);
+            if (read.length > limit) {
+                throw new BodyTooLargeException();
+            }
+            this.cachedBody = read;
         }
 
         public String getBodyString() {

@@ -343,7 +343,7 @@ class ComplianceAlgorithmsTest {
     @Test
     @DisplayName("048: Enforces 5-year statutory retention, respects legal holds, and executes controlled PII redaction")
     void testRetentionAndRedaction() {
-        RetentionRedactionService service = new RetentionRedactionService(null);
+        Retention service = new Retention(null);
         UUID customerId = UUID.randomUUID();
         UUID officerId = UUID.randomUUID();
 
@@ -359,6 +359,11 @@ class ComplianceAlgorithmsTest {
         // Case 2: Release legal hold, but retention period (60 months) has NOT expired
         service.releaseLegalHold(hold.holdId());
         assertThat(service.hasActiveLegalHold(customerId)).isFalse();
+
+        // CRD-7: Releasing an already-released hold must fail with 409 conflict
+        assertThatThrownBy(() -> service.releaseLegalHold(hold.holdId()))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("already been released");
 
         Instant closedOneYearAgo = Instant.now().minus(Duration.ofDays(365));
         assertThatThrownBy(() -> service.redactCustomerPii(customerId, closedOneYearAgo, officerId))

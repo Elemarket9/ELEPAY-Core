@@ -62,12 +62,22 @@ public class Retention {
     private final List<RedactionResult> redactionAuditLog = new ArrayList<>();
 
     public Retention(JdbcClient db) {
+        this(db, 60, 60, 72, 12);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public Retention(
+            JdbcClient db,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.transaction-months:60}") int transactionMonths,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.kyc-months:60}") int kycMonths,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.tax-months:72}") int taxMonths,
+            @org.springframework.beans.factory.annotation.Value("${elepay.compliance.retention.operational-log-months:12}") int operationalLogMonths) {
         this.db = db;
         // Default statutory baselines
-        registerPolicy(new RetentionPolicy("AML_FINANCIAL_RECORDS", RecordCategory.TRANSACTION, 60, "Anti-Money Laundering Act, 2020 (Act 1044) & BoG Directives"));
-        registerPolicy(new RetentionPolicy("KYC_CUSTOMER_ID", RecordCategory.KYC_IDENTIFICATION, 60, "Payment Systems and Services Act (Act 987) § 38"));
-        registerPolicy(new RetentionPolicy("TAX_INVOICES", RecordCategory.TAX, 72, "Revenue Administration Act, 2016 (Act 915)"));
-        registerPolicy(new RetentionPolicy("SYS_OPERATIONAL_LOGS", RecordCategory.OPERATIONAL_LOG, 12, "Data Protection Act, 2012 (Act 843)"));
+        registerPolicy(new RetentionPolicy("AML_FINANCIAL_RECORDS", RecordCategory.TRANSACTION, transactionMonths > 0 ? transactionMonths : 60, "Anti-Money Laundering Act, 2020 (Act 1044) & BoG Directives"));
+        registerPolicy(new RetentionPolicy("KYC_CUSTOMER_ID", RecordCategory.KYC_IDENTIFICATION, kycMonths > 0 ? kycMonths : 60, "Payment Systems and Services Act (Act 987) § 38"));
+        registerPolicy(new RetentionPolicy("TAX_INVOICES", RecordCategory.TAX, taxMonths > 0 ? taxMonths : 72, "Revenue Administration Act, 2016 (Act 915)"));
+        registerPolicy(new RetentionPolicy("SYS_OPERATIONAL_LOGS", RecordCategory.OPERATIONAL_LOG, operationalLogMonths > 0 ? operationalLogMonths : 12, "Data Protection Act, 2012 (Act 843)"));
     }
 
     public void registerPolicy(RetentionPolicy policy) {
@@ -82,7 +92,11 @@ public class Retention {
                     """)
                     .params(policy.policyName(), policy.category().name(), policy.retentionMonths(), policy.legalBasis())
                     .update();
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                // Runs at construction, possibly before migrations; the in-memory baseline still applies.
+                org.slf4j.LoggerFactory.getLogger(Retention.class)
+                        .warn("Could not persist retention policy {}: {}", policy.policyName(), e.getMessage());
+            }
         }
     }
 
@@ -93,27 +107,31 @@ public class Retention {
         UUID holdId = UUID.randomUUID();
         Instant now = Instant.now();
         LegalHold hold = new LegalHold(holdId, customerId, referenceId, reason, placedBy, true, now, null);
-        legalHolds.put(holdId, hold);
+        if (db == null) legalHolds.put(holdId, hold); // in-memory store is only for database-less unit tests
 
         if (db != null) {
-            try {
-                db.sql("""
-                    INSERT INTO legal_hold
-                    (id, customer_id, reference_id, reason, placed_by, active, created_at)
-                    VALUES (?, ?, ?, ?, ?, true, ?)
-                    """)
-                    .params(holdId, customerId, referenceId, reason, placedBy, now)
-                    .update();
-            } catch (Exception ignored) {}
+            // No catch: a legal hold that was not stored must not look as if it was (redaction would ignore it).
+            db.sql("""
+                INSERT INTO legal_hold
+                (id, customer_id, reference_id, reason, placed_by, active, created_at)
+                VALUES (?, ?, ?, ?, ?, true, ?)
+                """)
+                .params(holdId, customerId, referenceId, reason, placedBy, java.sql.Timestamp.from(now))
+                .update();
         }
 
         return hold;
     }
 
+    @Transactional
     public LegalHold releaseLegalHold(UUID holdId) {
-        LegalHold existing = legalHolds.get(holdId);
+        LegalHold existing = db != null ? loadHoldForUpdate(holdId) : legalHolds.get(holdId);
         if (existing == null) {
             throw ApiException.notFound("Legal hold not found: " + holdId);
+        }
+        if (!existing.active()) {
+            throw ApiException.conflict("legal_hold_already_released",
+                    "Legal hold " + holdId + " has already been released");
         }
 
         Instant now = Instant.now();
@@ -128,22 +146,33 @@ public class Retention {
                 now
         );
 
-        legalHolds.put(holdId, released);
+        if (db == null) legalHolds.put(holdId, released);
 
         if (db != null) {
-            try {
-                db.sql("UPDATE legal_hold SET active = false, released_at = ? WHERE id = ?")
-                        .params(now, holdId)
-                        .update();
-            } catch (Exception ignored) {}
+            int updated = db.sql("UPDATE legal_hold SET active = false, released_at = ? WHERE id = ? AND active = true")
+                    .params(java.sql.Timestamp.from(now), holdId)
+                    .update();
+            if (updated == 0) {
+                throw ApiException.conflict("legal_hold_already_released",
+                        "Legal hold " + holdId + " has already been released");
+            }
         }
 
         return released;
     }
 
     public boolean hasActiveLegalHold(UUID customerId) {
+        if (db != null) {
+            // The database is the record: a hold placed on another instance must block redaction here too.
+            // A hold may name the customer directly or carry the customer id as its reference.
+            return db.sql("""
+                    SELECT EXISTS (SELECT 1 FROM legal_hold
+                                   WHERE active = true AND (customer_id = ? OR reference_id = ?))""")
+                    .params(customerId, customerId.toString()).query(Boolean.class).single();
+        }
         return legalHolds.values().stream()
-                .anyMatch(h -> h.active() && Objects.equals(h.customerId(), customerId));
+                .anyMatch(h -> h.active() && (Objects.equals(h.customerId(), customerId)
+                        || customerId.toString().equals(h.referenceId())));
     }
 
     public boolean isEligibleForRedaction(RecordCategory category, Instant recordCreatedAt, UUID customerId) {
@@ -179,50 +208,56 @@ public class Retention {
             throw ApiException.conflict("retention_period_active", "Cannot redact records: statutory retention period (60 months) has not expired");
         }
 
-        List<String> fieldsRedacted = List.of("id_number", "full_name", "date_of_birth", "verification_response", "id_photo_hash", "selfie_hash", "reviewer_notes");
+        List<String> fieldsRedacted = List.of("full_name", "email", "phone_number", "id_number", "date_of_birth",
+                "verification_response", "id_photo_hash", "selfie_hash", "reviewer_notes");
         UUID auditId = UUID.randomUUID();
 
         // Genuine database redaction: overwrite PII with redacted placeholder tokens in compliance-owned tables
         if (db != null) {
-            try {
-                // Redact Ghana Card verification records
-                db.sql("""
-                    UPDATE ghana_card_verification
-                    SET id_number = 'GHA-REDACTED',
-                        full_name = 'REDACTED',
-                        date_of_birth = '1970-01-01',
-                        verification_response = 'REDACTED'
-                    WHERE customer_id = ?
-                    """).param(customerId).update();
+            // Customer record (name, email, phone; account closed) through its owning module.
+            new com.elepay.wallet.CustomerDirectory(db).redactPii(customerId);
 
-                // Redact Biometric Face verification records
-                db.sql("""
-                    UPDATE biometric_face_verification
-                    SET id_photo_hash = 'REDACTED',
-                        selfie_hash = 'REDACTED',
-                        reviewer_notes = 'REDACTED'
-                    WHERE customer_id = ?
-                    """).param(customerId).update();
+            // Redact Ghana Card verification records
+            db.sql("""
+                UPDATE ghana_card_verification
+                SET id_number = 'GHA-REDACTED',
+                    full_name = 'REDACTED',
+                    date_of_birth = '1970-01-01',
+                    verification_response = 'REDACTED'
+                WHERE customer_id = ?
+                """).param(customerId).update();
 
-                // Redact PEP screening case records
-                db.sql("""
-                    UPDATE pep_screening_case
-                    SET query_name = 'REDACTED',
-                        edd_notes = 'REDACTED'
-                    WHERE customer_id = ?
-                    """).param(customerId).update();
+            // Redact Biometric Face verification records
+            db.sql("""
+                UPDATE biometric_face_verification
+                SET id_photo_hash = 'REDACTED',
+                    selfie_hash = 'REDACTED',
+                    reviewer_notes = 'REDACTED'
+                WHERE customer_id = ?
+                """).param(customerId).update();
 
-                // Record tamper-evident redaction audit
+            // Redact PEP screening case records
+            db.sql("""
+                UPDATE pep_screening_case
+                SET query_name = 'REDACTED',
+                    edd_notes = 'REDACTED'
+                WHERE customer_id = ?
+                """).param(customerId).update();
+
+            // Record tamper-evident redaction audit: one row per table (target_table is varchar(64), so the
+            // former single comma-joined row never fit and was silently dropped).
+            for (String table : List.of("customer", "ghana_card_verification", "biometric_face_verification",
+                    "pep_screening_case")) {
                 db.sql("""
                     INSERT INTO redaction_audit
                     (id, target_table, record_id, fields_redacted, reason, executed_by, executed_at)
                     VALUES (?, ?, ?, ?, ?, ?, now())
                     """)
-                    .params(auditId, "ghana_card_verification,biometric_face_verification,pep_screening_case",
+                    .params("customer".equals(table) ? auditId : UUID.randomUUID(), table,
                             customerId.toString(), fieldsRedacted.toString(),
                             "GDPR / Act 843 statutory erasure following 5-year retention expiry", authorizedOfficerId)
                     .update();
-            } catch (Exception ignored) {}
+            }
         }
 
         RedactionResult result = new RedactionResult(
@@ -240,5 +275,43 @@ public class Retention {
 
     public List<RedactionResult> getRedactionAuditTrail() {
         return List.copyOf(redactionAuditLog);
+    }
+
+    /** Legal holds, newest first; {@code customerId} null lists every active hold. */
+    public List<LegalHold> listLegalHolds(UUID customerId) {
+        if (db == null) {
+            return legalHolds.values().stream()
+                    .filter(h -> customerId == null ? h.active() : Objects.equals(h.customerId(), customerId))
+                    .toList();
+        }
+        return db.sql("""
+                SELECT id, customer_id, reference_id, reason, placed_by, active, created_at, released_at
+                FROM legal_hold
+                WHERE (CAST(:c AS uuid) IS NULL AND active = true) OR customer_id = :c
+                ORDER BY created_at DESC LIMIT 500""")
+                .param("c", customerId)
+                .query((rs, i) -> toHold(rs)).list();
+    }
+
+    private LegalHold loadHold(UUID holdId) {
+        return db.sql("""
+                SELECT id, customer_id, reference_id, reason, placed_by, active, created_at, released_at
+                FROM legal_hold WHERE id = :id""")
+                .param("id", holdId).query((rs, i) -> toHold(rs)).optional().orElse(null);
+    }
+
+    private LegalHold loadHoldForUpdate(UUID holdId) {
+        return db.sql("""
+                SELECT id, customer_id, reference_id, reason, placed_by, active, created_at, released_at
+                FROM legal_hold WHERE id = :id FOR UPDATE""")
+                .param("id", holdId).query((rs, i) -> toHold(rs)).optional().orElse(null);
+    }
+
+    private static LegalHold toHold(java.sql.ResultSet rs) throws java.sql.SQLException {
+        java.sql.Timestamp released = rs.getTimestamp("released_at");
+        return new LegalHold(rs.getObject("id", UUID.class), rs.getObject("customer_id", UUID.class),
+                rs.getString("reference_id"), rs.getString("reason"), rs.getObject("placed_by", UUID.class),
+                rs.getBoolean("active"), rs.getTimestamp("created_at").toInstant(),
+                released == null ? null : released.toInstant());
     }
 }

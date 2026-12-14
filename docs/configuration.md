@@ -3,7 +3,7 @@
 | Variable | Purpose |
 | --- | --- |
 | `SPRING_PROFILES_ACTIVE` | `prod` in production. `sandbox,dev` enables simulated rails, the simulated FX partner and development tokens, and must never run with real money. |
-| `ELEPAY_DB_URL`, `ELEPAY_DB_USER`, `ELEPAY_DB_PASSWORD` | PostgreSQL 18. Flyway migrates on start. |
+| `ELEPAY_DB_URL`, `ELEPAY_DB_USER`, `ELEPAY_DB_PASSWORD` | PostgreSQL 18. Flyway migrates on start (`ELEPAY_FLYWAY_MODE=migrate`). In production the app connects as the least-privilege `elepay_app` role and only validates; migrations run in the one-shot `elepay-migrate` service as `elepay_migrator` (`ELEPAY_FLYWAY_PASSWORD`). See `deploy/postgres/README.md`. |
 | `ELEPAY_OIDC_ISSUER` | OIDC issuer for user tokens (prod). Tokens carry `sub` and a `roles` claim (`ops`, `ops_admin`); Keycloak `realm_access.roles` is also read. |
 | `ELEPAY_BIND_ADDRESS` | Listen address (prod profile listens on 0.0.0.0 behind a TLS ingress). |
 | `ELEPAY_MANAGEMENT_PORT` | Internal port for `/actuator/health` and `/actuator/prometheus` (prod, default 9090). Do not expose it publicly. |

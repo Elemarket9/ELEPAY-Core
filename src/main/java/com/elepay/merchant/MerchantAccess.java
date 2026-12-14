@@ -94,6 +94,31 @@ public class MerchantAccess {
         return access;
     }
 
+    /**
+     * Verifies the caller belongs to the merchant in any role (owner, admin, finance, cashier, waiter)
+     * or holds an API key for that merchant. Operations roles without a membership are refused. Non-members receive 404 to prevent merchant ID enumeration.
+     */
+    public Access requireMember(UUID merchantId) {
+        Actor actor = Actor.current();
+        find(merchantId).orElseThrow(() -> ApiException.notFound("Merchant not found"));
+        if (actor.isApiKey()) {
+            if (!merchantId.equals(actor.apiKeyMerchant())) {
+                throw ApiException.notFound("Merchant not found");
+            }
+            return new Access(merchantId, "api_key", null, actor);
+        }
+        var membership = db.sql("SELECT role, branch_id FROM merchant_member WHERE merchant_id = :m AND subject = :s")
+                .param("m", merchantId).param("s", actor.subject())
+                .query((rs, i) -> new Access(merchantId, rs.getString(1), rs.getObject(2, UUID.class), actor))
+                .optional();
+        if (membership.isPresent()) {
+            return membership.get();
+        }
+        // Operations staff are not members: they must not, for example, subscribe a phone to a merchant's
+        // payment notifications. Ops read access goes through require(..., VIEW) instead.
+        throw ApiException.notFound("Merchant not found");
+    }
+
     public Optional<Merchant> find(UUID id) {
         return db.sql("""
                 SELECT id, trading_name, kind, status, merchant_code, fee_bps, fee_fixed, settlement_delay_hours
@@ -204,6 +229,12 @@ public class MerchantAccess {
     public boolean branchBelongs(UUID merchantId, UUID branchId) {
         return db.sql("SELECT count(*) FROM merchant_branch WHERE id = :b AND merchant_id = :m AND active")
                 .param("b", branchId).param("m", merchantId).query(Long.class).single() > 0;
+    }
+
+    /** Subjects currently holding any role at this merchant. */
+    public List<String> memberSubjects(UUID merchantId) {
+        return db.sql("SELECT subject FROM merchant_member WHERE merchant_id = :m ORDER BY subject")
+                .param("m", merchantId).query(String.class).list();
     }
 
     public List<UUID> membershipsOf(String subject) {
