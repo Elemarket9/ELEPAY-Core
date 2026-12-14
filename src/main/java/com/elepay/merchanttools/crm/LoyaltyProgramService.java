@@ -1,6 +1,10 @@
 package com.elepay.merchanttools.crm;
 
 import com.elepay.common.ApiException;
+import com.elepay.common.PlatformSettings;
+import com.elepay.common.SettingDefinition;
+import com.elepay.common.SettingDefinitions;
+import java.util.List;
 import java.math.BigInteger;
 import java.util.Optional;
 import java.util.UUID;
@@ -20,60 +24,122 @@ public class LoyaltyProgramService {
     public static final long EARN_RATE_PESEWAS_PER_POINT = 1000L;
     public static final long PESEWAS_PER_REDEEMED_POINT = 10L;
 
-    private final JdbcClient db;
-    private final long earnPesewasPerPoint;
-    private final long pesewasPerRedeemedPoint;
-    private final java.util.EnumMap<LoyaltyTier, Integer> multiplierPct = new java.util.EnumMap<>(LoyaltyTier.class);
-    private final java.util.EnumMap<LoyaltyTier, Long> minLifetimePoints = new java.util.EnumMap<>(LoyaltyTier.class);
+    private static final String AREA = "Loyalty";
+    private static final List<String> TIER_ORDER = List.of("silver", "gold", "platinum");
 
-    public LoyaltyProgramService(JdbcClient db) {
-        this(db, EARN_RATE_PESEWAS_PER_POINT, PESEWAS_PER_REDEEMED_POINT, 125, 150, 200, 500L, 2000L, 5000L);
+    public static final SettingDefinition EARN_RATE = new SettingDefinition("loyalty.earn_pesewas_per_point", AREA,
+            "Spend per base point", "How much a customer spends to earn one base point (1000 = GHS 10).",
+            "pesewas", "1000", SettingDefinition.longBetween(1, 100_000_000));
+    public static final SettingDefinition REDEEM_VALUE = new SettingDefinition("loyalty.pesewas_per_redeemed_point",
+            AREA, "Value of a redeemed point", "Discount one point buys at redemption (10 = GHS 0.10).",
+            "pesewas", "10", SettingDefinition.longBetween(0, 100_000));
+    public static final SettingDefinition SILVER_MIN = tierMin("silver", "500");
+    public static final SettingDefinition GOLD_MIN = tierMin("gold", "2000");
+    public static final SettingDefinition PLATINUM_MIN = tierMin("platinum", "5000");
+    public static final SettingDefinition SILVER_PCT = tierPct("silver", "125");
+    public static final SettingDefinition GOLD_PCT = tierPct("gold", "150");
+    public static final SettingDefinition PLATINUM_PCT = tierPct("platinum", "200");
+
+    private static SettingDefinition tierMin(String tier, String dflt) {
+        String key = "loyalty." + tier + ".min_lifetime_points";
+        return new SettingDefinition(key, AREA, capitalise(tier) + " tier threshold",
+                "Lifetime points needed to reach " + capitalise(tier) + ". Must rise from Silver to Platinum.",
+                "count", dflt, SettingDefinition.and(SettingDefinition.longBetween(1, 1_000_000_000),
+                        ordered(tier, ".min_lifetime_points", true)));
     }
 
-    /** Earn/redeem rates and tier rules are business settings ({@code elepay.loyalty.*}), not code. */
+    private static SettingDefinition tierPct(String tier, String dflt) {
+        String key = "loyalty." + tier + ".multiplier_pct";
+        return new SettingDefinition(key, AREA, capitalise(tier) + " points multiplier",
+                "Points earned at " + capitalise(tier) + ", in percent of base points (Bronze is 100). "
+                        + "Must not fall from Silver to Platinum.",
+                "percent", dflt, SettingDefinition.and(SettingDefinition.longBetween(100, 1000),
+                        ordered(tier, ".multiplier_pct", false)));
+    }
+
+    /** Keeps a tier's value between its neighbours': strictly for thresholds, non-decreasing for multipliers. */
+    private static SettingDefinition.Validator ordered(String tier, String suffix, boolean strict) {
+        return (value, current) -> {
+            long v = Long.parseLong(value);
+            int i = TIER_ORDER.indexOf(tier);
+            String below = i > 0 ? current.apply("loyalty." + TIER_ORDER.get(i - 1) + suffix) : null;
+            String above = i < TIER_ORDER.size() - 1 ? current.apply("loyalty." + TIER_ORDER.get(i + 1) + suffix) : null;
+            if (below != null && (strict ? v <= Long.parseLong(below) : v < Long.parseLong(below))) {
+                throw new IllegalArgumentException("Must be " + (strict ? "above " : "at least ") + below
+                        + " (the " + TIER_ORDER.get(i - 1) + " value)");
+            }
+            if (above != null && (strict ? v >= Long.parseLong(above) : v > Long.parseLong(above))) {
+                throw new IllegalArgumentException("Must be " + (strict ? "below " : "at most ") + above
+                        + " (the " + TIER_ORDER.get(i + 1) + " value)");
+            }
+            return value;
+        };
+    }
+
+    private static String capitalise(String s) {
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    /** Registers the loyalty settings with the console. */
+    @org.springframework.stereotype.Component
+    static class Settings implements SettingDefinitions {
+        @Override
+        public List<SettingDefinition> settings() {
+            return List.of(EARN_RATE, REDEEM_VALUE, SILVER_MIN, GOLD_MIN, PLATINUM_MIN, SILVER_PCT, GOLD_PCT, PLATINUM_PCT);
+        }
+    }
+
+    private final JdbcClient db;
+    private final PlatformSettings settings;
+
+    public LoyaltyProgramService(JdbcClient db) {
+        this(db, null);
+    }
+
+    /** Earn/redeem rates and tier rules are set by operations in the console (Settings → Loyalty). */
     @org.springframework.beans.factory.annotation.Autowired
-    public LoyaltyProgramService(
-            JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.loyalty.earn-pesewas-per-point:1000}") long earnPesewasPerPoint,
-            @org.springframework.beans.factory.annotation.Value("${elepay.loyalty.pesewas-per-redeemed-point:10}") long pesewasPerRedeemedPoint,
-            @org.springframework.beans.factory.annotation.Value("${elepay.loyalty.silver.multiplier-pct:125}") int silverPct,
-            @org.springframework.beans.factory.annotation.Value("${elepay.loyalty.gold.multiplier-pct:150}") int goldPct,
-            @org.springframework.beans.factory.annotation.Value("${elepay.loyalty.platinum.multiplier-pct:200}") int platinumPct,
-            @org.springframework.beans.factory.annotation.Value("${elepay.loyalty.silver.min-lifetime-points:500}") long silverMin,
-            @org.springframework.beans.factory.annotation.Value("${elepay.loyalty.gold.min-lifetime-points:2000}") long goldMin,
-            @org.springframework.beans.factory.annotation.Value("${elepay.loyalty.platinum.min-lifetime-points:5000}") long platinumMin) {
-        if (earnPesewasPerPoint <= 0 || pesewasPerRedeemedPoint < 0) {
-            throw new IllegalStateException("elepay.loyalty earn rate must be positive and redeem value non-negative");
-        }
-        if (silverPct < 100 || goldPct < silverPct || platinumPct < goldPct) {
-            throw new IllegalStateException("elepay.loyalty tier multipliers must be at least 100 and non-decreasing");
-        }
-        if (silverMin <= 0 || goldMin <= silverMin || platinumMin <= goldMin) {
-            throw new IllegalStateException("elepay.loyalty tier thresholds must be positive and strictly increasing");
-        }
+    public LoyaltyProgramService(JdbcClient db,
+                                 @org.springframework.beans.factory.annotation.Autowired(required = false) PlatformSettings settings) {
         this.db = db;
-        this.earnPesewasPerPoint = earnPesewasPerPoint;
-        this.pesewasPerRedeemedPoint = pesewasPerRedeemedPoint;
-        multiplierPct.put(LoyaltyTier.BRONZE, 100);
-        multiplierPct.put(LoyaltyTier.SILVER, silverPct);
-        multiplierPct.put(LoyaltyTier.GOLD, goldPct);
-        multiplierPct.put(LoyaltyTier.PLATINUM, platinumPct);
-        minLifetimePoints.put(LoyaltyTier.BRONZE, 0L);
-        minLifetimePoints.put(LoyaltyTier.SILVER, silverMin);
-        minLifetimePoints.put(LoyaltyTier.GOLD, goldMin);
-        minLifetimePoints.put(LoyaltyTier.PLATINUM, platinumMin);
+        this.settings = settings;
+    }
+
+    private long setting(SettingDefinition d) {
+        return Long.parseLong(PlatformSettings.valueOf(settings, d));
+    }
+
+    private long earnPesewasPerPoint() {
+        return setting(EARN_RATE);
+    }
+
+    private long pesewasPerRedeemedPoint() {
+        return setting(REDEEM_VALUE);
     }
 
     /** Points multiplier for a tier, in percent (100 = 1.0x). */
     public int multiplierPct(LoyaltyTier tier) {
-        return multiplierPct.get(tier);
+        return switch (tier) {
+            case BRONZE -> 100;
+            case SILVER -> (int) setting(SILVER_PCT);
+            case GOLD -> (int) setting(GOLD_PCT);
+            case PLATINUM -> (int) setting(PLATINUM_PCT);
+        };
+    }
+
+    private long minLifetimePoints(LoyaltyTier tier) {
+        return switch (tier) {
+            case BRONZE -> 0L;
+            case SILVER -> setting(SILVER_MIN);
+            case GOLD -> setting(GOLD_MIN);
+            case PLATINUM -> setting(PLATINUM_MIN);
+        };
     }
 
     /** Highest tier whose configured lifetime-points threshold is met. */
     public LoyaltyTier tierFor(long lifetimePoints) {
         LoyaltyTier best = LoyaltyTier.BRONZE;
         for (LoyaltyTier t : LoyaltyTier.values()) {
-            if (lifetimePoints >= minLifetimePoints.get(t)) best = t;
+            if (lifetimePoints >= minLifetimePoints(t)) best = t;
         }
         return best;
     }
@@ -226,7 +292,7 @@ public class LoyaltyProgramService {
             return replay.get();
         }
 
-        long basePoints = spendAmountPesewas / earnPesewasPerPoint;
+        long basePoints = spendAmountPesewas / earnPesewasPerPoint();
         long earnedPoints;
         long newBalance;
         long newLifetimeEarned;
@@ -238,7 +304,7 @@ public class LoyaltyProgramService {
                     .longValueExact();
             newBalance = Math.addExact(current.pointsBalance(), earnedPoints);
             newLifetimeEarned = Math.addExact(current.lifetimePointsEarned(), earnedPoints);
-            monetaryEquivalent = Math.multiplyExact(earnedPoints, pesewasPerRedeemedPoint);
+            monetaryEquivalent = Math.multiplyExact(earnedPoints, pesewasPerRedeemedPoint());
         } catch (ArithmeticException e) {
             throw ApiException.badRequest("amount_overflow", "Loyalty points calculation exceeds supported bounds");
         }
@@ -326,7 +392,7 @@ public class LoyaltyProgramService {
         long discountPesewas;
         try {
             newLifetimeRedeemed = Math.addExact(current.lifetimePointsRedeemed(), pointsToRedeem);
-            discountPesewas = Math.multiplyExact(pointsToRedeem, pesewasPerRedeemedPoint);
+            discountPesewas = Math.multiplyExact(pointsToRedeem, pesewasPerRedeemedPoint());
         } catch (ArithmeticException e) {
             throw ApiException.badRequest("amount_overflow", "Redemption calculation exceeds supported bounds");
         }

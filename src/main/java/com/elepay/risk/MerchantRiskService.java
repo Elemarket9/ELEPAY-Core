@@ -27,15 +27,17 @@ public class MerchantRiskService {
     private final int highScoreThreshold;
     private final int mediumScoreThreshold;
 
-    // Volume-surge rule: 24h volume against the 30-day daily average, ignored below a minimum volume.
-    @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.surge.critical-factor:5.0}")
-    private double surgeCriticalFactor = 5.0;
-    @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.surge.critical-min-volume:100000}")
-    private long surgeCriticalMinVolume = 100_000L;
-    @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.surge.moderate-factor:3.0}")
-    private double surgeModerateFactor = 3.0;
-    @org.springframework.beans.factory.annotation.Value("${elepay.risk.merchant.surge.moderate-min-volume:50000}")
-    private long surgeModerateMinVolume = 50_000L;
+    // Volume-surge thresholds are set by operations in the console (Settings → Risk).
+    private com.elepay.common.PlatformSettings settings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings settings) {
+        this.settings = settings;
+    }
+
+    private String setting(com.elepay.common.SettingDefinition d) {
+        return com.elepay.common.PlatformSettings.valueOf(settings, d);
+    }
 
     public MerchantRiskService(JdbcClient db) {
         this(db, 0.15, 0.08, 0.02, 0.01, 90, 76, 51, 26);
@@ -137,6 +139,10 @@ public class MerchantRiskService {
         }
 
         // Volume surge evaluation
+        double surgeCriticalFactor = Double.parseDouble(setting(RiskSettings.SURGE_CRITICAL_FACTOR));
+        long surgeCriticalMinVolume = Long.parseLong(setting(RiskSettings.SURGE_CRITICAL_MIN_VOLUME));
+        double surgeModerateFactor = Double.parseDouble(setting(RiskSettings.SURGE_MODERATE_FACTOR));
+        long surgeModerateMinVolume = Long.parseLong(setting(RiskSettings.SURGE_MODERATE_MIN_VOLUME));
         if (surgeFactor >= surgeCriticalFactor && metrics.volumeLast24hMinorUnits() > surgeCriticalMinVolume) {
             score += 25;
             factors.add(String.format("UNUSUAL_VOLUME_SURGE (%.1fx 30d daily average)", surgeFactor));

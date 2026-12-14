@@ -48,7 +48,8 @@ public class MakerCheckerService {
             "MODULE_ENABLE",
             "MERCHANT_UNFREEZE",
             "REVENUE_SWEEP",
-            "KYC_TIER_CHANGE"
+            "KYC_TIER_CHANGE",
+            "PLATFORM_SETTING_CHANGE"
     );
 
     private final JdbcClient db;

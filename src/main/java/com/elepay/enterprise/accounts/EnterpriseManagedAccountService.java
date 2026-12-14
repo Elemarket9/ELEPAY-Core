@@ -1,6 +1,9 @@
 package com.elepay.enterprise.accounts;
 
 import com.elepay.common.ApiException;
+import com.elepay.common.PlatformSettings;
+import com.elepay.common.SettingDefinition;
+import com.elepay.common.SettingDefinitions;
 import com.elepay.common.Idempotency;
 import com.elepay.ledger.Ledger;
 import java.nio.charset.StandardCharsets;
@@ -29,23 +32,50 @@ public class EnterpriseManagedAccountService {
     private final Ledger ledger;
     private final ObjectMapper json;
 
-    /** Starting limits per KYC tier for new enterprises: maxBalance, daily, monthly, perTransaction (pesewas). */
-    private final java.util.Map<Integer, long[]> tierDefaults;
+    private static final String AREA = "KYC limits (enterprise accounts)";
+    public static final SettingDefinition TIER1_LIMITS = tierSetting(1);
+    public static final SettingDefinition TIER2_LIMITS = tierSetting(2);
+    public static final SettingDefinition TIER3_LIMITS = tierSetting(3);
+
+    private static SettingDefinition tierSetting(int tier) {
+        EnterpriseTierLimit d = EnterpriseTierLimit.defaultForTier(null, tier);
+        String dflt = d.maxBalance() + "," + d.dailyLimit() + "," + d.monthlyLimit() + "," + d.perTransactionLimit();
+        return new SettingDefinition("enterprise.tier_limits.tier" + tier, AREA, "Tier " + tier + " starting limits",
+                "Limits given to new enterprise-managed accounts at KYC tier " + tier
+                        + ": maxBalance,daily,monthly,perTransaction in pesewas. Existing enterprises keep their own.",
+                "text", dflt, (value, current) -> {
+                    try {
+                        long[] v = tierLimits(tier, value);
+                        return v[0] + "," + v[1] + "," + v[2] + "," + v[3];
+                    } catch (IllegalStateException e) {
+                        throw new IllegalArgumentException(e.getMessage(), e);
+                    }
+                });
+    }
+
+    /** Registers the enterprise tier settings with the console. */
+    @org.springframework.stereotype.Component
+    static class Settings implements SettingDefinitions {
+        @Override
+        public java.util.List<SettingDefinition> settings() {
+            return java.util.List.of(TIER1_LIMITS, TIER2_LIMITS, TIER3_LIMITS);
+        }
+    }
+
+    private final PlatformSettings settings;
 
     public EnterpriseManagedAccountService(JdbcClient db, Ledger ledger, ObjectMapper json) {
-        this(db, ledger, json, "", "", "");
+        this(db, ledger, json, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public EnterpriseManagedAccountService(
             JdbcClient db, Ledger ledger, ObjectMapper json,
-            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.tier-limits.tier1:}") String tier1,
-            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.tier-limits.tier2:}") String tier2,
-            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.tier-limits.tier3:}") String tier3) {
+            @org.springframework.beans.factory.annotation.Autowired(required = false) PlatformSettings settings) {
         this.db = db;
         this.ledger = ledger;
         this.json = json;
-        this.tierDefaults = java.util.Map.of(1, tierLimits(1, tier1), 2, tierLimits(2, tier2), 3, tierLimits(3, tier3));
+        this.settings = settings;
     }
 
     /** Parses "maxBalance,daily,monthly,perTransaction"; blank keeps the built-in default for that tier. */
@@ -60,19 +90,24 @@ public class EnterpriseManagedAccountService {
             long[] v = new long[4];
             for (int i = 0; i < 4; i++) v[i] = Long.parseLong(parts[i].trim());
             if (v[0] <= 0 || v[1] <= 0 || v[2] < v[1] || v[3] <= 0 || v[3] > v[1]) {
-                throw new IllegalStateException("elepay.enterprise.tier-limits.tier" + tier
-                        + " must be positive with monthly >= daily >= perTransaction");
+                throw new IllegalStateException("Tier " + tier
+                        + " limits must be positive with monthly >= daily >= perTransaction");
             }
             return v;
         } catch (NumberFormatException e) {
-            throw new IllegalStateException("elepay.enterprise.tier-limits.tier" + tier
-                    + " must be maxBalance,daily,monthly,perTransaction in pesewas", e);
+            throw new IllegalStateException("Tier " + tier
+                    + " limits must be maxBalance,daily,monthly,perTransaction in pesewas", e);
         }
     }
 
     private EnterpriseTierLimit defaultLimit(UUID enterpriseId, int tier) {
-        long[] v = tierDefaults.get(tier);
-        if (v == null) throw new IllegalArgumentException("Invalid KYC tier: " + tier);
+        SettingDefinition d = switch (tier) {
+            case 1 -> TIER1_LIMITS;
+            case 2 -> TIER2_LIMITS;
+            case 3 -> TIER3_LIMITS;
+            default -> throw new IllegalArgumentException("Invalid KYC tier: " + tier);
+        };
+        long[] v = tierLimits(tier, PlatformSettings.valueOf(settings, d));
         var now = java.time.OffsetDateTime.now();
         return new EnterpriseTierLimit(UUID.randomUUID(), enterpriseId, tier, v[0], v[1], v[2], v[3], now, now);
     }

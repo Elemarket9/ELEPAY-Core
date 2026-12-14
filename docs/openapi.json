@@ -981,6 +981,22 @@
         },
         "type" : "object"
       },
+      "ChangeRequest" : {
+        "properties" : {
+          "reason" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "value" : {
+            "maxLength" : 2000,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "reason", "value" ],
+        "type" : "object"
+      },
       "ChargeRequest" : {
         "properties" : {
           "amount" : {
@@ -3347,6 +3363,38 @@
           },
           "totalPesewas" : {
             "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "HistoryEntry" : {
+        "properties" : {
+          "changedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "changedBy" : {
+            "type" : "string"
+          },
+          "newValue" : {
+            "type" : "string"
+          },
+          "oldValue" : {
+            "type" : "string"
+          },
+          "proposalId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "proposedBy" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "version" : {
+            "format" : "int32",
             "type" : "integer"
           }
         },
@@ -5865,6 +5913,26 @@
         },
         "type" : "object"
       },
+      "PendingChange" : {
+        "properties" : {
+          "proposalId" : {
+            "type" : "string"
+          },
+          "proposedAt" : {
+            "type" : "string"
+          },
+          "proposedBy" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "value" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "PepDecision" : {
         "properties" : {
           "decision" : {
@@ -8211,6 +8279,17 @@
         },
         "type" : "object"
       },
+      "SettingView" : {
+        "properties" : {
+          "pending" : {
+            "$ref" : "#/components/schemas/PendingChange"
+          },
+          "setting" : {
+            "$ref" : "#/components/schemas/View"
+          }
+        },
+        "type" : "object"
+      },
       "SettlementBatch" : {
         "properties" : {
           "amount" : {
@@ -9853,6 +9932,43 @@
           },
           "recoveryCode" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "View" : {
+        "properties" : {
+          "area" : {
+            "type" : "string"
+          },
+          "defaultValue" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "key" : {
+            "type" : "string"
+          },
+          "label" : {
+            "type" : "string"
+          },
+          "unit" : {
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "updatedBy" : {
+            "type" : "string"
+          },
+          "value" : {
+            "type" : "string"
+          },
+          "version" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -18432,6 +18548,93 @@
           }
         },
         "tags" : [ "revenue-sweep-endpoints" ]
+      }
+    },
+    "/v1/ops/settings" : {
+      "get" : {
+        "operationId" : "listSettings",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/SettingView"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "platform-settings-controller" ]
+      }
+    },
+    "/v1/ops/settings/{key}/changes" : {
+      "post" : {
+        "operationId" : "proposeSettingChange",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ChangeRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "platform-settings-controller" ]
+      }
+    },
+    "/v1/ops/settings/{key}/history" : {
+      "get" : {
+        "operationId" : "settingHistory",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/HistoryEntry"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "platform-settings-controller" ]
       }
     },
     "/v1/ops/settlements/run" : {

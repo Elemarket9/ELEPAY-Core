@@ -25,13 +25,13 @@ public class MuleGraphService {
     private final double highDrainRatio;
     private final int suspectScoreThreshold;
 
-    // Funnel rule: many senders consolidating into few recipients above a minimum outflow.
-    @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.funnel.min-in-degree:4}")
-    private int funnelMinInDegree = 4;
-    @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.funnel.max-out-degree:2}")
-    private int funnelMaxOutDegree = 2;
-    @org.springframework.beans.factory.annotation.Value("${elepay.risk.mule.funnel.min-outflow-minor-units:50000}")
-    private long funnelMinOutflow = 50_000L;
+    // Funnel thresholds are set by operations in the console (Settings → Risk).
+    private com.elepay.common.PlatformSettings settings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings settings) {
+        this.settings = settings;
+    }
 
     public MuleGraphService(JdbcClient db) {
         this(db, 100_000L, 0.95, 0.85, 50);
@@ -172,6 +172,9 @@ public class MuleGraphService {
         }
 
         // Funnel pattern: high in-degree to low out-degree
+        long funnelMinInDegree = Long.parseLong(com.elepay.common.PlatformSettings.valueOf(settings, RiskSettings.FUNNEL_MIN_IN_DEGREE));
+        long funnelMaxOutDegree = Long.parseLong(com.elepay.common.PlatformSettings.valueOf(settings, RiskSettings.FUNNEL_MAX_OUT_DEGREE));
+        long funnelMinOutflow = Long.parseLong(com.elepay.common.PlatformSettings.valueOf(settings, RiskSettings.FUNNEL_MIN_OUTFLOW));
         if (inStats.inDegree >= funnelMinInDegree && outStats.outDegree <= funnelMaxOutDegree
                 && outStats.totalOutflow >= funnelMinOutflow) {
             score += 35;

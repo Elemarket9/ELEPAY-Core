@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { api, newKey } from "./api";
 import { config as appConfig } from "./config";
 import { SecurityKeysPanel } from "./SecurityKeysPanel";
+import { PlatformSettings } from "./PlatformSettings";
 import { formatMoney, parseMoney } from "./money";
 import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
 import {
@@ -54,7 +55,7 @@ function useOpsPrompt() {
 
 const ALL_TABS = [
   "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Customer KYC", "Custodian Trust",
-  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Security"
+  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Settings", "Security"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
 
@@ -70,6 +71,7 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   Reconciliation: <IconArrowLeftRight size={15} />,
   Exceptions: <IconAlertTriangle size={15} />,
   "System Health": <IconActivity size={15} />,
+  Settings: <IconSliders size={15} />,
   Security: <IconKey size={15} />,
 };
 
@@ -82,6 +84,8 @@ export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
     if (t === "Customer KYC") return perms.canFreezeRisk;
     if (t === "Custodian Trust" || t === "Reconciliation") return perms.canManageFinance || perms.canApproveMakerChecker;
     if (t === "Onboarding") return perms.canOnboardMerchants;
+    // Business settings: visible to the roles that run money and risk; only ops_admin proposes and approves.
+    if (t === "Settings") return perms.canApproveMakerChecker || perms.canManageFinance || perms.canFreezeRisk;
     // Security keys are offered to ops_admin and finance_ops (the roles that move money or grant roles).
     if (t === "Security") return perms.canManageFinance || perms.canApproveMakerChecker;
     return true;
@@ -244,6 +248,13 @@ export function OpsConsole() {
                     />
                   )}
                   {tab === "Reconciliation" && <Reconciliation />}
+                  {tab === "Settings" && (
+                    <PlatformSettings
+                      canPropose={me.roles.includes("ops_admin")}
+                      canApprove={me.permissions.canApproveMakerChecker ?? false}
+                      me={me.subject}
+                    />
+                  )}
                   {tab === "Security" && <SecurityKeysPanel adminTools={me.roles.includes("ops_admin")} />}
                 </>
               )}
@@ -1036,6 +1047,7 @@ export const ACTION_LABELS: Record<string, string> = {
   REVENUE_SWEEP: "Platform Earned-Revenue Sweep",
   OPERATING_ACCOUNT_REGISTER: "Operating Bank Account Registration",
   KYC_TIER_CHANGE: "Customer KYC Tier Change",
+  PLATFORM_SETTING_CHANGE: "Business Setting Change",
 };
 
 function MakerChecker({ canApprove }: { canApprove: boolean }) {

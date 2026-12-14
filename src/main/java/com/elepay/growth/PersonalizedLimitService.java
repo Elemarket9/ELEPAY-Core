@@ -1,8 +1,13 @@
 package com.elepay.growth;
 
+import com.elepay.common.PlatformSettings;
+import com.elepay.common.SettingDefinition;
+import com.elepay.common.SettingDefinitions;
+
 import com.elepay.wallet.TransferLimits;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -18,43 +23,65 @@ public class PersonalizedLimitService implements TransferLimits.PersonalizedLimi
 
     private final JdbcClient db;
 
-    private final java.util.Map<Integer, TierBaseline> baselines;
+    private static final String AREA = "KYC limits (customers)";
+    public static final SettingDefinition TIER1 = tierSetting(1, "30000,100000,10000");
+    public static final SettingDefinition TIER2 = tierSetting(2, "200000,500000,100000");
+    public static final SettingDefinition TIER3 = tierSetting(3, "1000000,2000000,500000");
 
-    public PersonalizedLimitService(JdbcClient db) {
-        this(db, "", "", "");
+    private static SettingDefinition tierSetting(int tier, String dflt) {
+        return new SettingDefinition("limits.personalized.tier" + tier, AREA, "Tier " + tier + " customer limits",
+                "baseDaily,ceilingDaily,basePerTxn in pesewas. The ceiling is the regulatory cap that no risk "
+                        + "score can lift a tier " + tier + " customer above.",
+                "text", dflt, (value, current) -> {
+                    try {
+                        TierBaseline b = baseline(tier, value, null);
+                        return b.baseDaily() + "," + b.ceilingDaily() + "," + b.basePerTxn();
+                    } catch (IllegalStateException e) {
+                        throw new IllegalArgumentException(e.getMessage(), e);
+                    }
+                });
     }
 
-    /**
-     * Per-tier baseline and regulatory ceiling are policy settings ({@code elepay.limits.personalized.tierN}
-     * = "baseDaily,ceilingDaily,basePerTxn" in pesewas); blank keeps the built-in default.
-     */
+    /** Registers the customer limit settings with the console. */
+    @org.springframework.stereotype.Component
+    static class Settings implements SettingDefinitions {
+        @Override
+        public List<SettingDefinition> settings() {
+            return List.of(TIER1, TIER2, TIER3);
+        }
+    }
+
+    private final PlatformSettings settings;
+
+    public PersonalizedLimitService(JdbcClient db) {
+        this(db, null);
+    }
+
+    /** Per-tier baselines and regulatory ceilings are set by operations in the console (Settings → KYC limits). */
     @org.springframework.beans.factory.annotation.Autowired
-    public PersonalizedLimitService(
-            JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.limits.personalized.tier1:}") String tier1,
-            @org.springframework.beans.factory.annotation.Value("${elepay.limits.personalized.tier2:}") String tier2,
-            @org.springframework.beans.factory.annotation.Value("${elepay.limits.personalized.tier3:}") String tier3) {
+    public PersonalizedLimitService(JdbcClient db,
+                                    @org.springframework.beans.factory.annotation.Autowired(required = false) PlatformSettings settings) {
         this.db = db;
-        this.baselines = java.util.Map.of(
-                1, baseline(1, tier1, new TierBaseline(30_000L, 100_000L, 10_000L)),
-                2, baseline(2, tier2, new TierBaseline(200_000L, 500_000L, 100_000L)),
-                3, baseline(3, tier3, new TierBaseline(1_000_000L, 2_000_000L, 500_000L)));
+        this.settings = settings;
     }
 
     static TierBaseline baseline(int tier, String spec, TierBaseline fallback) {
-        if (spec == null || spec.isBlank()) return fallback;
+        if (spec == null || spec.isBlank()) {
+            if (fallback == null) throw new IllegalStateException("Tier " + tier + " limits are required");
+            return fallback;
+        }
         String[] p = spec.split(",");
         try {
             if (p.length != 3) throw new NumberFormatException(spec);
             var b = new TierBaseline(Long.parseLong(p[0].trim()), Long.parseLong(p[1].trim()), Long.parseLong(p[2].trim()));
             if (b.baseDaily() <= 0 || b.ceilingDaily() < b.baseDaily() || b.basePerTxn() <= 0 || b.basePerTxn() > b.baseDaily()) {
-                throw new IllegalStateException("elepay.limits.personalized.tier" + tier
-                        + " must satisfy 0 < basePerTxn <= baseDaily <= ceilingDaily");
+                throw new IllegalStateException("Tier " + tier
+                        + " limits must satisfy 0 < basePerTxn <= baseDaily <= ceilingDaily");
             }
             return b;
         } catch (NumberFormatException e) {
-            throw new IllegalStateException("elepay.limits.personalized.tier" + tier
-                    + " must be baseDaily,ceilingDaily,basePerTxn in pesewas", e);
+            throw new IllegalStateException("Tier " + tier
+                    + " limits must be baseDaily,ceilingDaily,basePerTxn in pesewas", e);
         }
     }
 
@@ -86,7 +113,7 @@ public class PersonalizedLimitService implements TransferLimits.PersonalizedLimi
     ) {}
 
     // Default daily limits and absolute ceilings per KYC tier (in pesewas), aligned with Bank of Ghana;
-    // override with elepay.limits.personalized.tierN.
+    // operations change them in the console (Settings → KYC limits (customers)).
     // Tier 1: Base 30,000 (300 GHS), Ceiling 100,000 (1,000 GHS)
     // Tier 2: Base 200,000 (2,000 GHS), Ceiling 500,000 (5,000 GHS)
     // Tier 3: Base 1,000,000 (10,000 GHS), Ceiling 2,000,000 (20,000 GHS)
@@ -94,7 +121,8 @@ public class PersonalizedLimitService implements TransferLimits.PersonalizedLimi
 
     private TierBaseline getTierBaseline(int tier) {
         // Unknown tiers get the most restrictive (tier 1) policy.
-        return baselines.getOrDefault(tier, baselines.get(1));
+        SettingDefinition d = tier == 2 ? TIER2 : tier == 3 ? TIER3 : TIER1;
+        return baseline(tier == 2 || tier == 3 ? tier : 1, PlatformSettings.valueOf(settings, d), null);
     }
 
     public java.util.Optional<ActiveLimit> getActiveLimit(UUID customerId) {
