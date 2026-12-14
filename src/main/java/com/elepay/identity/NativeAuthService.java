@@ -64,7 +64,8 @@ public class NativeAuthService {
             String phone,
             List<String> roles,
             boolean emailVerified,
-            boolean phoneVerified
+            boolean phoneVerified,
+            String status
     ) {}
 
     public record VerifyResponse(
@@ -416,7 +417,8 @@ public class NativeAuthService {
                 token,
                 "Bearer",
                 jwtTtlSeconds,
-                new AuthUserView(account.id(), account.fullName(), account.email(), account.phone(), roles, true, true),
+                new AuthUserView(account.id(), account.fullName(), account.email(), account.phone(), roles, true, true,
+                        account.status()),
                 false,
                 null,
                 setupRequired
@@ -622,7 +624,7 @@ public class NativeAuthService {
     public List<AuthUserView> listAccounts(Actor actor) {
         actor.requireOpsAdmin();
         return db.sql("""
-                SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at
+                SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at, status
                 FROM auth_account
                 ORDER BY created_at DESC
                 LIMIT 200""")
@@ -633,7 +635,8 @@ public class NativeAuthService {
                         rs.getString("phone"),
                         parseRoles(rs.getString("roles")),
                         rs.getObject("email_verified_at", OffsetDateTime.class) != null,
-                        rs.getObject("phone_verified_at", OffsetDateTime.class) != null
+                        rs.getObject("phone_verified_at", OffsetDateTime.class) != null,
+                        rs.getString("status")
                 ))
                 .list();
     }
@@ -739,7 +742,7 @@ public class NativeAuthService {
         }
 
         return db.sql("""
-                SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at
+                SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at, status
                 FROM auth_account WHERE id = :id""")
                 .param("id", accountId)
                 .query((rs, i) -> new AuthUserView(
@@ -749,7 +752,8 @@ public class NativeAuthService {
                         rs.getString("phone"),
                         parseRoles(rs.getString("roles")),
                         rs.getObject("email_verified_at", OffsetDateTime.class) != null,
-                        rs.getObject("phone_verified_at", OffsetDateTime.class) != null
+                        rs.getObject("phone_verified_at", OffsetDateTime.class) != null,
+                        rs.getString("status")
                 ))
                 .single();
     }

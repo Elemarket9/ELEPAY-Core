@@ -245,6 +245,11 @@ export function MerchantDashboard() {
           </aside>
 
           <section className="workspace-content">
+            {merchantStatusNotice(merchant.status) && (
+              <p className={`notice ${merchant.status === "suspended" || merchant.status === "rejected" ? "error" : ""}`} role="status">
+                {merchantStatusNotice(merchant.status)}
+              </p>
+            )}
             <div className="page-header">
               <div>
                 <h1 style={{ marginBottom: "0.15rem" }}>{tab}</h1>
@@ -1967,4 +1972,19 @@ function Collect({ merchant }: { merchant: MerchantView }) {
       </section>
     </div>
   );
+}
+
+/** Plain-language account status for the merchant, or null when the account is active. */
+export function merchantStatusNotice(status: string): string | null {
+  switch (status) {
+    case "pending_review":
+      return "Your application is being reviewed. You can already set up branches, menu, tables, staff and devices; "
+        + "taking payments and orders starts once ELEPAY approves the account.";
+    case "suspended":
+      return "This account is suspended. Payments, orders, payouts and refunds are paused. Contact ELEPAY support to resolve it.";
+    case "rejected":
+      return "This application was not approved. Contact ELEPAY support if you think this is a mistake.";
+    default:
+      return null;
+  }
 }

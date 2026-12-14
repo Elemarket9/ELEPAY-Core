@@ -133,7 +133,7 @@ describe("Ops.tsx permissions and labels", () => {
       expect(tabs).not.toContain("Reconciliation");
     });
 
-    it("grants all 13 tabs to ops_admin and ops", () => {
+    it("grants all 13 operational tabs to ops_admin and ops, and Team to ops_admin only", () => {
       const expectedAll = [
         "Overview",
         "Merchant Controls",
@@ -149,7 +149,7 @@ describe("Ops.tsx permissions and labels", () => {
         "Settings",
         "Security",
       ];
-      expect(visibleTabsFor(ROLE_PERMISSIONS.ops_admin)).toEqual(expectedAll);
+      expect(visibleTabsFor(ROLE_PERMISSIONS.ops_admin)).toEqual([...expectedAll, "Team"]);
       expect(visibleTabsFor(ROLE_PERMISSIONS.ops)).toEqual(expectedAll);
     });
   });
@@ -164,5 +164,21 @@ describe("Ops.tsx permissions and labels", () => {
       }
       expect(Object.keys(ACTION_LABELS).sort()).toEqual([...MAKER_CHECKER_ACTION_TYPES].sort());
     });
+  });
+});
+
+describe("merchant onboarding description", () => {
+  it("explains marketplace auto-onboarding, ops review and waiting states", async () => {
+    const { describeOnboarding, screeningLabel } = await import("./Ops");
+    expect(describeOnboarding({ status: "active", reviewed_by: "partner-attestation:abc", reviewed_at: null, managed_by_marketplace: "Jumia" }))
+      .toBe("Auto-onboarded by marketplace Jumia");
+    expect(describeOnboarding({ status: "active", reviewed_by: "kofi@elepay.gh", reviewed_at: null, managed_by_marketplace: null }))
+      .toBe("Reviewed by kofi@elepay.gh");
+    expect(describeOnboarding({ status: "pending_review", reviewed_by: null, reviewed_at: null, managed_by_marketplace: "Jumia" }))
+      .toBe("Waiting for Jumia to attest, or for ops review");
+    expect(describeOnboarding({ status: "pending_review", reviewed_by: null, reviewed_at: null, managed_by_marketplace: null }))
+      .toBe("Waiting for ops review");
+    expect(screeningLabel({ kind: "pep_screening_failed", status: "open", detail: "high", created_at: "" }))
+      .toBe("Onboarding screening could not complete");
   });
 });

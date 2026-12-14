@@ -170,9 +170,14 @@ class Operations {
     public Map<String, Object> merchantControls(@PathVariable UUID id) {
         Actor.current().requireOps();
         var merchant = db.sql("""
-                SELECT m.id, m.merchant_code, m.legal_name, m.trading_name, m.status, m.contact_phone,
+                SELECT m.id, m.merchant_code, m.legal_name, m.trading_name, m.kind, m.status, m.contact_phone,
                        m.fee_bps, m.settlement_delay_hours, m.created_at,
-                       COALESCE(k.payouts_frozen, false) AS frozen, k.reason AS freeze_reason
+                       m.reviewed_by, m.reviewed_at, m.review_note,
+                       COALESCE(k.payouts_frozen, false) AS frozen, k.reason AS freeze_reason,
+                       (SELECT p.trading_name FROM marketplace_seller_directory d
+                            JOIN merchant p ON p.id = d.marketplace_id
+                            WHERE d.seller_id = m.id AND d.managed
+                            ORDER BY d.marketplace_id LIMIT 1) AS managed_by_marketplace
                 FROM merchant m
                 LEFT JOIN merchant_kill_switch k ON k.merchant_id = m.id
                 WHERE m.id = :id""")
@@ -206,11 +211,24 @@ class Operations {
                 ORDER BY currency, bucket""")
                 .param("id", id)
                 .query().listOfRows();
+        // Onboarding screening: open PEP cases and open screening alerts for this merchant (read-only reporting).
+        var screening = db.sql("""
+                SELECT 'pep_case' AS kind, c.status AS status, c.match_confidence::text AS detail, c.created_at
+                FROM pep_screening_case c
+                WHERE c.customer_id = :id AND c.status IN ('SENIOR_REVIEW_REQUIRED', 'REJECTED')
+                UNION ALL
+                SELECT o.kind, o.status, o.severity AS detail, o.created_at
+                FROM ops_item o
+                WHERE o.subject = :subject AND o.status = 'open' AND o.kind IN ('pep_match', 'pep_screening_failed')
+                ORDER BY created_at DESC""")
+                .param("id", id).param("subject", "merchant:" + id)
+                .query().listOfRows();
         return Map.of(
                 "merchant", merchant.get(0),
                 "balances", balances,
                 "apiKeys", apiKeys,
-                "terminals", terminals
+                "terminals", terminals,
+                "screening", screening
         );
     }
 
