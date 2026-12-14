@@ -73,18 +73,19 @@ public class TelecelCashProductionRail implements PaymentRail {
     private final HttpClient client;
     private final Map<String, CachedToken> tokenCache = new ConcurrentHashMap<>();
     private Duration requestTimeout = Duration.ofSeconds(15);
-    private int feeBps = 75;
-    private long feeCapPesewas = 750L;
+    private com.elepay.common.SettingValues settings = com.elepay.common.SettingValues.DEFAULTS;
+
+    /** Business values (fees, limits) come from the console, never the environment. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.settings = com.elepay.common.SettingValues.orDefaults(platformSettings);
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setRailTuning(
-            @Value("${elepay.rails.telecel.request-timeout-seconds:15}") long requestTimeoutSeconds,
-            @Value("${elepay.rails.telecel.fee-bps:75}") int feeBps,
-            @Value("${elepay.rails.telecel.fee-cap-pesewas:750}") long feeCapPesewas
+            @Value("${elepay.rails.telecel.request-timeout-seconds:15}") long requestTimeoutSeconds
     ) {
         if (requestTimeoutSeconds > 0) this.requestTimeout = Duration.ofSeconds(requestTimeoutSeconds);
-        if (feeBps >= 0) this.feeBps = feeBps;
-        if (feeCapPesewas >= 0) this.feeCapPesewas = feeCapPesewas;
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -158,9 +159,10 @@ public class TelecelCashProductionRail implements PaymentRail {
 
     private long computeFee(long amount) {
         long fee = java.math.BigInteger.valueOf(amount)
-                .multiply(java.math.BigInteger.valueOf(feeBps))
+                .multiply(java.math.BigInteger.valueOf(settings.getLong(RailSettings.TELECEL_FEE_BPS)))
                 .divide(java.math.BigInteger.valueOf(10_000L))
                 .longValue();
+        long feeCapPesewas = settings.getLong(RailSettings.TELECEL_FEE_CAP);
         return feeCapPesewas > 0 ? Math.min(fee, feeCapPesewas) : fee;
     }
 

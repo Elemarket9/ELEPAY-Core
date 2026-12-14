@@ -25,13 +25,14 @@ class CheckoutServiceTest extends PostgresTestBase {
     @Autowired CheckoutConfigService configService;
     @Autowired Ledger ledger;
     @Autowired JdbcClient db;
+    @Autowired com.elepay.common.PlatformSettings settings;
 
     @BeforeEach
     @AfterEach
     void resetConfig() {
-        configService.updateConfig(CheckoutConfigService.KEY_FEE_MOMO_BPS, "0", "Reset baseline", "test");
-        configService.updateConfig(CheckoutConfigService.KEY_FEE_MOMO_FIXED, "0", "Reset baseline", "test");
-        configService.updateConfig(CheckoutConfigService.KEY_MAX_ALLOCATIONS, "50", "Reset baseline", "test");
+        com.elepay.TestSettings.reset(settings, CheckoutConfigService.FEE_MOMO_BPS);
+        com.elepay.TestSettings.reset(settings, CheckoutConfigService.FEE_MOMO_FIXED);
+        com.elepay.TestSettings.reset(settings, CheckoutConfigService.MAX_ALLOCATIONS);
     }
 
     @Test
@@ -42,16 +43,15 @@ class CheckoutServiceTest extends PostgresTestBase {
         assertThat(initialAlloc).isEqualTo(50);
         assertThat(initialTotal).isEqualTo(5_000_000_00L);
 
-        // Update config with audit trail
-        var updated = configService.updateConfig(
-                CheckoutConfigService.KEY_MAX_ALLOCATIONS, "75", "Capacity increase", "ops_admin"
-        );
-        assertThat(updated.version()).isGreaterThan(1);
+        // Console changes (approved through maker-checker in the platform) take effect at once
+        int before = settings.version(CheckoutConfigService.MAX_ALLOCATIONS.key());
+        com.elepay.TestSettings.set(settings, CheckoutConfigService.MAX_ALLOCATIONS, 75);
+        assertThat(settings.version(CheckoutConfigService.MAX_ALLOCATIONS.key())).isGreaterThan(before);
         assertThat(configService.maxAllocations()).isEqualTo(75);
 
         // Update customer fee for momo
-        configService.updateConfig(CheckoutConfigService.KEY_FEE_MOMO_BPS, "150", "Updated MoMo pricing", "pricing_team");
-        configService.updateConfig(CheckoutConfigService.KEY_FEE_MOMO_FIXED, "50", "Updated MoMo fixed fee", "pricing_team");
+        com.elepay.TestSettings.set(settings, CheckoutConfigService.FEE_MOMO_BPS, 150);
+        com.elepay.TestSettings.set(settings, CheckoutConfigService.FEE_MOMO_FIXED, 50);
 
         long fee = configService.calculateCustomerFee("momo", 10_000L);
         // (10000 * 150 / 10000) + 50 = 150 + 50 = 200 pesewas

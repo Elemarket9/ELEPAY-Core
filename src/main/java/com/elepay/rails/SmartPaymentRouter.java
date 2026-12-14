@@ -154,42 +154,29 @@ public class SmartPaymentRouter {
         return defaultConfigsFor(channel, network);
     }
 
-    private int defaultMtnCostBps = 100;
-    private int defaultTelecelCostBps = 75;
-    private int defaultAirteltigoCostBps = 50;
-    private long defaultGhipssCostFixed = 50L;
-    private int defaultCardCostBps = 150;
+    private com.elepay.common.SettingValues settings = com.elepay.common.SettingValues.DEFAULTS;
 
+    /** Business values (fees, limits) come from the console, never the environment. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setDefaultRoutingCosts(
-            @org.springframework.beans.factory.annotation.Value("${elepay.rails.routing.default-cost-bps.mtn:100}") int mtnBps,
-            @org.springframework.beans.factory.annotation.Value("${elepay.rails.routing.default-cost-bps.telecel:75}") int telecelBps,
-            @org.springframework.beans.factory.annotation.Value("${elepay.rails.routing.default-cost-bps.airteltigo:50}") int airteltigoBps,
-            @org.springframework.beans.factory.annotation.Value("${elepay.rails.routing.default-cost-fixed.ghipss:50}") long ghipssFixed,
-            @org.springframework.beans.factory.annotation.Value("${elepay.rails.routing.default-cost-bps.card:150}") int cardBps
-    ) {
-        if (mtnBps >= 0) this.defaultMtnCostBps = mtnBps;
-        if (telecelBps >= 0) this.defaultTelecelCostBps = telecelBps;
-        if (airteltigoBps >= 0) this.defaultAirteltigoCostBps = airteltigoBps;
-        if (ghipssFixed >= 0) this.defaultGhipssCostFixed = ghipssFixed;
-        if (cardBps >= 0) this.defaultCardCostBps = cardBps;
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.settings = com.elepay.common.SettingValues.orDefaults(platformSettings);
     }
 
     private List<RouteConfig> defaultConfigsFor(String channel, String network) {
         if ("momo".equals(channel) && "mtn".equals(network)) {
-            return List.of(new RouteConfig(UUID.randomUUID(), "momo", "mtn", "mtn", null, defaultMtnCostBps, 0, 1, true));
+            return List.of(new RouteConfig(UUID.randomUUID(), "momo", "mtn", "mtn", null, settings.getInt(RailSettings.ROUTE_COST_MTN), 0, 1, true));
         }
         if ("momo".equals(channel) && "telecel".equals(network)) {
-            return List.of(new RouteConfig(UUID.randomUUID(), "momo", "telecel", "telecel", null, defaultTelecelCostBps, 0, 1, true));
+            return List.of(new RouteConfig(UUID.randomUUID(), "momo", "telecel", "telecel", null, settings.getInt(RailSettings.ROUTE_COST_TELECEL), 0, 1, true));
         }
         if ("momo".equals(channel) && "airteltigo".equals(network)) {
-            return List.of(new RouteConfig(UUID.randomUUID(), "momo", "airteltigo", "airteltigo", null, defaultAirteltigoCostBps, 0, 1, true));
+            return List.of(new RouteConfig(UUID.randomUUID(), "momo", "airteltigo", "airteltigo", null, settings.getInt(RailSettings.ROUTE_COST_AIRTELTIGO), 0, 1, true));
         }
         if ("bank".equals(channel)) {
-            return List.of(new RouteConfig(UUID.randomUUID(), "bank", "ghipss", "ghipss", null, 0, defaultGhipssCostFixed, 1, true));
+            return List.of(new RouteConfig(UUID.randomUUID(), "bank", "ghipss", "ghipss", null, 0, settings.getLong(RailSettings.ROUTE_COST_GHIPSS), 1, true));
         }
         if ("card".equals(channel)) {
-            return List.of(new RouteConfig(UUID.randomUUID(), "card", "card", "card", null, defaultCardCostBps, 0, 1, true));
+            return List.of(new RouteConfig(UUID.randomUUID(), "card", "card", "card", null, settings.getInt(RailSettings.ROUTE_COST_CARD), 0, 1, true));
         }
         return List.of();
     }
