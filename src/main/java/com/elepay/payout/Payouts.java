@@ -67,20 +67,37 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         this.merchantAccess = merchantAccess;
     }
 
-    private int maxBatch = MAX_BATCH;
+    public static final com.elepay.common.SettingDefinition MAX_BATCH_SIZE = new com.elepay.common.SettingDefinition(
+            "payouts.max_batch_size", "Payouts", "Payouts per batch",
+            "Largest number of payouts in one batch, for JSON batches and pain.001 files alike.", "count",
+            Integer.toString(MAX_BATCH), com.elepay.common.SettingDefinition.longBetween(1, 10_000));
 
-    /** Configured payout batch ceiling ({@code elepay.payouts.max-batch-size}). */
+    /** Registers the payout settings with the console. */
+    @org.springframework.stereotype.Component
+    static class Settings implements com.elepay.common.SettingDefinitions {
+        @Override
+        public List<com.elepay.common.SettingDefinition> settings() {
+            return List.of(MAX_BATCH_SIZE);
+        }
+    }
+
+    private com.elepay.common.PlatformSettings settings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings settings) {
+        this.settings = settings;
+    }
+
+    /** Payout batch ceiling, set by operations in the console (Settings → Payouts). */
     public int maxBatch() {
-        return maxBatch;
+        return Integer.parseInt(com.elepay.common.PlatformSettings.valueOf(settings, MAX_BATCH_SIZE));
     }
     private Set<String> momoNetworks = MOMO;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setPayoutLimits(
-            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.max-batch-size:500}") int maxBatch,
             @org.springframework.beans.factory.annotation.Value("${elepay.payouts.momo-networks:mtn,telecel,airteltigo}") String momoNetworksCsv
     ) {
-        if (maxBatch > 0) this.maxBatch = maxBatch;
         if (momoNetworksCsv != null && !momoNetworksCsv.isBlank()) {
             Set<String> parsed = java.util.Arrays.stream(momoNetworksCsv.split(","))
                     .map(s -> s.trim().toLowerCase(java.util.Locale.ROOT))
@@ -177,6 +194,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
     @Transactional
     Batch create(String ownerType, UUID owner, List<Item> items, String batchDescription, String actor,
                  boolean makerCheckerApproved) {
+        int maxBatch = maxBatch();
         if (items == null || items.isEmpty() || items.size() > maxBatch) {
             throw ApiException.badRequest("invalid_batch", "A batch needs 1 to " + maxBatch + " items");
         }

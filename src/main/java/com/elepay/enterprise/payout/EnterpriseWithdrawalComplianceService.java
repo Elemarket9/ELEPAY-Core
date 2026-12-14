@@ -1,5 +1,9 @@
 package com.elepay.enterprise.payout;
 
+import com.elepay.common.PlatformSettings;
+import com.elepay.common.SettingDefinition;
+import com.elepay.common.SettingDefinitions;
+
 import com.elepay.compliance.SanctionsScreeningService;
 import com.elepay.compliance.SanctionsScreeningService.ScreeningMatch;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -25,9 +29,28 @@ public class EnterpriseWithdrawalComplianceService {
 
     private final SanctionsScreeningService sanctionsService;
     private final JdbcClient db;
-    private final long tier1DailyLimit;
-    private final long tier2DailyLimit;
-    private final long tier3DailyLimit;
+    private static final String AREA = "KYC limits (enterprise withdrawals)";
+    public static final SettingDefinition TIER1_DAILY = daily(1, BOG_TIER_1_DAILY_LIMIT);
+    public static final SettingDefinition TIER2_DAILY = daily(2, BOG_TIER_2_DAILY_LIMIT);
+    public static final SettingDefinition TIER3_DAILY = daily(3, BOG_TIER_3_DAILY_LIMIT);
+
+    private static SettingDefinition daily(int tier, long dflt) {
+        return new SettingDefinition("enterprise.payout.tier" + tier + "_daily_limit", AREA,
+                "Tier " + tier + " daily withdrawal limit",
+                "Most a KYC tier " + tier + " customer may withdraw from an enterprise wallet per day.",
+                "pesewas", Long.toString(dflt), SettingDefinition.longBetween(1, 100_000_000_000L));
+    }
+
+    /** Registers the withdrawal limit settings with the console. */
+    @org.springframework.stereotype.Component
+    static class Settings implements SettingDefinitions {
+        @Override
+        public java.util.List<SettingDefinition> settings() {
+            return java.util.List.of(TIER1_DAILY, TIER2_DAILY, TIER3_DAILY);
+        }
+    }
+
+    private final PlatformSettings settings;
     private final double sanctionsSimilarityThreshold;
 
     // Concurrent in-memory daily accumulator: "enterpriseId:customerId:date" -> totalWithdrawnPesewas
@@ -37,23 +60,19 @@ public class EnterpriseWithdrawalComplianceService {
             SanctionsScreeningService sanctionsService,
             JdbcClient db
     ) {
-        this(sanctionsService, db, BOG_TIER_1_DAILY_LIMIT, BOG_TIER_2_DAILY_LIMIT, BOG_TIER_3_DAILY_LIMIT, 0.85);
+        this(sanctionsService, db, null, 0.85);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public EnterpriseWithdrawalComplianceService(
             @org.springframework.beans.factory.annotation.Autowired(required = false) SanctionsScreeningService sanctionsService,
             JdbcClient db,
-            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.payout.tier1-daily-limit-pesewas:100000}") long tier1DailyLimit,
-            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.payout.tier2-daily-limit-pesewas:500000}") long tier2DailyLimit,
-            @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.payout.tier3-daily-limit-pesewas:1000000}") long tier3DailyLimit,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) PlatformSettings settings,
             @org.springframework.beans.factory.annotation.Value("${elepay.enterprise.payout.sanctions-similarity-threshold:0.85}") double sanctionsSimilarityThreshold
     ) {
         this.sanctionsService = sanctionsService != null ? sanctionsService : new SanctionsScreeningService(db);
         this.db = db;
-        this.tier1DailyLimit = tier1DailyLimit > 0 ? tier1DailyLimit : BOG_TIER_1_DAILY_LIMIT;
-        this.tier2DailyLimit = tier2DailyLimit > 0 ? tier2DailyLimit : BOG_TIER_2_DAILY_LIMIT;
-        this.tier3DailyLimit = tier3DailyLimit > 0 ? tier3DailyLimit : BOG_TIER_3_DAILY_LIMIT;
+        this.settings = settings;
         this.sanctionsSimilarityThreshold = sanctionsSimilarityThreshold;
     }
 
@@ -62,9 +81,9 @@ public class EnterpriseWithdrawalComplianceService {
      */
     public long getDailyLimitForTier(int kycTier) {
         return switch (kycTier) {
-            case 3 -> tier3DailyLimit;
-            case 2 -> tier2DailyLimit;
-            default -> tier1DailyLimit;
+            case 3 -> Long.parseLong(PlatformSettings.valueOf(settings, TIER3_DAILY));
+            case 2 -> Long.parseLong(PlatformSettings.valueOf(settings, TIER2_DAILY));
+            default -> Long.parseLong(PlatformSettings.valueOf(settings, TIER1_DAILY));
         };
     }
 

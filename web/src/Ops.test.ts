@@ -63,6 +63,7 @@ const MAKER_CHECKER_ACTION_TYPES = [
   "REVENUE_SWEEP",
   "OPERATING_ACCOUNT_REGISTER",
   "KYC_TIER_CHANGE",
+  "PLATFORM_SETTING_CHANGE",
 ] as const;
 
 describe("Ops.tsx permissions and labels", () => {
@@ -107,6 +108,7 @@ describe("Ops.tsx permissions and labels", () => {
         "Reconciliation",
         "Exceptions",
         "System Health",
+        "Settings",
         "Security",
       ]);
       expect(tabs).not.toContain("Kill Switches");
@@ -125,12 +127,13 @@ describe("Ops.tsx permissions and labels", () => {
         "Disputes",
         "Exceptions",
         "System Health",
+        "Settings",
       ]);
       expect(tabs).not.toContain("Custodian Trust");
       expect(tabs).not.toContain("Reconciliation");
     });
 
-    it("grants all 12 tabs to ops_admin and ops", () => {
+    it("grants all 13 tabs to ops_admin and ops", () => {
       const expectedAll = [
         "Overview",
         "Merchant Controls",
@@ -143,6 +146,7 @@ describe("Ops.tsx permissions and labels", () => {
         "Reconciliation",
         "Exceptions",
         "System Health",
+        "Settings",
         "Security",
       ];
       expect(visibleTabsFor(ROLE_PERMISSIONS.ops_admin)).toEqual(expectedAll);
