@@ -13,9 +13,9 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * Back-office view and control of payment custody.
  *
- * <p>The deployment mode comes from configuration and cannot be changed over HTTP. Operations
- * administrators can pin an individual merchant: to NON_CUSTODIAL at any time, or to CUSTODIAL only in a
- * licensed deployment, with a recorded reason (normally the signed ELEPAY merchant agreement).
+ * <p>Custody is on from launch. Any operations administrator can switch it off, for the whole platform or
+ * one merchant, at once and with a recorded reason. Switching it back on, platform-wide or for a merchant,
+ * is reserved to the main administrator.
  */
 @RestController
 public class CustodyModeController {
@@ -28,6 +28,29 @@ public class CustodyModeController {
     public record DeploymentCustody(CustodyMode deploymentMode, boolean custodial) {}
 
     public record SetMerchantCustodyRequest(String mode, String reason) {}
+
+    public record SetPlatformCustodyRequest(Boolean enabled, String reason) {}
+
+    @GetMapping("/v1/ops/custody-mode/platform")
+    public PaymentCustody.PlatformCustody platform() {
+        Actor.current().requireOps();
+        return custody.platformCustody();
+    }
+
+    @PutMapping("/v1/ops/custody-mode/platform")
+    public PaymentCustody.PlatformCustody setPlatform(@RequestBody SetPlatformCustodyRequest request) {
+        Actor actor = Actor.current();
+        actor.requireUser();
+        if (request == null || request.enabled() == null) {
+            throw ApiException.badRequest("enabled_required", "enabled must be true or false");
+        }
+        if (request.enabled()) {
+            actor.requireMainAdmin();
+        } else {
+            actor.requireOpsAdmin();
+        }
+        return custody.setPlatformEnabled(request.enabled(), request.reason(), actor.subject());
+    }
 
     @GetMapping("/v1/ops/custody-mode")
     public DeploymentCustody deployment() {
@@ -54,6 +77,9 @@ public class CustodyModeController {
             mode = CustodyMode.parse(request.mode());
         } catch (IllegalStateException e) {
             throw ApiException.badRequest("invalid_custody_mode", "mode must be NON_CUSTODIAL or CUSTODIAL");
+        }
+        if (mode.isCustodial()) {
+            actor.requireMainAdmin();
         }
         return custody.setMerchantMode(merchantId, mode, request.reason(), actor.subject());
     }

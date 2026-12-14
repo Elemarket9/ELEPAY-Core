@@ -558,6 +558,7 @@ public class NativeAuthService {
             "user",
             Actor.OPS,
             Actor.OPS_ADMIN,
+            Actor.MAIN_ADMIN,
             Actor.SUPPORT_AGENT,
             Actor.ONBOARDING_OFFICER,
             Actor.FINANCE_OPS,
@@ -589,6 +590,33 @@ public class NativeAuthService {
                 accountOpt.map(AccountRow::email).orElse(null),
                 accountOpt.map(AccountRow::phone).orElse(null)
         );
+    }
+
+    /**
+     * Lets an ops admin take the main_admin role when no account holds it (for example a fresh install
+     * created after the migration that assigns it). Afterwards only a transfer by the holder moves it.
+     */
+    @Transactional
+    public CallerProfile claimMainAdmin(Actor actor) {
+        actor.requireUser();
+        actor.requireOpsAdmin();
+        db.sql("SELECT pg_advisory_xact_lock(hashtext('elepay:main-admin'))").query((rs, i) -> true).single();
+        boolean taken = db.sql("""
+                SELECT EXISTS (SELECT 1 FROM auth_account
+                WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*')))""")
+                .query(Boolean.class).single();
+        if (taken) throw ApiException.conflict("main_admin_exists", "A main administrator already exists");
+        int updated = db.sql("""
+                UPDATE auth_account SET roles = roles || ',main_admin', updated_at = now()
+                WHERE lower(email) = lower(:s) AND status = 'active'
+                  AND 'ops_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))""")
+                .param("s", actor.subject()).update();
+        if (updated != 1) throw ApiException.forbidden("Only an active administrator account can claim main_admin");
+        if (audit != null) {
+            audit.record(actor.subject(), "auth.main_admin_claimed", "auth_account:" + actor.subject(), Map.of());
+        }
+        if (sessionService != null) sessionService.revokeAllForUser(null, actor.subject());
+        return currentProfile(actor);
     }
 
     public List<AuthUserView> listAccounts(Actor actor) {
@@ -631,15 +659,41 @@ public class NativeAuthService {
         if (cleanRoles.isEmpty() || !ALLOWED_ROLES.containsAll(cleanRoles)) {
             throw ApiException.badRequest("invalid_roles", "Roles must be from: " + ALLOWED_ROLES);
         }
+        boolean wasMain = parseRoles(target.roles()).contains(Actor.MAIN_ADMIN);
+        if (wasMain && !actor.isMainAdmin()) {
+            throw ApiException.forbidden("Only the main administrator can change the main administrator's account");
+        }
+        boolean willBeMain = cleanRoles.contains(Actor.MAIN_ADMIN);
+        boolean transferMain = false;
+        if (wasMain != willBeMain) {
+            // Main admin is one account. Only the main admin can hand it on, and handing it on is a transfer.
+            if (!actor.isMainAdmin()) {
+                throw ApiException.forbidden("Only the main administrator can grant or remove the main_admin role");
+            }
+            if (!willBeMain) {
+                throw ApiException.forbidden("Transfer main_admin by granting it to another administrator");
+            }
+            transferMain = true;
+        }
+        if (willBeMain && !cleanRoles.contains(Actor.OPS_ADMIN)) {
+            cleanRoles = java.util.stream.Stream.concat(cleanRoles.stream(), java.util.stream.Stream.of(Actor.OPS_ADMIN))
+                    .distinct().toList();
+        }
 
         String nextStatus = (status == null || status.isBlank()) ? target.status() : status.trim().toLowerCase(Locale.ROOT);
         if (!java.util.Set.of("pending_verification", "active", "suspended").contains(nextStatus)) {
             throw ApiException.badRequest("invalid_status", "Status must be pending_verification, active, or suspended");
         }
+        if (transferMain && !"active".equals(nextStatus)) {
+            throw ApiException.badRequest("main_admin_inactive", "main_admin can only be handed to an active account");
+        }
 
         if (target.email().equalsIgnoreCase(actor.subject())) {
             if (!cleanRoles.contains(Actor.OPS_ADMIN)) {
                 throw ApiException.forbidden("You cannot remove your own ops_admin role");
+            }
+            if (actor.isMainAdmin() && !cleanRoles.contains(Actor.MAIN_ADMIN)) {
+                throw ApiException.forbidden("Transfer main_admin by granting it to another administrator");
             }
             if ("suspended".equals(nextStatus)) {
                 throw ApiException.forbidden("You cannot suspend your own account");
@@ -648,6 +702,17 @@ public class NativeAuthService {
 
         List<String> beforeRoles = parseRoles(target.roles());
         String beforeStatus = target.status();
+
+        if (transferMain) {
+            // Hand-over: the current holder loses main_admin in the same transaction (keeps ops_admin).
+            db.sql("""
+                    UPDATE auth_account
+                    SET roles = array_to_string(array_remove(regexp_split_to_array(trim(roles), '\\s*,\\s*'), 'main_admin'), ','),
+                        updated_at = now()
+                    WHERE id <> :id AND 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))""")
+                    .param("id", accountId).update();
+            if (sessionService != null) sessionService.revokeAllForUser(null, actor.subject());
+        }
 
         db.sql("""
                 UPDATE auth_account

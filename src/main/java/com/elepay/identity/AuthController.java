@@ -75,6 +75,12 @@ public class AuthController {
         return auth.currentProfile(Actor.current());
     }
 
+    /** Signs the caller out everywhere on success, so the next sign-in carries main_admin. */
+    @PostMapping("/admin/main-admin/claim")
+    public NativeAuthService.CallerProfile claimMainAdmin() {
+        return auth.claimMainAdmin(Actor.current());
+    }
+
     @GetMapping("/admin/accounts")
     public List<NativeAuthService.AuthUserView> listAccounts() {
         return auth.listAccounts(Actor.current());

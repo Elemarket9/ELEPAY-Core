@@ -21,6 +21,8 @@ public record Actor(String subject, Set<String> roles, UUID apiKeyMerchant, Set<
 
     public static final String OPS = "ops";
     public static final String OPS_ADMIN = "ops_admin";
+    /** The single platform owner account; always also an ops_admin. Only it can switch payment custody on. */
+    public static final String MAIN_ADMIN = "main_admin";
     public static final String SUPPORT_AGENT = "support_agent";
     public static final String ONBOARDING_OFFICER = "onboarding_officer";
     public static final String FINANCE_OPS = "finance_ops";
@@ -42,11 +44,13 @@ public record Actor(String subject, Set<String> roles, UUID apiKeyMerchant, Set<
                 || roles.contains(RISK_COMPLIANCE);
     }
     public boolean isOpsAdmin() { return roles.contains(OPS_ADMIN); }
+    public boolean isMainAdmin() { return roles.contains(MAIN_ADMIN) && roles.contains(OPS_ADMIN); }
     public boolean canManageSupport() { return roles.contains(SUPPORT_AGENT) || roles.contains(RISK_COMPLIANCE) || roles.contains(OPS) || isOpsAdmin(); }
     public boolean canOnboardMerchants() { return roles.contains(ONBOARDING_OFFICER) || roles.contains(RISK_COMPLIANCE) || roles.contains(OPS) || isOpsAdmin(); }
     public boolean canManageFinance() { return roles.contains(FINANCE_OPS) || roles.contains(OPS) || isOpsAdmin(); }
     public boolean canFreezeRisk() { return roles.contains(RISK_COMPLIANCE) || roles.contains(OPS) || isOpsAdmin(); }
     public String primaryRole() {
+        if (isMainAdmin()) return MAIN_ADMIN;
         if (isOpsAdmin()) return OPS_ADMIN;
         if (roles.contains(RISK_COMPLIANCE)) return RISK_COMPLIANCE;
         if (roles.contains(FINANCE_OPS)) return FINANCE_OPS;
@@ -116,6 +120,10 @@ public record Actor(String subject, Set<String> roles, UUID apiKeyMerchant, Set<
 
     public void requireOpsAdmin() {
         if (!isOpsAdmin()) throw ApiException.forbidden("Operations administrator role required");
+    }
+
+    public void requireMainAdmin() {
+        if (!isMainAdmin()) throw ApiException.forbidden("Only the main administrator can do this");
     }
 
     public void requireFreezeRisk() {

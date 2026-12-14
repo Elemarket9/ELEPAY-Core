@@ -219,7 +219,7 @@ export function OpsConsole() {
                   </div>
                 </div>
               )}
-              <DeploymentCustodyBanner />
+              <DeploymentCustodyBanner isOpsAdmin={me.roles.includes("ops_admin")} isMainAdmin={me.roles.includes("main_admin") && me.roles.includes("ops_admin")} askReason={askPrompt} />
               {bannerError && <p className="notice error" role="alert">{bannerError}</p>}
               {bannerMsg && <p className="notice ok">{bannerMsg}</p>}
 
@@ -233,7 +233,7 @@ export function OpsConsole() {
                       </div>
                     </>
                   )}
-                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} isOpsAdmin={me.roles.includes("ops_admin")} />}
+                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} isOpsAdmin={me.roles.includes("ops_admin")} isMainAdmin={me.roles.includes("main_admin") && me.roles.includes("ops_admin")} />}
                   {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} />}
                   {tab === "Kill Switches" && <KillSwitches />}
                   {tab === "Customer KYC" && <CustomerKyc />}
@@ -2024,7 +2024,7 @@ interface MerchantControlsData {
   terminals: { id: string; serial_number: string; model: string; status: string }[];
 }
 
-function MerchantControls({ perms, isOpsAdmin = false }: { perms: OpsPermissions | null; isOpsAdmin?: boolean }) {
+function MerchantControls({ perms, isOpsAdmin = false, isMainAdmin = false }: { perms: OpsPermissions | null; isOpsAdmin?: boolean; isMainAdmin?: boolean }) {
   const askPrompt = useOpsPrompt();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MerchantSearchRow[]>([]);
@@ -2189,7 +2189,7 @@ function MerchantControls({ perms, isOpsAdmin = false }: { perms: OpsPermissions
             </div>
           </div>
 
-          <MerchantCustodyPanel merchantId={selected.merchant.id} canEdit={isOpsAdmin} askReason={askPrompt} />
+          <MerchantCustodyPanel merchantId={selected.merchant.id} canEdit={isOpsAdmin} canEnable={isMainAdmin} askReason={askPrompt} />
 
           <div className="kpi-grid" style={{ marginTop: "1rem" }}>
             {selected.balances.map((b) => (
