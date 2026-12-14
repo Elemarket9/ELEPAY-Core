@@ -17,13 +17,15 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 class CustodySwitchAndMainAdminIT extends PostgresTestBase {
     @LocalServerPort int port;
     @Autowired JdbcClient db;
+    @Autowired com.elepay.common.PaymentCustody custody;
 
     TestApi api;
     String s;
 
     @AfterEach
     void restore() {
-        db.sql("UPDATE platform_custody_switch SET enabled = true, reason = 'test restore' WHERE id = 1").update();
+        // Through the service, so its cache is reset and later test classes see custody on immediately.
+        custody.setPlatformEnabled(true, "test restore", "test");
     }
 
     String opsAdmin() { return api.token("admin-" + s + "@elepay.gh", "ops", "ops_admin"); }
@@ -85,10 +87,11 @@ class CustodySwitchAndMainAdminIT extends PostgresTestBase {
         s = UUID.randomUUID().toString().substring(0, 8);
         // Start from no holder so the claim path can be exercised.
         db.sql("""
-                UPDATE auth_account SET roles = array_to_string(array_remove(string_to_array(roles, ','), 'main_admin'), ',')
-                WHERE ',' || roles || ',' LIKE '%,main_admin,%'""").update();
-        String a = "first-" + s + "@elepay.gh", b = "second-" + s + "@elepay.gh";
-        UUID aId = account(a, "ops,ops_admin"), bId = account(b, "ops,ops_admin");
+                UPDATE auth_account SET roles = array_to_string(array_remove(regexp_split_to_array(trim(roles), '\\s*,\\s*'), 'main_admin'), ',')
+                WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))""").update();
+        String a = "first-" + s + "@elepay.gh", b = "second-" + s + "@elepay.gh", c = "third-" + s + "@elepay.gh";
+        // Roles typed by hand with spaces must still be recognised.
+        UUID aId = account(a, "ops, ops_admin"), bId = account(b, "ops,ops_admin"), cId = account(c, "ops,ops_admin");
 
         String tokenA = api.token(a, "ops", "ops_admin");
         String tokenB = api.token(b, "ops", "ops_admin");
@@ -111,7 +114,18 @@ class CustodySwitchAndMainAdminIT extends PostgresTestBase {
         assertThat(handOver.status()).as(handOver.body().toString()).isEqualTo(200);
         assertThat(roles(bId)).contains("main_admin");
         assertThat(roles(aId)).doesNotContain("main_admin").contains("ops_admin");
-        assertThat(db.sql("SELECT count(*) FROM auth_account WHERE ',' || roles || ',' LIKE '%,main_admin,%'")
+
+        // Other ops admins cannot suspend or demote the main admin.
+        String tokenC = api.token(c, "ops", "ops_admin");
+        assertThat(api.call("PATCH", "/v1/auth/admin/accounts/" + bId + "/roles", tokenC, null,
+                Map.of("roles", List.of("ops", "ops_admin", "main_admin"), "status", "suspended")).status()).isEqualTo(403);
+
+        // main_admin is never handed to an inactive account. (B was signed out by the hand-over.)
+        try { Thread.sleep(1_100); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        String mainB = api.token(b, "ops", "ops_admin", "main_admin");
+        assertThat(api.call("PATCH", "/v1/auth/admin/accounts/" + cId + "/roles", mainB, null,
+                Map.of("roles", List.of("ops", "ops_admin", "main_admin"), "status", "suspended")).status()).isEqualTo(400);
+        assertThat(db.sql("SELECT count(*) FROM auth_account WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))")
                 .query(Long.class).single()).isEqualTo(1L);
     }
 

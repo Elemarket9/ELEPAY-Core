@@ -72,9 +72,16 @@ public class PaymentCustody {
         if (db == null) return true;
         long now = System.currentTimeMillis();
         if (now - cachedAt < SWITCH_CACHE_MILLIS) return cachedSwitch;
-        // Missing row fails closed: no switch means custody is off.
-        boolean on = db.sql("SELECT enabled FROM platform_custody_switch WHERE id = 1")
-                .query(Boolean.class).optional().orElse(false);
+        // A missing row or an unreadable switch fails closed: custody is treated as off.
+        boolean on;
+        try {
+            on = db.sql("SELECT enabled FROM platform_custody_switch WHERE id = 1")
+                    .query(Boolean.class).optional().orElse(false);
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(PaymentCustody.class)
+                    .error("Could not read the payment custody switch; treating custody as off: {}", e.getMessage());
+            return false;
+        }
         cachedSwitch = on;
         cachedAt = now;
         return on;

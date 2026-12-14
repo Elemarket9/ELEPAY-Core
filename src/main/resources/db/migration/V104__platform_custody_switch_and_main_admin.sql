@@ -17,6 +17,7 @@ INSERT INTO platform_custody_switch (id, enabled, reason) VALUES (1, true, 'Cust
 UPDATE auth_account SET roles = roles || ',main_admin', updated_at = now()
 WHERE id = (
     SELECT id FROM auth_account
-    WHERE status = 'active' AND ',' || roles || ',' LIKE '%,ops_admin,%'
+    WHERE status = 'active' AND 'ops_admin' = ANY (regexp_split_to_array(trim(roles), '\s*,\s*'))
     ORDER BY created_at, id LIMIT 1)
-AND NOT EXISTS (SELECT 1 FROM auth_account WHERE ',' || roles || ',' LIKE '%,main_admin,%');
+AND NOT EXISTS (SELECT 1 FROM auth_account
+                WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\s*,\s*')));

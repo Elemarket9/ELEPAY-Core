@@ -601,12 +601,15 @@ public class NativeAuthService {
         actor.requireUser();
         actor.requireOpsAdmin();
         db.sql("SELECT pg_advisory_xact_lock(hashtext('elepay:main-admin'))").query((rs, i) -> true).single();
-        boolean taken = db.sql("SELECT EXISTS (SELECT 1 FROM auth_account WHERE ',' || roles || ',' LIKE '%,main_admin,%')")
+        boolean taken = db.sql("""
+                SELECT EXISTS (SELECT 1 FROM auth_account
+                WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*')))""")
                 .query(Boolean.class).single();
         if (taken) throw ApiException.conflict("main_admin_exists", "A main administrator already exists");
         int updated = db.sql("""
                 UPDATE auth_account SET roles = roles || ',main_admin', updated_at = now()
-                WHERE lower(email) = lower(:s) AND status = 'active'""")
+                WHERE lower(email) = lower(:s) AND status = 'active'
+                  AND 'ops_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))""")
                 .param("s", actor.subject()).update();
         if (updated != 1) throw ApiException.forbidden("Only an active administrator account can claim main_admin");
         if (audit != null) {
@@ -657,6 +660,9 @@ public class NativeAuthService {
             throw ApiException.badRequest("invalid_roles", "Roles must be from: " + ALLOWED_ROLES);
         }
         boolean wasMain = parseRoles(target.roles()).contains(Actor.MAIN_ADMIN);
+        if (wasMain && !actor.isMainAdmin()) {
+            throw ApiException.forbidden("Only the main administrator can change the main administrator's account");
+        }
         boolean willBeMain = cleanRoles.contains(Actor.MAIN_ADMIN);
         boolean transferMain = false;
         if (wasMain != willBeMain) {
@@ -678,6 +684,9 @@ public class NativeAuthService {
         if (!java.util.Set.of("pending_verification", "active", "suspended").contains(nextStatus)) {
             throw ApiException.badRequest("invalid_status", "Status must be pending_verification, active, or suspended");
         }
+        if (transferMain && !"active".equals(nextStatus)) {
+            throw ApiException.badRequest("main_admin_inactive", "main_admin can only be handed to an active account");
+        }
 
         if (target.email().equalsIgnoreCase(actor.subject())) {
             if (!cleanRoles.contains(Actor.OPS_ADMIN)) {
@@ -698,9 +707,9 @@ public class NativeAuthService {
             // Hand-over: the current holder loses main_admin in the same transaction (keeps ops_admin).
             db.sql("""
                     UPDATE auth_account
-                    SET roles = array_to_string(array_remove(string_to_array(roles, ','), 'main_admin'), ','),
+                    SET roles = array_to_string(array_remove(regexp_split_to_array(trim(roles), '\\s*,\\s*'), 'main_admin'), ','),
                         updated_at = now()
-                    WHERE id <> :id AND ',' || roles || ',' LIKE '%,main_admin,%'""")
+                    WHERE id <> :id AND 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))""")
                     .param("id", accountId).update();
             if (sessionService != null) sessionService.revokeAllForUser(null, actor.subject());
         }
