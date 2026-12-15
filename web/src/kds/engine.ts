@@ -75,6 +75,8 @@ export interface KdsState {
   lastSyncAt: number | null;
   printerFailures: PrintFailure[];
   urgencyThresholds?: UrgencyThresholds;
+  // Present only during a full reload after a refused optimistic update.
+  resyncSeenIds?: string[];
 }
 
 export const emptyState = (): KdsState => ({
@@ -88,8 +90,9 @@ const LIVE = (s: Status) => s !== "SERVED" && s !== "CANCELLED";
 export function stationStatus(view: TicketView, stationId: string | null): Status {
   if (view.ticket.status === "CANCELLED") return "CANCELLED";
   if (!stationId) return view.ticket.status;
-  const mine = view.items.filter((i) => (i.stationId === stationId || i.stationId === null) && i.itemStatus !== "CANCELLED");
-  if (mine.length === 0) return view.ticket.status;
+  const stationItems = view.items.filter((i) => i.stationId === stationId || i.stationId === null);
+  const mine = stationItems.filter((i) => i.itemStatus !== "CANCELLED");
+  if (mine.length === 0) return stationItems.length ? "CANCELLED" : view.ticket.status;
   return FLOW[Math.min(...mine.map((i) => FLOW.indexOf(i.itemStatus)))];
 }
 
@@ -157,11 +160,19 @@ function withPending(server: TicketView, queue: QueuedAction[]): TicketView {
 export function applySync(state: KdsState, result: SyncResult, now = Date.now()): { state: KdsState; arrived: string[] } {
   const tickets = { ...state.tickets };
   const arrived: string[] = [];
+  const seen = state.resyncSeenIds ? new Set(state.resyncSeenIds) : null;
   for (const v of result.tickets) {
+    seen?.add(v.ticket.id);
     const known = tickets[v.ticket.id];
     if (known && known.ticket.changeSeq > v.ticket.changeSeq) continue;
     if (!known && v.ticket.status === "NEW") arrived.push(v.ticket.id);
     tickets[v.ticket.id] = withPending(v, state.queue);
+  }
+  // A fresh feed lists open tickets only. Wait for its last page before
+  // evicting anything, and preserve tickets that still have unsent actions.
+  if (seen && !result.hasMore) {
+    for (const action of state.queue) seen.add(action.ticketId);
+    for (const id of Object.keys(tickets)) if (!seen.has(id)) delete tickets[id];
   }
   const thresholds =
     result.urgencyThresholds &&
@@ -173,6 +184,7 @@ export function applySync(state: KdsState, result: SyncResult, now = Date.now())
     state: {
       ...state,
       tickets: prune(tickets, now),
+      resyncSeenIds: seen && result.hasMore ? [...seen] : undefined,
       cursor: Math.max(state.cursor, result.cursor),
       lastSyncAt: now,
       printerFailures: result.printerFailures,
@@ -182,10 +194,17 @@ export function applySync(state: KdsState, result: SyncResult, now = Date.now())
   };
 }
 
+/** A timeout has an unknown outcome. Retry with the original action ID. */
+export function isTerminalKdsError(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+}
+
 /** The server answered a queued action: drop it from the queue and adopt the server's version of the ticket. */
 export function settle(state: KdsState, actionId: string, result: BumpResult | null): KdsState {
   const queue = state.queue.filter((a) => a.actionId !== actionId);
-  if (!result) return { ...state, queue };
+  // A refusal does not change the server sequence. Incremental sync alone
+  // would leave a locally cancelled ticket hidden indefinitely.
+  if (!result) return { ...state, queue, cursor: 0, resyncSeenIds: [] };
   const known = state.tickets[result.view.ticket.id];
   const tickets = { ...state.tickets };
   if (!known || known.ticket.changeSeq <= result.view.ticket.changeSeq) tickets[result.view.ticket.id] = withPending(result.view, queue);

@@ -439,6 +439,44 @@ class AdversarialInventoryRestaurantRegressionTest extends PostgresTestBase {
     }
 
     @Test
+    void waiterCanServeAnEarlierRoundWhileTheAddOnIsStillCooking() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String subject = "rounds-" + suffix + "@buka.gh";
+        String waiter = api.token(subject);
+        String base = "/v1/restaurant/waiter/" + merchantId;
+        assertThat(api.call("PUT", "/v1/merchants/" + merchantId + "/members/" + subject, ownerToken, null,
+                Map.of("role", "waiter", "branchId", branchAId.toString())).status()).isEqualTo(200);
+        var floor = tableService.createFloorPlan(merchantId, "Rounds Hall", "{}");
+        var table = tableService.createTable(merchantId, floor.id(), "T-R1", 4);
+        assertThat(api.call("PUT", base + "/tables/" + table.id() + "/branch", ownerToken, null,
+                Map.of("branchId", branchAId.toString())).status()).isEqualTo(200);
+        var category = catalogService.createCategory(merchantId, "Menu");
+        var product = catalogService.createProduct(merchantId, category.id(), "Jollof", null, null);
+        var variant = catalogService.createVariant(merchantId, product.id(), "JOL-" + suffix, null,
+                "Standard", "{}", 2000L, 4500L, false);
+        var items = List.of(Map.of("variantId", variant.id().toString(), "quantity", 1));
+        var first = api.call("POST", base + "/orders", waiter, "first-" + suffix,
+                Map.of("tableId", table.id().toString(), "items", items));
+        assertThat(first.status()).isEqualTo(200);
+        String path = base + "/orders/" + first.body().get("orderId").asString();
+        UUID ticket = UUID.fromString(first.body().get("ticketId").asString());
+        var second = api.call("POST", path + "/items", waiter, "second-" + suffix, Map.of("items", items));
+        assertThat(second.status()).isEqualTo(200);
+        kdsService.advanceTicket(ticket, "NEW", null);
+        kdsService.advanceTicket(ticket, "PREPARING", null);
+        var ready = api.call("GET", base + "/orders", waiter, null, null);
+        assertThat(ready.status()).isEqualTo(200);
+        assertThat(ready.body().size()).isEqualTo(1);
+        assertThat(ready.body().get(0).get("kitchenStatus").asString()).isEqualTo("READY");
+        assertThat(ready.body().get(0).get("ticketId").asString()).isEqualTo(ticket.toString());
+
+        assertThat(api.call("POST", path + "/served", waiter, "serve-" + suffix, null).status()).isEqualTo(200);
+        var remaining = api.call("GET", base + "/orders", waiter, null, null).body().get(0);
+        assertThat(remaining.get("kitchenStatus").asString()).isEqualTo("NEW");
+        assertThat(remaining.get("ticketId").asString()).isEqualTo(second.body().get("ticketId").asString());
+    }
+
+    @Test
     @DisplayName("Phase 0 Bug #3a: Waiter orders preserve per-item courses, compute ticket course, default unset to MAIN, and reject invalid course")
     void waiterOrderPreservesItemCoursesAndDefaultsUnsetToMain() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);

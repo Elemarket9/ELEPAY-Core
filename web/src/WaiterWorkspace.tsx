@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {api, ApiError, newKey} from "./api";
+import {canSelectTable, isTerminalWaiterSubmitError, tableChoice} from "./waiterOrders";
 import {formatMoney} from "./money";
 
 type Merchant={id:string;tradingName:string;role:string};
@@ -35,18 +36,25 @@ export function WaiterWorkspace({subject}:{subject:string}){
 function Orders({merchant,subject}:{merchant:Merchant;subject:string}){
  const base="/v1/restaurant/waiter/"+merchant.id;
  const [tables,setTables]=useState<Table[]>([]),[menu,setMenu]=useState<Item[]>([]),[orders,setOrders]=useState<Order[]>([]);
- const [selected,select]=useState(""),[lines,setLines]=useState<Line[]>([]),[notes,setNotes]=useState("");
  const [pending,setPending]=useState<Draft|null>(()=>{try{const raw=sessionStorage.getItem(draftKey(merchant.id,subject));return raw?JSON.parse(raw) as Draft:null;}catch{return null;}});
- const [message,setMessage]=useState(""),[busy,setBusy]=useState(false);
- const running=useRef(false);
- async function refresh(){const data=await Promise.all([api<Table[]>(base+"/tables"),api<Item[]>(base+"/menu"),api<Order[]>(base+"/orders")]);setTables(data[0]);setMenu(data[1]);setOrders(data[2]);}
+ const [selected,select]=useState(()=>pending?tableChoice({id:pending.tableId,currentOrderId:pending.orderId}):"");
+ const [lines,setLines]=useState<Line[]>(pending?.items??[]),[notes,setNotes]=useState(pending?.notes??"");
+ const [message,setMessage]=useState(""),[refreshError,setRefreshError]=useState(""),[busy,setBusy]=useState(false);
+ const running=useRef(false),refreshId=useRef(0);
+ async function refresh(){
+  const id=++refreshId.current;
+  try{
+   const [t,m,o]=await Promise.all([api<Table[]>(base+"/tables"),api<Item[]>(base+"/menu"),api<Order[]>(base+"/orders")]);
+   if(id!==refreshId.current)return;
+   setTables(t);setMenu(m);setOrders(o);setRefreshError("");
+  }catch(e){if(id===refreshId.current)setRefreshError(errorText(e));}
+ }
  useEffect(()=>{let open=true;let timer:number|undefined;async function tick(){
-  try{const data=await Promise.all([api<Table[]>(base+"/tables"),api<Item[]>(base+"/menu"),api<Order[]>(base+"/orders")]);
-   if(open){setTables(data[0]);setMenu(data[1]);setOrders(data[2]);}
-  }catch(e){if(open)setMessage(errorText(e));}
+  if(!running.current)await refresh();
   if(open)timer=window.setTimeout(()=>void tick(),4000);
- }void tick();return()=>{open=false;window.clearTimeout(timer);};},[base]);
- const table=tables.find(x=>x.id===selected);
+ }void tick();return()=>{open=false;refreshId.current++;window.clearTimeout(timer);};},[base]);
+ const choices=tables.filter(t=>canSelectTable(t,orders));
+ const table=choices.find(t=>tableChoice(t)===selected);
  function update(id:string,patch:Partial<Line>){
   setLines(prev=>{const line=prev.find(x=>x.variantId===id)??{variantId:id,quantity:0,course:"MAIN",notes:""};const next={...line,...patch};return [...prev.filter(x=>x.variantId!==id),...(next.quantity>0?[next]:[])];});
  }
@@ -63,7 +71,9 @@ function Orders({merchant,subject}:{merchant:Merchant;subject:string}){
    sessionStorage.removeItem(draftKey(merchant.id,subject));setPending(null);setLines([]);setNotes("");select("");
    setMessage("Sent to kitchen: "+response.orderNumber);await refresh();
   }catch(e){
-   if(e instanceof ApiError&&[400,403,404].includes(e.status)){sessionStorage.removeItem(draftKey(merchant.id,subject));setPending(null);}
+   if(e instanceof ApiError&&isTerminalWaiterSubmitError(e.status,e.code)){
+    sessionStorage.removeItem(draftKey(merchant.id,subject));setPending(null);select("");await refresh();
+   }
    setMessage(errorText(e));
   }finally{running.current=false;setBusy(false);}
  }
@@ -74,9 +84,11 @@ function Orders({merchant,subject}:{merchant:Merchant;subject:string}){
  }
  return <>
   <p role="status">{message}</p>
+  {refreshError&&<p role="alert">Could not refresh tables. {refreshError}</p>}
+  {selected&&!table&&!pending&&!busy&&<p role="alert">The table or order changed. Choose a table again.</p>}
   {tables.length===0&&<p className="muted">No tables are assigned to this branch yet. Ask your manager to set up the floor plan.</p>}
-  <label>Table<select value={selected} onChange={e=>select(e.target.value)} disabled={busy||!!pending}><option value="">Choose a table</option>
-  {tables.filter(x=>x.status==="AVAILABLE"||x.ownedByMe&&orders.some(o=>o.orderId===x.currentOrderId&&o.orderStatus==="PENDING")).map(t=><option key={t.id} value={t.id}>{t.tableNumber}</option>)}</select></label>
+  <label>Table<select value={table?selected:""} onChange={e=>select(e.target.value)} disabled={busy||!!pending}><option value="">Choose a table</option>
+  {choices.map(t=><option key={t.id} value={tableChoice(t)}>{t.tableNumber}</option>)}</select></label>
   <h2>Menu</h2>
   <div className="cards">{menu.map(x=>{const l=lines.find(v=>v.variantId===x.variantId);return <section key={x.variantId} className="card">
    <strong>{x.name}</strong><p>{formatMoney(x.pricePesewas)}</p>

@@ -66,6 +66,7 @@ export const TERMINAL_WAITER_SUBMIT_ERROR_CODES = new Set([
 ]);
 
 export function isTerminalWaiterSubmitError(status: number, code: string): boolean {
+  if (status === 409 && (code === "idempotency_in_progress" || code === "ambiguous_payment_outcome")) return false;
   if (TERMINAL_WAITER_SUBMIT_ERROR_CODES.has(code)) return true;
   return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
 }

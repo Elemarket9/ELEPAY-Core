@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_KDS_URGENCY,
   emptyKdsState,
+  isTerminalKdsError,
   KDS_CANCEL_REASONS,
   kdsApplySync,
   kdsBump,
@@ -231,5 +232,10 @@ describe("apps/shared kdsEngine (Restovax Phase 1, 2, 8)", () => {
     expect(kdsVisible(state, "station-grill")).toHaveLength(0);
     expect(kdsStationStatus(state.tickets["t-ghost"], "station-bar")).toBe("NEW");
     expect(kdsVisible(state, "station-bar").map((v) => v.ticket.id)).toEqual(["t-ghost"]);
+  });
+
+  it("keeps timed out actions retryable and drops definitive rejections", () => {
+    expect([401, 408, 429, 503].map(isTerminalKdsError)).toEqual([false, false, false, false]);
+    expect([400, 404, 409].map(isTerminalKdsError)).toEqual([true, true, true]);
   });
 });

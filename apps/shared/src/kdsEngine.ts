@@ -284,6 +284,11 @@ export function kdsApplySync(
   };
 }
 
+/** A timeout has an unknown outcome. Retry with the original action ID. */
+export function isTerminalKdsError(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 429;
+}
+
 export function kdsSettle(state: KdsState, actionId: string, result: KdsBumpResult | null): KdsState {
   const queue = state.queue.filter((a) => a.actionId !== actionId);
   if (!result) {

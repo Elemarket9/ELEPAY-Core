@@ -393,16 +393,21 @@ public class KdsService {
         String window = since == 0
                 ? " AND t.status IN ('NEW', 'PREPARING', 'READY')"
                 : " AND (t.change_seq > :since OR t.updated_at > now() - make_interval(secs => :overlap))";
+        // A burst can fill an entire page with overlap rows. Page forward first,
+        // then use any spare capacity for recently committed, out-of-order changes.
+        String sort = since == 0 ? " ORDER BY t.change_seq"
+                : " ORDER BY CASE WHEN t.change_seq > :since THEN t.change_seq END NULLS LAST, t.updated_at DESC, t.change_seq DESC";
         var query = db.sql("SELECT " + TICKET_COLS_T + TICKET_FROM_T + branchJoin
                         + " WHERE t.merchant_id = :m" + branchFilter + window + stationFilter
-                        + " ORDER BY t.change_seq LIMIT " + (syncPageSize + 1))
+                        + sort + " LIMIT " + (syncPageSize + 1))
                 .param("m", merchantId);
         if (branchId != null) query = query.param("branchId", branchId);
         if (since != 0) query = query.param("since", since).param("overlap", syncOverlapSeconds);
         if (stationId != null) query = query.param("station", stationId);
         List<KdsTicket> tickets = new ArrayList<>(query.query(KdsTicket.class).list());
-        boolean hasMore = tickets.size() > syncPageSize;
-        if (hasMore) tickets = new ArrayList<>(tickets.subList(0, syncPageSize));
+        // Replays alone cannot advance the cursor and must never trigger another page.
+        boolean hasMore = tickets.size() > syncPageSize && tickets.get(syncPageSize).changeSeq() > since;
+        if (tickets.size() > syncPageSize) tickets = new ArrayList<>(tickets.subList(0, syncPageSize));
 
         Map<UUID, List<KdsItem>> items = new LinkedHashMap<>();
         for (KdsTicket t : tickets) items.put(t.id(), new ArrayList<>());

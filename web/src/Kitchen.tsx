@@ -5,6 +5,7 @@ import { getToken } from "./auth";
 import { config } from "./config";
 import { kitchenClient, learnServerTime, loadDevice, pairDevice, saveDevice, type DeviceCredential, type KitchenCall } from "./kds/device";
 import {
+  isTerminalKdsError,
   applySync, backoff, bump, cancel, elapsed, groupByCourse, groupByLane, hasAutoReadyAtStation,
   KDS_CANCEL_REASONS, LANES, load, nextStatus, save, settle, stationStatus, storageKey, urgency, visible,
   type BumpResult, type KdsState, type QueuedAction, type Status, type SyncResult, type TicketView,
@@ -324,8 +325,9 @@ function KitchenScreen({ setup, client, paired, onUnpair, onChangeStation, cache
           }
           more = result.hasMore;
         }
-        failures = 0; setOnline(true); setSignedOut(false);
+        setOnline(true); setSignedOut(false);
         await flush();
+        failures = 0;
       } catch (e) {
         if (stopped) return;
         if (e instanceof ApiError && e.status === 401) setSignedOut(true);
@@ -356,8 +358,10 @@ function KitchenScreen({ setup, client, paired, onUnpair, onChangeStation, cache
           update((s) => settle(s, action.actionId, result));
           if (!result.applied && result.reason === "STATUS_CHANGED") setNotice(`Order ${num(result.view)} was already updated on another screen.`);
         } catch (e) {
-          if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429) {
-            update((s) => settle(s, action.actionId, null));   // the server refused it; the next sync shows the truth
+          if (stopped) return;
+          if (e instanceof ApiError && isTerminalKdsError(e.status)) {
+            update((s) => settle(s, action.actionId, null));
+            kickPending = true;
             setNotice(`Could not update order: ${e.message}`);
           } else {
             throw e;   // network down: keep it queued

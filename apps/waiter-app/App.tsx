@@ -37,7 +37,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
   const [tables,setTables] = useState<Table[]>([]);
   const [menu,setMenu] = useState<Menu[]>([]);
   const [orders,setOrders] = useState<Order[]>([]);
-  const [table,setTable] = useState("");
+  const [choice,setChoice] = useState<Pick<Table,"id"|"currentOrderId"> | null>(null);
   const [lines,setLines] = useState<Line[]>([]);
   const [notes,setNotes] = useState("");
   const [search,setSearch] = useState("");
@@ -57,7 +57,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
       if (!alive || !raw) return;
       const draft = normalizeStoredDraft(JSON.parse(raw) as Draft);
       if (draft.merchant !== merchant.id) throw new Error("Another restaurant has an unresolved order on this device.");
-      setPending(draft); setTable(draft.tableId); setLines(draft.items); setNotes(draft.notes);
+      setPending(draft); setChoice({id:draft.tableId,currentOrderId:draft.orderId??null}); setLines(draft.items); setNotes(draft.notes);
     }).catch(e => { if (alive) { setStorageBlocked(true); setError(message(e)); } }).finally(() => { if (alive) setBooted(true); });
     return () => { alive = false; };
   }, [merchant.id]);
@@ -81,7 +81,8 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
     return ()=>{alive=false;clearTimeout(timer);};
   },[client,prefix]);
 
-  const selectedTable = useMemo(() => tables.find(t => t.id === table) ?? null, [tables, table]);
+  const selectedTable = useMemo(() => tables.find(t => t.id === choice?.id && t.currentOrderId === choice.currentOrderId) ?? null, [tables, choice]);
+  const table = selectedTable?.id ?? "";
   const activeAddOnOrderId = pending
     ? (pending.orderId ?? null)
     : (selectedTable && canAddToTable(selectedTable, orders) ? selectedTable.currentOrderId : null);
@@ -106,7 +107,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
       return;
     }
     setError("");
-    setTable(match.id);
+    setChoice(match);
     setTab("order");
   }
   async function submit() {
@@ -119,12 +120,12 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
       setPending(draft);
       const result=await client.call<{orderNumber:string;totalPesewas:number}>(submission.path,{idempotencyKey:submission.idempotencyKey,body:submission.body});
       await SecureStore.deleteItemAsync(PENDING);
-      setPending(null);setLines([]);setTable("");setNotes("");setTab("track");
+      setPending(null);setLines([]);setChoice(null);setNotes("");setTab("track");
       setNotice((submission.isAddOn?"Added to kitchen: ":"Sent to kitchen: ")+result.orderNumber+" · "+formatMoney(result.totalPesewas));
      } catch(e) {
       let cleared = false;
       if(e instanceof ApiError && isTerminalWaiterSubmitError(e.status, e.code)) {
-        try {await SecureStore.deleteItemAsync(PENDING);setPending(null);cleared=true;} catch(storageError){setError(message(e)+" — also could not clear pending draft: "+message(storageError));return;}
+        try {await SecureStore.deleteItemAsync(PENDING);setPending(null);setChoice(null);cleared=true;} catch(storageError){setError(message(e)+" — also could not clear pending draft: "+message(storageError));return;}
       }
       setError(cleared ? message(e) : message(e)+" — retry the same order or discard pending draft.");
     }
@@ -148,7 +149,14 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
     sending.current=true;setBusy(true);setError("");
     try {
       await client.call(prefix+"/orders/"+order.orderId+"/"+kind,{method:"POST",idempotencyKey:newKey()});
-      setOrders(old=>kind==="close-table"?old.filter(x=>x.orderId!==order.orderId):old.map(x=>x.orderId===order.orderId?{...x,...(kind==="served"?{kitchenStatus:"SERVED"}:{billRequested:true})}:x));
+      if(kind==="served"){
+        // A second round can still be cooking. Only the server knows the next status.
+        ready.current.delete(order.orderId);
+        try{setOrders(await client.call<Order[]>(prefix+"/orders"));}
+        catch{setError("Food marked served. Waiting for updated kitchen status.");}
+      }else{
+        setOrders(old=>kind==="close-table"?old.filter(x=>x.orderId!==order.orderId):old.map(x=>x.orderId===order.orderId?{...x,billRequested:true}:x));
+      }
       setNotice(kind==="served"?"Marked served":kind==="bill"?"Bill requested from cashier":"Table closed; ready for cleaning");
     } catch(e){setError(message(e));} finally{sending.current=false;setBusy(false);}
   }
@@ -161,8 +169,9 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
     <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
       {tab==="order"?<>
         <Text style={s.title}>Choose a table</Text>
+        {choice&&!selectedTable&&!pending&&<Text>The table or order changed. Choose a table again.</Text>}
         {!tables.length&&<Text>No tables assigned to your branch. Ask a manager.</Text>}
-        {tables.map(t=><Button key={t.id} label={formatTableButtonLabel(t, table, orders)} disabled={busy||!!pending||!canSelectTable(t, orders)} onPress={()=>setTable(t.id)}/>)}
+        {tables.map(t=><Button key={t.id} label={formatTableButtonLabel(t, table, orders)} disabled={busy||!!pending||!canSelectTable(t, orders)} onPress={()=>setChoice(t)}/>)}
         {!!activeAddOnOrderId&&<Text style={s.notice}>Adding items to {selectedTable ? "Table " + selectedTable.tableNumber : "existing table order"} (new kitchen round)</Text>}
         <Text style={s.title}>Menu</Text>
         <TextInput accessibilityLabel="Search menu" style={s.input} value={search} onChangeText={setSearch} placeholder="Search items or category"/>

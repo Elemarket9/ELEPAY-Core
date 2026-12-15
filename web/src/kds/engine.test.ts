@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isTerminalKdsError,
   applySync, backoff, bump, cancel, DEFAULT_URGENCY, emptyState, groupByCourse, groupByLane,
   hasAutoReadyAtStation, load, save, settle, stationStatus, statusToLane, urgency, visible,
   type Item, type KdsState, type SyncResult, type TicketView,
@@ -151,5 +152,39 @@ describe("kitchen screen engine", () => {
     s = bump(s, "w", "bar", "serve-1", T0 + 1000);
     expect(stationStatus(s.tickets.w, "bar")).toBe("SERVED");
     expect(visible(s, "bar")).toHaveLength(0);
+  });
+
+  it("keeps timed out actions retryable and drops definitive rejections", () => {
+    expect([401, 408, 429, 503].map(isTerminalKdsError)).toEqual([false, false, false, false]);
+    expect([400, 404, 409].map(isTerminalKdsError)).toEqual([true, true, true]);
+  });
+
+  it("removes a station ticket once all its items are voided, leaving other stations live", () => {
+    const v = view("a", "NEW", 1, [
+      { stationId: "bar", itemStatus: "CANCELLED" }, { stationId: "grill" },
+    ]);
+    const s = applySync(emptyState(), sync(1, [v]), T0).state;
+    expect(visible(s, "bar")).toHaveLength(0);
+    expect(bump(s, "a", "bar", "bad", T0).queue).toHaveLength(0);
+    expect(visible(s, "grill")).toHaveLength(1);
+  });
+
+  it("restores refused cancellations and removes stale tickets only after the last reload page", () => {
+    const a = view("a", "NEW", 1);
+    const b = view("b", "NEW", 2);
+    let s = applySync(emptyState(), sync(4, [a, b, view("gone", "NEW", 3), view("pending", "NEW", 4)]), T0).state;
+    s = cancel(s, "a", "Wrong table", "c", T0);
+    s = bump(s, "pending", null, "p", T0);
+    s = settle(s, "c", null);
+    expect(s.cursor).toBe(0);
+    s = applySync(s, sync(1, [a], { hasMore: true }), T0).state;
+    expect(s.tickets.a.ticket.status).toBe("NEW");
+    expect(s.tickets.gone.ticket.status).toBe("NEW");
+    s = applySync(s, sync(2, [b]), T0).state;
+    expect(s.tickets.gone).toBeUndefined();
+    expect(s.tickets.a.ticket.status).toBe("NEW");
+    expect(s.tickets.pending.ticket.status).toBe("PREPARING");
+    expect(s.queue.map(x => x.actionId)).toEqual(["p"]);
+    expect(s.resyncSeenIds).toBeUndefined();
   });
 });

@@ -214,6 +214,8 @@ describe("waiterOrderHelpers", () => {
     expect(isTerminalWaiterSubmitError(409, "kds_ticket_failed")).toBe(true);
     expect(isTerminalWaiterSubmitError(422, "custom_validation_error")).toBe(true);
 
+    expect(isTerminalWaiterSubmitError(409, "idempotency_in_progress")).toBe(false);
+    expect(isTerminalWaiterSubmitError(409, "ambiguous_payment_outcome")).toBe(false);
     // Auth expiry, timeout, rate limit, and 5xx remain retryable
     expect(isTerminalWaiterSubmitError(401, "unauthorized")).toBe(false);
     expect(isTerminalWaiterSubmitError(408, "timeout")).toBe(false);

@@ -153,6 +153,31 @@ class KdsReliabilityTest extends PostgresTestBase {
     }
 
     @Test
+    void freshOverlapCannotStarveNewTicketsOrKeepTheScreenPaging() {
+        var smallPages = new KdsService(db, stations, printing, 120, 2);
+        ticket(order(), null);
+        ticket(order(), null);
+        var third = ticket(order(), null);
+        var fourth = ticket(order(), null);
+        var fifth = ticket(order(), null);
+
+        var firstPage = smallPages.sync(merchantId, 0, null);
+        assertThat(firstPage.hasMore()).isTrue();
+        var next = smallPages.sync(merchantId, firstPage.cursor(), null);
+        assertThat(next.tickets()).extracting(v -> v.ticket().id()).containsExactly(third.id(), fourth.id());
+        assertThat(next.hasMore()).isTrue();
+        var last = smallPages.sync(merchantId, next.cursor(), null);
+        assertThat(last.tickets()).hasSize(2);
+        assertThat(last.tickets().getFirst().ticket().id()).isEqualTo(fifth.id());
+        assertThat(last.hasMore()).isFalse();
+
+        var replay = smallPages.sync(merchantId, last.cursor(), null);
+        assertThat(replay.hasMore()).isFalse();
+        assertThat(replay.cursor()).isEqualTo(last.cursor());
+        assertThat(replay.tickets()).hasSize(2);
+    }
+
+    @Test
     @DisplayName("A screen that was offline catches up on new, bumped and cancelled tickets")
     void syncCatchesUpAfterOutage() {
         var a = ticket(order(), null);

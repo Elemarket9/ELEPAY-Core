@@ -9,6 +9,7 @@ import {
   ElepayClient,
   emptyKdsState,
   getMobileConfig,
+  isTerminalKdsError,
   KDS_CANCEL_REASONS,
   KDS_LANES,
   kdsApplySync,
@@ -158,7 +159,7 @@ export function KitchenBoardScreen({ client, device, setup, onChangeStation, onU
           }
         } catch (e) {
           if (stopped) return triggeredResync;
-          if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429) {
+          if (e instanceof ApiError && isTerminalKdsError(e.status)) {
             update((s) => kdsSettle(s, action.actionId, null));
             triggeredResync = true;
             setNotice(`Could not update order: ${e.message}`);
@@ -200,7 +201,6 @@ export function KitchenBoardScreen({ client, device, setup, onChangeStation, onU
       try {
         await syncFromServer();
         if (stopped) return;
-        failures = 0;
         setOnline(true);
         setRevoked(false);
         const needsResync = await flush();
@@ -209,6 +209,7 @@ export function KitchenBoardScreen({ client, device, setup, onChangeStation, onU
           await syncFromServer();
           if (stopped) return;
         }
+        failures = 0;
       } catch (e) {
         if (stopped) return;
         if (e instanceof ApiError && e.status === 401) {

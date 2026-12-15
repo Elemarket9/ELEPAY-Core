@@ -230,11 +230,21 @@ public class WaiterController {
     public List<WaiterOrderView> waiterListOrders(@PathVariable UUID merchant) {
         var caller = waiter(merchant);
         return db.sql("""
-                SELECT o.id AS order_id, w.ticket_id, t.table_number, o.order_number,
+                SELECT o.id AS order_id, k.id AS ticket_id, t.table_number, o.order_number,
                     o.status AS order_status, k.status AS kitchen_status, o.total_pesewas,
                     w.bill_requested_at IS NOT NULL AS bill_requested
                 FROM restaurant_waiter_order w JOIN pos_order o ON o.id = w.order_id
-                JOIN restaurant_table t ON t.id = w.table_id JOIN restaurant_kds_ticket k ON k.id = w.ticket_id
+                JOIN restaurant_table t ON t.id = w.table_id
+                -- Serving acts on all ready rounds. Keep that action visible even
+                -- when a later round is cooking, and never close over open work.
+                JOIN LATERAL (
+                    SELECT kt.id, kt.status FROM restaurant_kds_ticket kt
+                    WHERE kt.merchant_id = w.merchant_id AND kt.order_id = o.id
+                    ORDER BY CASE kt.status
+                        WHEN 'READY' THEN 0 WHEN 'PREPARING' THEN 1 WHEN 'NEW' THEN 2
+                        WHEN 'SERVED' THEN 3 ELSE 4 END, kt.round DESC, kt.id
+                    LIMIT 1
+                ) k ON true
                 WHERE w.merchant_id = :m AND w.waiter_subject = :s AND o.branch_id = :b
                   AND t.current_order_id = o.id ORDER BY o.created_at DESC
                 """).param("m", merchant).param("s", caller.actor().subject()).param("b", caller.branchId())
