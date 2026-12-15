@@ -278,6 +278,15 @@ public class WaiterController {
     public void waiterMarkServed(@PathVariable UUID merchant, @PathVariable UUID order, @RequestHeader("Idempotency-Key") String key) {
         var caller = waiter(merchant);
         ownedTicket(merchant, caller, order);
+        // Retrying a completed serve must not serve another round that became ready later.
+        String scope = "waiter-serve:" + merchant + ":" + Idempotency.sha256(caller.actor().subject());
+        idempotency.execute(scope, key, order, Boolean.class, () -> {
+            serveReadyTickets(merchant, order, key);
+            return true;
+        });
+    }
+
+    private void serveReadyTickets(UUID merchant, UUID order, String key) {
         List<UUID> readyTickets = db.sql("""
                 SELECT id FROM restaurant_kds_ticket
                 WHERE merchant_id = :m AND order_id = :o AND status = 'READY'
@@ -302,7 +311,8 @@ public class WaiterController {
             throw ApiException.conflict("not_ready", "Kitchen has not marked this ready");
         }
         for (UUID ticketId : readyTickets) {
-            String actionKey = readyTickets.size() == 1 ? key : key + ":" + ticketId;
+            // The KDS accepts at most 64 characters. Two UUIDs plus a separator need 73.
+            String actionKey = Idempotency.sha256("waiter-serve:" + ticketId + ":" + key);
             var result = kitchen.advanceTicket(ticketId, "READY", actionKey);
             if (!"SERVED".equals(result.view().ticket().status())) {
                 throw ApiException.conflict("status_changed", "Kitchen status changed; refresh");

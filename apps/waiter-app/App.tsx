@@ -49,6 +49,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
   const [notice,setNotice] = useState("");
   const [tab,setTab] = useState<"order"|"track">("order");
   const sending = useRef(false);
+  const orderRevision = useRef(0);
   const ready = useRef(new Set<string>());
 
   useEffect(() => {
@@ -67,8 +68,9 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
+        const revision = orderRevision.current;
         const [t,m,o] = await Promise.all([client.call<Table[]>(prefix+"/tables"),client.call<Menu[]>(prefix+"/menu"),client.call<Order[]>(prefix+"/orders")]);
-        if (!alive) return;
+        if (!alive || revision !== orderRevision.current || sending.current) return;
         setTables(t); setMenu(m); setOrders(o);
         const now = new Set(o.filter(x=>x.kitchenStatus==="READY").map(x=>x.orderId));
         const newlyReady = o.filter(x=>now.has(x.orderId)&&!ready.current.has(x.orderId));
@@ -119,6 +121,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
       await SecureStore.setItemAsync(PENDING,JSON.stringify(draft));
       setPending(draft);
       const result=await client.call<{orderNumber:string;totalPesewas:number}>(submission.path,{idempotencyKey:submission.idempotencyKey,body:submission.body});
+      orderRevision.current++;
       await SecureStore.deleteItemAsync(PENDING);
       setPending(null);setLines([]);setChoice(null);setNotes("");setTab("track");
       setNotice((submission.isAddOn?"Added to kitchen: ":"Sent to kitchen: ")+result.orderNumber+" · "+formatMoney(result.totalPesewas));
@@ -149,6 +152,7 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
     sending.current=true;setBusy(true);setError("");
     try {
       await client.call(prefix+"/orders/"+order.orderId+"/"+kind,{method:"POST",idempotencyKey:newKey()});
+      orderRevision.current++;
       if(kind==="served"){
         // A second round can still be cooking. Only the server knows the next status.
         ready.current.delete(order.orderId);

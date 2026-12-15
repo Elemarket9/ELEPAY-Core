@@ -474,6 +474,22 @@ class AdversarialInventoryRestaurantRegressionTest extends PostgresTestBase {
         var remaining = api.call("GET", base + "/orders", waiter, null, null).body().get(0);
         assertThat(remaining.get("kitchenStatus").asString()).isEqualTo("NEW");
         assertThat(remaining.get("ticketId").asString()).isEqualTo(second.body().get("ticketId").asString());
+
+        var third = api.call("POST", path + "/items", waiter, "third-" + suffix, Map.of("items", items));
+        assertThat(third.status()).isEqualTo(200);
+        var laterRounds = List.of(UUID.fromString(second.body().get("ticketId").asString()),
+                UUID.fromString(third.body().get("ticketId").asString()));
+        for (UUID id : laterRounds) {
+            kdsService.advanceTicket(id, "NEW", null);
+            kdsService.advanceTicket(id, "PREPARING", null);
+        }
+        // A delayed replay of the first request cannot acknowledge these two rounds.
+        assertThat(api.call("POST", path + "/served", waiter, "serve-" + suffix, null).status()).isEqualTo(200);
+        for (UUID id : laterRounds) assertThat(kdsService.view(id).ticket().status()).isEqualTo("READY");
+
+        String deviceKey = UUID.randomUUID().toString();
+        assertThat(api.call("POST", path + "/served", waiter, deviceKey, null).status()).isEqualTo(200);
+        for (UUID id : laterRounds) assertThat(kdsService.view(id).ticket().status()).isEqualTo("SERVED");
     }
 
     @Test
