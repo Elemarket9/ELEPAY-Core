@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
+import { useApiQuery } from "./useApiQuery";
 import { formatMoney } from "./money";
 
 export interface SettingView {
@@ -69,7 +70,7 @@ export function PlatformSettings({ canPropose, canApprove, me }: { canPropose: b
   const [draftReason, setDraftReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const history = useApiQuery<HistoryEntry[]>(historyFor ? `/v1/ops/settings/${encodeURIComponent(historyFor)}/history` : null);
 
   async function load() {
     setLoading(true);
@@ -129,24 +130,12 @@ export function PlatformSettings({ canPropose, canApprove, me }: { canPropose: b
     try {
       await api(`/v1/ops/maker-checker/proposals/${proposalId}/${action}`, { body: { note } });
       setMsg(action === "approve" ? "Approved. The new value is now in effect." : "Change rejected.");
+      history.reload();
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function toggleHistory(key: string) {
-    if (historyFor === key) {
-      setHistoryFor(null);
-      return;
-    }
-    try {
-      setHistory(await api<HistoryEntry[]>(`/v1/ops/settings/${encodeURIComponent(key)}/history`));
-      setHistoryFor(key);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -163,6 +152,8 @@ export function PlatformSettings({ canPropose, canApprove, me }: { canPropose: b
       {!canPropose && <p className="notice warn">View-only: only an Operations Administrator (ops_admin) can propose changes.</p>}
       {error && <p className="notice error" role="alert">{error}</p>}
       {msg && <p className="notice ok">{msg}</p>}
+      {history.error && <p className="notice error" role="alert">Could not load history for {historyFor}. {history.error}</p>}
+      {history.loading && <p className="muted">Loading history for {historyFor}…</p>}
       {loading && rows.length === 0 && <p className="muted">Loading settings…</p>}
 
       {groupByArea(rows).map(([area, list]) => (
@@ -192,8 +183,8 @@ export function PlatformSettings({ canPropose, canApprove, me }: { canPropose: b
                     onCancel={() => setEditing(null)}
                     onPropose={() => void propose(s.key)}
                     onReview={(action) => pending && void review(pending.proposalId, action)}
-                    onHistory={() => void toggleHistory(s.key)}
-                    history={historyFor === s.key ? history : null}
+                    onHistory={() => setHistoryFor(historyFor === s.key ? null : s.key)}
+                    history={historyFor === s.key ? history.data : null}
                   />
                 ))}
               </tbody>
@@ -255,7 +246,7 @@ function SettingRowView(p: RowProps) {
             </>
           )}
           {pending && pending.proposedBy === p.me && <span className="small muted">Awaiting another admin</span>}
-          {!pending && p.canPropose && !p.editing && <button className="small" onClick={p.onEdit}>Change</button>}
+          {!pending && p.canPropose && !p.editing && <button className="small" disabled={p.busy} onClick={p.onEdit}>Change</button>}
           <button className="small secondary" onClick={p.onHistory}>History</button>
         </td>
       </tr>
