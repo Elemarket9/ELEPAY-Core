@@ -103,6 +103,64 @@ public class JwksService {
         keyCache.put(kid, key);
     }
 
+    /**
+     * Registers a locally held verification key (ELEPAY-native token keys) that never expires from the cache and
+     * is never evicted to make room for fetched keys. The key stays bound to {@code alg}.
+     */
+    public void registerPinnedKey(String kid, String alg, PublicKey publicKey, boolean activeForSigning) {
+        if (kid == null || kid.isBlank() || publicKey == null) {
+            throw new IllegalArgumentException("A pinned JWK needs a kid and a public key");
+        }
+        if (!SUPPORTED_ALGORITHMS.contains(alg)) {
+            throw ApiException.badRequest("unsupported_jwk_alg", "Unsupported JWS algorithm: " + alg);
+        }
+        JwkKey existing = keyCache.get(kid);
+        if (existing != null && !existing.publicKey().equals(publicKey)) {
+            throw new IllegalStateException("Two different keys share the kid " + kid);
+        }
+        keyCache.put(kid, new JwkKey(kid, ktyFor(alg), alg, "sig", publicKey, Instant.now(), Instant.MAX, activeForSigning));
+    }
+
+    /** The public JWK Set ({@code {"keys":[...]}}) of every unexpired key, for publication. No private material. */
+    public Map<String, Object> publicJwks() {
+        java.util.List<Map<String, Object>> keys = new java.util.ArrayList<>();
+        Instant now = Instant.now();
+        keyCache.values().stream()
+                .filter(k -> !now.isAfter(k.expiresAt()))
+                .sorted(java.util.Comparator.comparing((JwkKey k) -> !k.activeForSigning()).thenComparing(JwkKey::kid))
+                .forEach(k -> {
+                    Map<String, Object> jwk = new java.util.LinkedHashMap<>(publicJwkMembers(k));
+                    jwk.put("kid", k.kid());
+                    jwk.put("alg", k.alg());
+                    jwk.put("use", k.use());
+                    keys.add(jwk);
+                });
+        return Map.of("keys", java.util.List.copyOf(keys));
+    }
+
+    private static Map<String, Object> publicJwkMembers(JwkKey k) {
+        Base64.Encoder b64 = Base64.getUrlEncoder().withoutPadding();
+        switch (k.kty()) {
+            case "EC" -> {
+                return Es256TokenSignerFactory.ecJwk((java.security.interfaces.ECPublicKey) k.publicKey());
+            }
+            case "RSA" -> {
+                var rsa = (java.security.interfaces.RSAPublicKey) k.publicKey();
+                return Map.of("kty", "RSA", "n", b64.encodeToString(unsigned(rsa.getModulus())),
+                        "e", b64.encodeToString(unsigned(rsa.getPublicExponent())));
+            }
+            default -> {
+                byte[] raw = SubjectPublicKeyInfo.getInstance(k.publicKey().getEncoded()).getPublicKeyData().getBytes();
+                return Map.of("kty", "AKP", "pub", b64.encodeToString(raw));
+            }
+        }
+    }
+
+    private static byte[] unsigned(BigInteger v) {
+        byte[] b = v.toByteArray();
+        return (b.length > 1 && b[0] == 0) ? java.util.Arrays.copyOfRange(b, 1, b.length) : b;
+    }
+
     public void parseAndCacheJwks(String jwksJson) {
         try {
             JsonNode root = json.readTree(jwksJson);
@@ -186,7 +244,13 @@ public class JwksService {
             byte[] signatureBytes = Base64.getUrlDecoder().decode(parts[2]);
 
             JsonNode header = json.readTree(headerJson);
+            if (header.has("crit")) {
+                return false; // no critical extensions are understood
+            }
             String kid = header.path("kid").asText();
+            if (kid.isEmpty()) {
+                return false; // keys are selected only by kid, never by trial
+            }
             JsonNode algNode = header.get("alg");
             if (algNode == null || !algNode.isTextual() || !SUPPORTED_ALGORITHMS.contains(algNode.asText())) {
                 return false;
@@ -298,8 +362,11 @@ public class JwksService {
             Instant now = Instant.now();
             keyCache.entrySet().removeIf(e -> now.isAfter(e.getValue().expiresAt()));
             if (keyCache.size() >= maxCacheSize) {
-                // If still full, remove oldest entry
-                keyCache.keySet().stream().findFirst().ifPresent(keyCache::remove);
+                // If still full, remove the oldest fetched entry; pinned local keys are never evicted.
+                keyCache.values().stream()
+                        .filter(k -> !Instant.MAX.equals(k.expiresAt()))
+                        .min(java.util.Comparator.comparing(JwkKey::cachedAt))
+                        .ifPresent(k -> keyCache.remove(k.kid()));
             }
         }
     }

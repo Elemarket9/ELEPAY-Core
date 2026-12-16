@@ -15,6 +15,14 @@
 #   elepay_app           ELEPAY_DB_PASSWORD       the long-running app; not a superuser, owns nothing
 # The app is published on 127.0.0.1:8080 only (finding 6.2): terminate TLS in nginx on this host (see
 # deploy/edge/nginx.conf) and apply deploy/firewall/docker-user-iptables.sh so only 443 reaches containers.
+#
+# Zero trust internal links (FIX 7, docs/security-operations.md "Internal TLS"): PostgreSQL and Redis speak TLS 1.3
+# only, with certificates from ELEPAY_TLS_DIR (mounted read-only at /etc/elepay/tls):
+#   ca.crt                                internal CA that signed every certificate below
+#   postgres/server.crt, postgres/server.key   SAN must include DNS:postgres; key 0600 owned by uid 999
+#   redis/server.crt, redis/server.key         SAN must include DNS:redis
+#   app/client.crt, app/client.key             the app's client certificate for Redis mutual TLS
+# The app connects with sslmode=verify-full and refuses to boot otherwise (ZeroTrustTransportCheck).
 services:
   postgres:
     image: postgres:18
@@ -27,10 +35,27 @@ services:
       # Read by deploy/postgres/init/10-elepay-roles.sh to create elepay_app and elepay_migrator.
       ELEPAY_APP_DB_PASSWORD: ${ELEPAY_DB_PASSWORD:?set me}
       ELEPAY_FLYWAY_PASSWORD: ${ELEPAY_FLYWAY_PASSWORD:?set me}
+    # TLS 1.3 only; pg_hba.conf accepts TCP clients over hostssl only (FIX 7).
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/elepay/tls/postgres/server.crt
+      - -c
+      - ssl_key_file=/etc/elepay/tls/postgres/server.key
+      - -c
+      - ssl_ca_file=/etc/elepay/tls/ca.crt
+      - -c
+      - ssl_min_protocol_version=TLSv1.3
+      - -c
+      - hba_file=/etc/elepay/pg_hba.conf
     volumes:
       - pgdata:/var/lib/postgresql
       # Runs once on an empty data volume; for an existing volume follow deploy/postgres/README.md.
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./postgres/pg_hba.conf:/etc/elepay/pg_hba.conf:ro
+      - ${ELEPAY_TLS_DIR:?set me}:/etc/elepay/tls:ro
     healthcheck:
       # The image starts a socket-only PostgreSQL during initdb. Flyway needs
       # the final TCP listener, which only starts after the init scripts finish.
@@ -47,12 +72,33 @@ services:
 
   redis:
     image: redis:7-alpine
-    # Redis AUTH required in production; no default password.
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${ELEPAY_REDIS_PASSWORD:?set me}"]
+    # Redis AUTH required in production; no default password. TLS 1.3 only, plain port disabled, and clients
+    # must present a certificate from the internal CA (mutual TLS, FIX 7).
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${ELEPAY_REDIS_PASSWORD:?set me}
+      - --port
+      - "0"
+      - --tls-port
+      - "6379"
+      - --tls-cert-file
+      - /etc/elepay/tls/redis/server.crt
+      - --tls-key-file
+      - /etc/elepay/tls/redis/server.key
+      - --tls-ca-cert-file
+      - /etc/elepay/tls/ca.crt
+      - --tls-auth-clients
+      - "yes"
+      - --tls-protocols
+      - TLSv1.3
     volumes:
       - redisdata:/data
+      - ${ELEPAY_TLS_DIR:?set me}:/etc/elepay/tls:ro
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD} ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli --tls --cacert /etc/elepay/tls/ca.crt --cert /etc/elepay/tls/app/client.crt --key /etc/elepay/tls/app/client.key -a $${REDIS_PASSWORD} ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -80,9 +126,13 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      ELEPAY_DB_URL: jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}
+      ELEPAY_DB_URL: jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}?sslmode=verify-full&sslrootcert=/etc/elepay/tls/ca.crt
+      ELEPAY_DB_SSL_MODE: verify-full
+      ELEPAY_DB_SSL_ROOT_CERT: /etc/elepay/tls/ca.crt
       ELEPAY_FLYWAY_USER: elepay_migrator
       ELEPAY_FLYWAY_PASSWORD: ${ELEPAY_FLYWAY_PASSWORD:?set me}
+    volumes:
+      - ${ELEPAY_TLS_DIR:?set me}:/etc/elepay/tls:ro
     healthcheck:
       disable: true
     networks:
@@ -111,7 +161,10 @@ services:
       # ProductionSafetyCheck fails closed unless elepay.environment=production AND no sandbox/dev/test profile is active.
       SPRING_PROFILES_ACTIVE: ${ELEPAY_SPRING_PROFILES:-prod}
       ELEPAY_BIND_ADDRESS: ${ELEPAY_BIND_ADDRESS:-0.0.0.0}
-      ELEPAY_DB_URL: ${ELEPAY_DB_URL:-jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}}
+      # verify-full: encrypted, and the server certificate must chain to the internal CA and name "postgres".
+      ELEPAY_DB_URL: ${ELEPAY_DB_URL:-jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}?sslmode=verify-full&sslrootcert=/etc/elepay/tls/ca.crt}
+      ELEPAY_DB_SSL_MODE: verify-full
+      ELEPAY_DB_SSL_ROOT_CERT: /etc/elepay/tls/ca.crt
       # Least-privilege runtime role (finding 6.1). ProductionSafetyCheck refuses to boot as a superuser.
       ELEPAY_DB_USER: ${ELEPAY_DB_USER:-elepay_app}
       ELEPAY_DB_PASSWORD: ${ELEPAY_DB_PASSWORD:?set me}
@@ -120,6 +173,13 @@ services:
       ELEPAY_REDIS_HOST: ${ELEPAY_REDIS_HOST:-redis}
       ELEPAY_REDIS_PORT: ${ELEPAY_REDIS_PORT:-6379}
       ELEPAY_REDIS_PASSWORD: ${ELEPAY_REDIS_PASSWORD:?set me}
+      # Redis over mutual TLS 1.3 (FIX 7): trust only the internal CA and present the app's client certificate.
+      ELEPAY_REDIS_SSL_ENABLED: "true"
+      SPRING_DATA_REDIS_SSL_BUNDLE: elepayredis
+      SPRING_SSL_BUNDLE_PEM_ELEPAYREDIS_TRUSTSTORE_CERTIFICATE: file:/etc/elepay/tls/ca.crt
+      SPRING_SSL_BUNDLE_PEM_ELEPAYREDIS_KEYSTORE_CERTIFICATE: file:/etc/elepay/tls/app/client.crt
+      SPRING_SSL_BUNDLE_PEM_ELEPAYREDIS_KEYSTORE_PRIVATE_KEY: file:/etc/elepay/tls/app/client.key
+      SPRING_SSL_BUNDLE_PEM_ELEPAYREDIS_OPTIONS_ENABLED_PROTOCOLS: TLSv1.3
       ELEPAY_PUBLIC_BASE_URL: ${ELEPAY_PUBLIC_BASE_URL:?set me}
       ELEPAY_CORS_ALLOWED_ORIGINS: ${ELEPAY_CORS_ALLOWED_ORIGINS:-}
       # Custody mode (NON_CUSTODIAL by default until BoG PSP licence; see application-prod.properties).
@@ -137,6 +197,12 @@ services:
       ELEPAY_INTEGRITY_ED25519_KEY: ${ELEPAY_INTEGRITY_ED25519_KEY:?set me}
       ELEPAY_INTEGRITY_MLDSA65_KEY: ${ELEPAY_INTEGRITY_MLDSA65_KEY:?set me}
       ELEPAY_AUTH_JWT_SECRET: ${ELEPAY_AUTH_JWT_SECRET:-}
+      # Native sign-in tokens (FIX 8): ES256 PKCS#8 private key, base64 DER. Rotation: move the old key to
+      # ELEPAY_AUTH_TOKEN_PREVIOUS_KEY for one token lifetime. Legacy HS256 tokens stay rejected unless
+      # ELEPAY_AUTH_HS256_ACCEPT_UNTIL names an instant at most 7 days ahead.
+      ELEPAY_AUTH_TOKEN_SIGNING_KEY: ${ELEPAY_AUTH_TOKEN_SIGNING_KEY:?set me}
+      ELEPAY_AUTH_TOKEN_PREVIOUS_KEY: ${ELEPAY_AUTH_TOKEN_PREVIOUS_KEY:-}
+      ELEPAY_AUTH_HS256_ACCEPT_UNTIL: ${ELEPAY_AUTH_HS256_ACCEPT_UNTIL:-off}
       ELEPAY_SIGNING_SECRET: ${ELEPAY_SIGNING_SECRET:-}
       # Required when ELEPAY_MERCHANTTOOLS_ENABLED=true and custodial; optional for non-custodial POS or payments-core boot.
       ELEPAY_POS_DUKPT_BDK: ${ELEPAY_POS_DUKPT_BDK:-}
@@ -154,6 +220,14 @@ services:
       # Notifications (SMS, Email) and incident alerts webhook.
       ELEPAY_MOMO_NETWORKS: ${ELEPAY_MOMO_NETWORKS:-}
       ELEPAY_CUSTODIAN_TRUST_RAILS: ${ELEPAY_CUSTODIAN_TRUST_RAILS:-}
+      # Custodian Bank H2H (when ELEPAY_CUSTODIAN_H2H_ENABLED=true): mutual TLS 1.3 stores under /etc/elepay/tls
+      # and the bank's response signing secret are mandatory (the app refuses to boot without them).
+      ELEPAY_CUSTODIAN_H2H_TLS_KEY_STORE: ${ELEPAY_CUSTODIAN_H2H_TLS_KEY_STORE:-}
+      ELEPAY_CUSTODIAN_H2H_TLS_KEY_STORE_PASSWORD: ${ELEPAY_CUSTODIAN_H2H_TLS_KEY_STORE_PASSWORD:-}
+      ELEPAY_CUSTODIAN_H2H_TLS_TRUST_STORE: ${ELEPAY_CUSTODIAN_H2H_TLS_TRUST_STORE:-}
+      ELEPAY_CUSTODIAN_H2H_TLS_TRUST_STORE_PASSWORD: ${ELEPAY_CUSTODIAN_H2H_TLS_TRUST_STORE_PASSWORD:-}
+      ELEPAY_CUSTODIAN_H2H_TLS_SPKI_PINS: ${ELEPAY_CUSTODIAN_H2H_TLS_SPKI_PINS:-}
+      ELEPAY_CUSTODIAN_H2H_RESPONSE_SIGNING_SECRET: ${ELEPAY_CUSTODIAN_H2H_RESPONSE_SIGNING_SECRET:-}
       ELEPAY_SMS_PROVIDER: ${ELEPAY_SMS_PROVIDER:-}
       ELEPAY_SMS_API_URL: ${ELEPAY_SMS_API_URL:-}
       ELEPAY_SMS_API_KEY: ${ELEPAY_SMS_API_KEY:-}
@@ -177,6 +251,8 @@ services:
       # HEALTHCHECK can reach it. Never publish :9090 in `ports:`; only override to an internal
       # interface if an in-stack Prometheus scraper on `internal_backend` requires it.
       ELEPAY_MANAGEMENT_ADDRESS: ${ELEPAY_MANAGEMENT_ADDRESS:-127.0.0.1}
+    volumes:
+      - ${ELEPAY_TLS_DIR:?set me}:/etc/elepay/tls:ro
     # Allow Spring Boot graceful HTTP drain (30s) and ingestion drain (15s) to complete before SIGKILL.
     stop_grace_period: 45s
     ports:
