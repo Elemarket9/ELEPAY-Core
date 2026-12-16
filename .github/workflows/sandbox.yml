@@ -171,9 +171,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
       - name: Build Container Image
         run: |
-          docker build -t elepay-core:ci-test .
+          # Share only downloaded artifacts, never Maven settings, credentials, or a prebuilt JAR.
+          mkdir -p "$HOME/.m2/repository"
+          docker buildx build --load --build-context "maven-repo-seed=$HOME/.m2/repository" \
+            -t elepay-core:ci-test .
           docker images elepay-core:ci-test
 
       - name: Validate Container Runs As Non-Root
@@ -196,25 +204,21 @@ jobs:
         env:
           ELEPAY_IMAGE_TAG: ci-test
           ELEPAY_DB_NAME: elepay_ci
-          ELEPAY_DB_PASSWORD: ci-only-elepay-app-password
-          ELEPAY_DB_SUPERUSER_PASSWORD: ci-only-elepay-bootstrap-password
-          ELEPAY_FLYWAY_PASSWORD: ci-only-elepay-migrator-password
-          ELEPAY_REDIS_PASSWORD: unused-ci-redis-password
           ELEPAY_OIDC_ISSUER: https://issuer.example.invalid
           ELEPAY_OIDC_CLIENT_ID: ci-test
           ELEPAY_OIDC_AUDIENCE: ci-test
           ELEPAY_PUBLIC_BASE_URL: https://elepay.example.invalid
-          ELEPAY_VAULT_MASTER_KEY: unused-ci-only
-          ELEPAY_INTEGRITY_MAC_KEY: unused-ci-only
-          ELEPAY_INTEGRITY_ED25519_KEY: unused-ci-only
-          ELEPAY_INTEGRITY_MLDSA65_KEY: unused-ci-only
-          # Only the migrator runs. These non-secret app settings are parsed by Compose but not used.
-          ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS: '0000000000000000000000000000000000000000000000000000000000000000'
-          ELEPAY_AUTH_TOKEN_SIGNING_KEY: unused-ci-only
+          # Only the migrator runs. The console settings below are unused test fixture values.
           ELEPAY_SECURITY_KEY_RP_ID: elepay.example.invalid
           ELEPAY_SECURITY_KEY_ORIGINS: https://elepay.example.invalid
           ELEPAY_TRUSTED_PROXIES: 172.30.240.1/32
         run: |
+          # Generate credentials for this isolated job. The application service is not started.
+          for name in ELEPAY_DB_PASSWORD ELEPAY_DB_SUPERUSER_PASSWORD ELEPAY_FLYWAY_PASSWORD ELEPAY_REDIS_PASSWORD \
+            ELEPAY_VAULT_MASTER_KEY ELEPAY_INTEGRITY_MAC_KEY ELEPAY_INTEGRITY_ED25519_KEY \
+            ELEPAY_INTEGRITY_MLDSA65_KEY ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS ELEPAY_AUTH_TOKEN_SIGNING_KEY; do
+            export "$name=$(openssl rand -hex 32)"
+          done
           # Use an ephemeral CI CA; the migration still verifies the PostgreSQL server's certificate and name.
           export ELEPAY_TLS_DIR="$(mktemp -d)"
           chmod 755 "$ELEPAY_TLS_DIR"
