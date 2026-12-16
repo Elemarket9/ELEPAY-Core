@@ -25,7 +25,7 @@ class RestaurantAccessControlTest {
     private final KdsService kds = mock(KdsService.class);
     private final RestaurantTableService tables = mock(RestaurantTableService.class);
     private final RestaurantController controller = new RestaurantController(
-            tables, mock(ModifierService.class), kds, mock(RecipeCostingService.class),
+            tables, mock(ModifierService.class), kds, mock(KitchenCancellation.class), mock(RecipeCostingService.class),
             mock(RestaurantSplitBillService.class), mock(KitchenStationService.class),
             mock(KdsPrintService.class), mock(KitchenDeviceService.class), access);
 

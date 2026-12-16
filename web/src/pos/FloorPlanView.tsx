@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import QRCode from "qrcode";
 import { api, ApiError, newKey } from "../api";
 
 export interface FloorPlan {
@@ -76,6 +77,26 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
   const [dialog, setDialog] = useState<TableActionDialog | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState<string>("");
   const [section, setSection] = useState("");
+  const [guestCode, setGuestCode] = useState<{ tableId: string; tableNumber: string; url: string; image: string } | null>(null);
+
+  async function makeGuestCode(t: DiningTable) {
+    if (!window.confirm(`Make a new QR code for table ${t.tableNumber}? A code you printed before for this table stops working.`)) return;
+    setError(null);
+    setBusyId(t.id);
+    try {
+      const link = await api<{ tableId: string; tableNumber: string; url: string }>(`/v1/restaurant/tables/${t.id}/guest-link`, { method: "POST" });
+      setGuestCode({ ...link, image: await QRCode.toDataURL(link.url, { margin: 2, width: 320 }) });
+    } catch (e) { setError(errorMessage(e)); } finally { setBusyId(null); }
+  }
+
+  async function stopGuestCode(tableId: string) {
+    setError(null);
+    try {
+      await api(`/v1/restaurant/tables/${tableId}/guest-link`, { method: "DELETE" });
+      setGuestCode(null);
+      setNotice("Guests can no longer order with that table's code.");
+    } catch (e) { setError(errorMessage(e)); }
+  }
   const [table, setTable] = useState({ number: "", capacity: "4", sectionId: "" });
 
   useEffect(()=>{
@@ -394,6 +415,13 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
                         <option value="RESERVED">Reserved</option>
                         <option value="DIRTY">Needs cleaning</option>
                       </select>
+                      {canManageBranches && (
+                        <div className="dining-table-actions">
+                          <button type="button" className="dining-table-action-btn" disabled={isBusy} onClick={() => void makeGuestCode(t)}>
+                            QR code
+                          </button>
+                        </div>
+                      )}
                       {hasActiveOrder && (
                         <div className="dining-table-actions">
                           {t.status === "OCCUPIED" && (
@@ -432,6 +460,24 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
           </div>
         );
       })}
+
+      {guestCode && (
+        <div className="floor-modal-backdrop" role="dialog" aria-modal="true" aria-label={`QR code for table ${guestCode.tableNumber}`}>
+          <div className="panel floor-modal">
+            <h4 style={{ marginTop: 0 }}>Table {guestCode.tableNumber}</h4>
+            <img src={guestCode.image} alt={`QR code for table ${guestCode.tableNumber}`} style={{ width: "100%", maxWidth: "320px" }} />
+            <p className="small muted">
+              Print this and put it on the table. Guests see the menu and send an order, which a waiter at this branch
+              must accept. The code is shown only now.
+            </p>
+            <div className="flex-row">
+              <a href={guestCode.image} download={`table-${guestCode.tableNumber}.png`}>Save image</a>
+              <button type="button" className="secondary" onClick={() => void stopGuestCode(guestCode.tableId)}>Switch off guest ordering</button>
+              <button type="button" className="secondary" onClick={() => setGuestCode(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {dialog && (
         <div className="floor-modal-backdrop" role="dialog" aria-modal="true" aria-label={dialog.kind === "move" ? "Move table" : "Merge tables"}>

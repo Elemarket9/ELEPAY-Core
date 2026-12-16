@@ -33,6 +33,7 @@ class OperationalMetrics implements MeterBinder {
             Map.entry("elepay.outbox.backlog", "SELECT count(*) FROM outbox_event WHERE published_at IS NULL"),
             Map.entry("elepay.outbox.oldest_pending_seconds",
                     "SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0) FROM outbox_event WHERE published_at IS NULL"),
+            Map.entry("elepay.outbox.dead_waiting", "SELECT count(*) FROM outbox_event WHERE dead_at IS NOT NULL AND published_at IS NULL"),
             Map.entry("elepay.webhooks.dead", "SELECT count(*) FROM webhook_delivery WHERE status = 'dead'"),
             Map.entry("elepay.rails.unresolved", "SELECT count(*) FROM rail_transaction WHERE status IN ('created', 'pending', 'unknown')"),
             Map.entry("elepay.rails.unresolved_over_1h",

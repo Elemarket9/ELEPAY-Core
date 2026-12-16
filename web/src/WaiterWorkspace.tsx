@@ -6,6 +6,8 @@ type Merchant={id:string;tradingName:string;role:string};
 type Table={id:string;tableNumber:string;status:string;currentOrderId:string|null;ownedByMe:boolean};
 type Item={variantId:string;name:string;pricePesewas:number};
 type Order={orderId:string;tableNumber:string;orderNumber:string;kitchenStatus:string;orderStatus:string;totalPesewas:number;billRequested:boolean};
+type Colleague={orderId:string;tableNumber:string;orderNumber:string;takenBy:string|null;kitchenStatus:string;totalPesewas:number};
+type Guest={id:string;tableNumber:string;totalPesewas:number;items:{variantId:string;name:string;quantity:number;notes:string|null}[]};
 type Line={variantId:string;quantity:number;notes:string;course:string};
 type Draft={merchant:string;tableId:string;orderId:string|null;items:Line[];notes:string;key:string};
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -38,11 +40,22 @@ function Orders({merchant,subject}:{merchant:Merchant;subject:string}){
  const [selected,select]=useState(""),[lines,setLines]=useState<Line[]>([]),[notes,setNotes]=useState("");
  const [pending,setPending]=useState<Draft|null>(()=>{try{const raw=sessionStorage.getItem(draftKey(merchant.id,subject));return raw?JSON.parse(raw) as Draft:null;}catch{return null;}});
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false);
+ const [others,setOthers]=useState<Colleague[]>([]);
+ const [guests,setGuests]=useState<Guest[]>([]);
+ const known=useRef(new Map<string,string>());
  const running=useRef(false);
- async function refresh(){const data=await Promise.all([api<Table[]>(base+"/tables"),api<Item[]>(base+"/menu"),api<Order[]>(base+"/orders")]);setTables(data[0]);setMenu(data[1]);setOrders(data[2]);}
+ /** An order that leaves the list without this waiter closing it was cancelled, moved or taken over. */
+ function showOrders(next:Order[]){
+  const open=new Set(next.map(o=>o.orderId));
+  const gone=[...known.current].filter(([id])=>!open.has(id)).map(([,table])=>"Table "+table);
+  known.current=new Map(next.map(o=>[o.orderId,o.tableNumber]));
+  setOrders(next);
+  if(gone.length)setMessage(gone.join(", ")+": this order is no longer yours. The kitchen cancelled it, or it was moved or taken over.");
+ }
+ async function refresh(){const data=await Promise.all([api<Table[]>(base+"/tables"),api<Item[]>(base+"/menu"),api<Order[]>(base+"/orders"),api<Colleague[]>(base+"/colleague-orders"),api<Guest[]>(base+"/guest-requests")]);setGuests(data[4]);setTables(data[0]);setMenu(data[1]);showOrders(data[2]);setOthers(data[3]);}
  useEffect(()=>{let open=true;let timer:number|undefined;async function tick(){
-  try{const data=await Promise.all([api<Table[]>(base+"/tables"),api<Item[]>(base+"/menu"),api<Order[]>(base+"/orders")]);
-   if(open){setTables(data[0]);setMenu(data[1]);setOrders(data[2]);}
+  try{const data=await Promise.all([api<Table[]>(base+"/tables"),api<Item[]>(base+"/menu"),api<Order[]>(base+"/orders"),api<Colleague[]>(base+"/colleague-orders"),api<Guest[]>(base+"/guest-requests")]);
+   if(open){setGuests(data[4]);setTables(data[0]);setMenu(data[1]);showOrders(data[2]);setOthers(data[3]);}
   }catch(e){if(open)setMessage(errorText(e));}
   if(open)timer=window.setTimeout(()=>void tick(),4000);
  }void tick();return()=>{open=false;window.clearTimeout(timer);};},[base]);
@@ -69,11 +82,28 @@ function Orders({merchant,subject}:{merchant:Merchant;subject:string}){
  }
  async function action(o:Order,kind:"served"|"bill"|"close-table"){
   if(running.current)return;running.current=true;setBusy(true);
-  try{await api(base+`/orders/${o.orderId}/${kind}`,{method:"POST",idempotencyKey:newKey()});setMessage("Order updated");await refresh();}
+  try{await api(base+`/orders/${o.orderId}/${kind}`,{method:"POST",idempotencyKey:newKey()});if(kind==="close-table")known.current.delete(o.orderId);setMessage("Order updated");await refresh();}
+  catch(e){setMessage(errorText(e));}finally{running.current=false;setBusy(false);}
+ }
+ async function answer(g:Guest,kind:"accept"|"decline"){
+  if(running.current)return;running.current=true;setBusy(true);
+  try{await api(base+`/guest-requests/${g.id}/${kind}`,{method:"POST"});setMessage(`Table ${g.tableNumber}: ${kind==="accept"?"sent to the kitchen":"declined"}.`);await refresh();}
+  catch(e){setMessage(errorText(e));}finally{running.current=false;setBusy(false);}
+ }
+ async function takeOver(o:Colleague){
+  if(running.current||!window.confirm(`Take over table ${o.tableNumber} from ${o.takenBy??"your colleague"}?`))return;
+  running.current=true;setBusy(true);
+  try{await api(base+`/orders/${o.orderId}/take-over`,{method:"POST"});setMessage(`Table ${o.tableNumber} is now yours.`);await refresh();}
   catch(e){setMessage(errorText(e));}finally{running.current=false;setBusy(false);}
  }
  return <>
   <p role="status">{message}</p>
+  {guests.length>0&&<><h2>Guests want to order</h2>{guests.map(g=><section key={g.id} className="card">
+   <strong>Table {g.tableNumber} · {formatMoney(g.totalPesewas)}</strong>
+   <ul>{g.items.map(i=><li key={i.variantId}>{i.quantity} × {i.name}{i.notes&&<> ({i.notes})</>}</li>)}</ul>
+   <button disabled={busy} onClick={()=>void answer(g,"accept")}>Accept and send to kitchen</button>{" "}
+   <button className="secondary" disabled={busy} onClick={()=>void answer(g,"decline")}>Decline</button>
+  </section>)}</>}
   {tables.length===0&&<p className="muted">No tables are assigned to this branch yet. Ask your manager to set up the floor plan.</p>}
   <label>Table<select value={selected} onChange={e=>select(e.target.value)} disabled={busy||!!pending}><option value="">Choose a table</option>
   {tables.filter(x=>x.status==="AVAILABLE"||x.ownedByMe&&orders.some(o=>o.orderId===x.currentOrderId&&o.orderStatus==="PENDING")).map(t=><option key={t.id} value={t.id}>{t.tableNumber}</option>)}</select></label>
@@ -92,5 +122,9 @@ function Orders({merchant,subject}:{merchant:Merchant;subject:string}){
    {o.orderStatus==="PENDING"&&!o.billRequested&&<button disabled={busy} onClick={()=>void action(o,"bill")}>Request bill</button>}
    {o.orderStatus==="PAID"&&o.kitchenStatus==="SERVED"&&<button disabled={busy} onClick={()=>void action(o,"close-table")}>Close paid table</button>}
   </section>)}
+  {others.length>0&&<><h2>Colleagues' tables</h2>{others.map(o=><section key={o.orderId} className="card">
+   <strong>Table {o.tableNumber} · {o.orderNumber}</strong><p>{o.takenBy??"Another waiter"} · {o.kitchenStatus} · {formatMoney(o.totalPesewas)}</p>
+   <button className="secondary" disabled={busy} onClick={()=>void takeOver(o)}>Take over</button>
+  </section>)}</>}
  </>;
 }

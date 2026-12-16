@@ -1,15 +1,11 @@
 package com.elepay.cell;
 
 import com.elepay.common.ApiException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -152,8 +148,8 @@ public class CellMigrationService {
 
     /**
      * Advances a migration job to the exact next state in the linear pipeline.
-     * Locks the job row {@code FOR UPDATE}. On {@code CUTOVER}, atomically updates
-     * {@code merchant_cell_assignment} to {@code targetCellId} and invalidates router cache.
+     * Locks the job row {@code FOR UPDATE}. {@code CUTOVER} is refused until the records are really copied
+     * and compared. Jobs that cut over before that rule can still complete or roll back.
      * On {@code COMPLETED}, stamps {@code completed_at = now()}.
      */
     @Transactional
@@ -166,14 +162,11 @@ public class CellMigrationService {
         }
 
         String nextState = nextStateOf(current.state());
-        String verificationHash = current.verificationHash();
-
-        if (STATE_VERIFYING.equals(nextState) && (verificationHash == null || verificationHash.isBlank())) {
-            verificationHash = computeVerificationHash(current);
-        }
-
         if (STATE_CUTOVER.equals(nextState)) {
-            reassignMerchantAndAffinityGroup(current.merchantId(), current.targetCellId());
+            // Nothing copies or checks the merchant's money records in the other database yet, so switching would
+            // point the merchant at a place without their balance.
+            throw ApiException.conflict("migration_data_unverified",
+                    "This merchant's records have not been copied to and checked in the other database, so it cannot be switched");
         }
 
         if (STATE_COMPLETED.equals(nextState)) {
@@ -191,12 +184,10 @@ public class CellMigrationService {
             db.sql("""
                     UPDATE cell_migration_job
                     SET state = :state,
-                        verification_hash = :verificationHash,
                         updated_at = now()
                     WHERE id = :id
                     """)
                     .param("state", nextState)
-                    .param("verificationHash", verificationHash, Types.VARCHAR)
                     .param("id", migrationId)
                     .update();
         }
@@ -335,16 +326,6 @@ public class CellMigrationService {
                     "invalid_migration_state",
                     "Cannot advance migration from state " + currentState);
         };
-    }
-
-    private static String computeVerificationHash(MigrationJob job) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            String payload = job.id() + ":" + job.merchantId() + ":" + job.sourceCellId() + "->" + job.targetCellId();
-            return HexFormat.of().formatHex(digest.digest(payload.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
     }
 
     private static MigrationJob mapRow(ResultSet rs, int rowNum) throws SQLException {

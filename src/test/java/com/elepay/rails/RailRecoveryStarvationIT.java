@@ -50,16 +50,16 @@ class RailRecoveryStarvationIT extends PostgresTestBase {
             railTransactions.recover(50, false);
 
             assertThat(updatedAt(charge)).as("the charge was polled").isAfter(before);
-            Integer deferred = db.sql("""
-                    SELECT count(*) FROM rail_transaction
-                    WHERE id IN (:ids) AND status = 'created' AND next_check_at > now()""")
-                    .param("ids", held).query(Integer.class).single();
-            Integer stillDue = db.sql("""
-                    SELECT count(*) FROM rail_transaction WHERE id IN (:ids) AND next_check_at <= now()""")
-                    .param("ids", held).query(Integer.class).single();
+            // One query: the background sweep may move a payout between two separate counts.
+            record Counts(int deferred, int stillDue) {}
+            Counts counts = db.sql("""
+                    SELECT count(*) FILTER (WHERE status = 'created' AND next_check_at > now()) AS deferred,
+                           count(*) FILTER (WHERE next_check_at <= now()) AS still_due
+                    FROM rail_transaction WHERE id IN (:ids)""")
+                    .param("ids", held).query(Counts.class).single();
             // Every held payout that was looked at went to the back of the queue; none was sent.
-            assertThat(deferred).isPositive();
-            assertThat(deferred + stillDue).isEqualTo(60);
+            assertThat(counts.deferred()).isPositive();
+            assertThat(counts.deferred() + counts.stillDue()).isEqualTo(60);
             assertThat(db.sql("SELECT count(*) FROM rail_transaction WHERE id IN (:ids) AND status <> 'created'")
                     .param("ids", held).query(Integer.class).single()).isZero();
         } finally {

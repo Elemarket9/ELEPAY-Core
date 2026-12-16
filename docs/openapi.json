@@ -435,6 +435,9 @@
               "type" : "string"
             },
             "type" : "array"
+          },
+          "status" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -1121,6 +1124,22 @@
           },
           "signatureValid" : {
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "Choice" : {
+        "properties" : {
+          "notes" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "variantId" : {
+            "format" : "uuid",
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -3395,6 +3414,17 @@
         },
         "type" : "object"
       },
+      "GuestOrder" : {
+        "properties" : {
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/Choice"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "HedgingTrigger" : {
         "properties" : {
           "currency" : {
@@ -4770,6 +4800,42 @@
         },
         "type" : "object"
       },
+      "Menu" : {
+        "properties" : {
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/MenuItem"
+            },
+            "type" : "array"
+          },
+          "restaurant" : {
+            "type" : "string"
+          },
+          "tableNumber" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "MenuItem" : {
+        "properties" : {
+          "category" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "pricePesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "variantId" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "MerchantCustody" : {
         "properties" : {
           "deploymentMode" : {
@@ -4834,6 +4900,10 @@
           "merchantId" : {
             "format" : "uuid",
             "type" : "string"
+          },
+          "tableTaxBps" : {
+            "format" : "int32",
+            "type" : "integer"
           },
           "updatedAt" : {
             "format" : "date-time",
@@ -7273,6 +7343,29 @@
         },
         "type" : "object"
       },
+      "ReceiptItem" : {
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "number"
+          },
+          "totalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "ReceiptLink" : {
+        "properties" : {
+          "url" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Recipe" : {
         "properties" : {
           "createdAt" : {
@@ -7900,6 +7993,18 @@
           },
           "valid" : {
             "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
+      "RequestStatus" : {
+        "properties" : {
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -8820,6 +8925,47 @@
         },
         "type" : "object"
       },
+      "SharedReceipt" : {
+        "properties" : {
+          "discountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/ReceiptItem"
+            },
+            "type" : "array"
+          },
+          "paidAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "receiptNumber" : {
+            "type" : "string"
+          },
+          "shop" : {
+            "type" : "string"
+          },
+          "subtotalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "taxPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "tipPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "totalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "Shift" : {
         "properties" : {
           "cashDiscrepancyPesewas" : {
@@ -9501,6 +9647,30 @@
           }
         },
         "required" : [ "destinationCurrency", "sourceCurrency" ],
+        "type" : "object"
+      },
+      "TableLink" : {
+        "properties" : {
+          "tableId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "tableNumber" : {
+            "type" : "string"
+          },
+          "url" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TableTaxRequest" : {
+        "properties" : {
+          "taxBps" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
         "type" : "object"
       },
       "TapPoint" : {
@@ -10768,6 +10938,34 @@
         },
         "type" : "object"
       },
+      "WaiterColleagueOrder" : {
+        "properties" : {
+          "kitchenStatus" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderNumber" : {
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "tableNumber" : {
+            "type" : "string"
+          },
+          "takenBy" : {
+            "type" : "string"
+          },
+          "totalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "WaiterLine" : {
         "properties" : {
           "course" : {
@@ -10898,6 +11096,36 @@
           },
           "tableNumber" : {
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Waiting" : {
+        "properties" : {
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "items" : {
+            "items" : {
+              "$ref" : "#/components/schemas/Line"
+            },
+            "type" : "array"
+          },
+          "tableId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "tableNumber" : {
+            "type" : "string"
+          },
+          "totalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -20955,6 +21183,33 @@
         "tags" : [ "pos-controller" ]
       }
     },
+    "/v1/pos/orders/{orderId}/receipt/share" : {
+      "post" : {
+        "operationId" : "shareReceipt",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ReceiptLink"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "shared-receipt-controller" ]
+      }
+    },
     "/v1/pos/orders/{orderId}/register-cash" : {
       "post" : {
         "operationId" : "takeTableCash",
@@ -21673,6 +21928,43 @@
         "tags" : [ "pos-controller" ]
       }
     },
+    "/v1/pos/settings/{merchantId}/table-tax" : {
+      "put" : {
+        "operationId" : "updateTableTax",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TableTaxRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MerchantPosSettings"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
     "/v1/pos/shifts/active/{terminalId}" : {
       "get" : {
         "operationId" : "getActiveShift",
@@ -22331,6 +22623,13 @@
           "schema" : {
             "type" : "string"
           }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "requestBody" : {
           "content" : {
@@ -22367,6 +22666,13 @@
           "in" : "path",
           "name" : "code",
           "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
           "schema" : {
             "type" : "string"
           }
@@ -22424,6 +22730,135 @@
           }
         },
         "tags" : [ "public-checkouts" ]
+      }
+    },
+    "/v1/public/receipts/{token}" : {
+      "get" : {
+        "operationId" : "sharedReceipt",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "token",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SharedReceipt"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "shared-receipt-controller" ]
+      }
+    },
+    "/v1/public/tables/{token}" : {
+      "get" : {
+        "operationId" : "guestMenu",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "token",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Menu"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "public-table-controller" ]
+      }
+    },
+    "/v1/public/tables/{token}/requests" : {
+      "post" : {
+        "operationId" : "guestAsk",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "token",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/GuestOrder"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RequestStatus"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "public-table-controller" ]
+      }
+    },
+    "/v1/public/tables/{token}/requests/{request}" : {
+      "get" : {
+        "operationId" : "guestRequestStatus",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "token",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "request",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RequestStatus"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "public-table-controller" ]
       }
     },
     "/v1/public/tap/{token}" : {
@@ -23731,6 +24166,51 @@
         "tags" : [ "restaurant-table-controller" ]
       }
     },
+    "/v1/restaurant/tables/{tableId}/guest-link" : {
+      "delete" : {
+        "operationId" : "removeGuestLink",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tableId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "restaurant-table-controller" ]
+      },
+      "post" : {
+        "operationId" : "newGuestLink",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "tableId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TableLink"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "restaurant-table-controller" ]
+      }
+    },
     "/v1/restaurant/tables/{tableId}/print-bill" : {
       "post" : {
         "operationId" : "printBill",
@@ -23923,6 +24403,129 @@
                 }
               }
             },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-controller" ]
+      }
+    },
+    "/v1/restaurant/waiter/{merchant}/colleague-orders" : {
+      "get" : {
+        "operationId" : "waiterColleagueOrders",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchant",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/WaiterColleagueOrder"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-controller" ]
+      }
+    },
+    "/v1/restaurant/waiter/{merchant}/guest-requests" : {
+      "get" : {
+        "operationId" : "waiterGuestRequests",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchant",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/Waiting"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-controller" ]
+      }
+    },
+    "/v1/restaurant/waiter/{merchant}/guest-requests/{request}/accept" : {
+      "post" : {
+        "operationId" : "waiterAcceptGuest",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchant",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "request",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/WaiterOrderResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-controller" ]
+      }
+    },
+    "/v1/restaurant/waiter/{merchant}/guest-requests/{request}/decline" : {
+      "post" : {
+        "operationId" : "waiterDeclineGuest",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchant",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "request",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
             "description" : "OK"
           }
         },
@@ -24208,6 +24811,34 @@
           "name" : "Idempotency-Key",
           "required" : true,
           "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-controller" ]
+      }
+    },
+    "/v1/restaurant/waiter/{merchant}/orders/{order}/take-over" : {
+      "post" : {
+        "operationId" : "waiterTakeOver",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchant",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "order",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
             "type" : "string"
           }
         } ],
