@@ -36,8 +36,8 @@ public class FraudModel {
     static final int SETTLED_DAYS = 45;
     private static final int MAX_ROWS = 100_000;
     static final double MIN_AUC = 0.75;
-    /** Alerts are tuned to about one payment in a hundred, so people can look at each one. */
-    private static final double ALERT_SHARE = 0.01;
+    /** Alerts for about one payment in a hundred, so people can look at each one; more where fraud is more common than that. */
+    private static final double MIN_ALERT_SHARE = 0.01, MAX_ALERT_SHARE = 0.05;
 
     /** What the model looks at: behaviour only, never a name, number, place or anything about who someone is. */
     static final List<String> FEATURES = List.of("the amount", "the amount compared with this payer's usual",
@@ -158,9 +158,7 @@ public class FraudModel {
                     + MIN_TEST_FRAUD + " are needed to test the model fairly.");
         }
         var trees = BoostedTrees.fit(xs(learn), ys(learn), xs(check), ys(check));
-        double[] tuning = scores(trees, check);
-        Arrays.sort(tuning);
-        double threshold = Math.max(tuning[(int) Math.floor(tuning.length * (1 - ALERT_SHARE))], 1e-9);
+        double threshold = alertLine(scores(trees, check), ys(check));
 
         double[] scored = scores(trees, test);
         boolean[] truth = ys(test);
@@ -188,6 +186,19 @@ public class FraudModel {
                 .param("threshold", threshold).update();
         audit.record(by, "fraud_model.trained", "fraud_model:" + id, Map.of("verdict", verdict, "auc", auc));
         return models().stream().filter(m -> m.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    /**
+     * The score from which to alert. Taking only the top hundredth when, say, one payment in twenty is fraud would put
+     * the line among the very highest frauds, and the next month's frauds could all fall just under it.
+     */
+    static double alertLine(double[] scores, boolean[] fraud) {
+        double frauds = 0;
+        for (boolean f : fraud) if (f) frauds++;
+        double share = Math.clamp(frauds / fraud.length, MIN_ALERT_SHARE, MAX_ALERT_SHARE);
+        double[] sorted = scores.clone();
+        Arrays.sort(sorted);
+        return Math.max(sorted[sorted.length - Math.max(1, (int) Math.round(sorted.length * share))], 1e-9);
     }
 
     private static boolean isFraud(Example e) { return Boolean.TRUE.equals(e.fraud()); }
