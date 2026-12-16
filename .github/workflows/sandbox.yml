@@ -169,8 +169,14 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Verify the runner's Docker BuildKit
+        run: |
+          docker buildx version
+          docker buildx inspect default --bootstrap
+          if [ "$(docker buildx inspect default --format '{{.Driver}}')" != "docker" ]; then
+            echo "Container packaging requires the GitHub runner's embedded BuildKit." >&2
+            exit 1
+          fi
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -180,7 +186,7 @@ jobs:
         run: |
           # Share only downloaded artifacts, never Maven settings, credentials, or a prebuilt JAR.
           mkdir -p "$HOME/.m2/repository"
-          docker buildx build --load --build-context "maven-repo-seed=$HOME/.m2/repository" \
+          docker buildx build --builder default --load --build-context "maven-repo-seed=$HOME/.m2/repository" \
             -t elepay-core:ci-test .
           docker images elepay-core:ci-test
 
