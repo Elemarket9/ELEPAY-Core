@@ -7,7 +7,7 @@ ELEPAY protects long-lived integrity and secrecy against a future quantum comput
 | Asset | Protection | Status |
 | --- | --- | --- |
 | Audit chain entries | HMAC-SHA-512 under a 256-bit+ key. Symmetric, so already quantum-safe: Grover's algorithm only halves the effective key length. | In production |
-| Audit checkpoints, **new (v2)** | Composite ML-DSA-65 + Ed25519 signature (`HYBRID_MLDSA65_ED25519`), with context `elepay-audit-checkpoint` | In production from V117 |
+| Audit checkpoints, **new (v2)** | Composite ML-DSA-65 + Ed25519 signature (`HYBRID_MLDSA65_ED25519`), with context `elepay-audit-checkpoint` | In production from V121 |
 | Audit checkpoints, existing (v1) | Separate Ed25519 and ML-DSA-65 signatures; both must verify | Still verified, no longer written |
 | Checkpoint key trust (audit finding M4) | Signing keys pinned by fingerprint in `elepay.integrity.trusted-checkpoint-keys`; keys stored in the database are not trusted on their own | Required in production |
 | Balance snapshots, short codes, PINs | HMAC-SHA-512 / keyed HMAC subkeys (symmetric) | In production |
