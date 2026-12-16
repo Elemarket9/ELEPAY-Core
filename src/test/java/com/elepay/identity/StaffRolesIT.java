@@ -15,6 +15,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 /** Each department reaches its own controls over HTTP and is refused everyone else's. */
 class StaffRolesIT extends PostgresTestBase {
@@ -22,6 +25,7 @@ class StaffRolesIT extends PostgresTestBase {
     @Autowired JdbcClient db;
     @Autowired MakerCheckerService makerChecker;
     @Autowired NativeAuthService accounts;
+    @Autowired JwtDecoder jwtDecoder;
 
     private TestApi api;
     private final Map<String, String> tokens = new HashMap<>();
@@ -206,6 +210,9 @@ class StaffRolesIT extends PostgresTestBase {
                 VALUES (:id, :e, :p, 'New Staff', 'x', 'user', 'active')""")
                 .param("id", id).param("e", email).param("p", TestApi.uniquePhone()).update();
         var admin = new Actor("admin-x", java.util.Set.of("ops_admin"), null, java.util.Set.of());
+        // Staff changes need a fresh security-key sign-in; a test token stands in for one here.
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(
+                jwtDecoder.decode(api.token("admin-x", "ops_admin"))));
         assertThat(accounts.updateAccountRolesAndStatus(admin, id, List.of("support_supervisor"), null).roles())
                 .containsExactly("support_supervisor");
         assertThat(accounts.listAccounts(admin, email)).hasSize(1);
@@ -224,6 +231,7 @@ class StaffRolesIT extends PostgresTestBase {
                     .hasMessageContaining("Only the main administrator");
         } finally {
             db.sql("UPDATE auth_account SET roles = 'user' WHERE id IN (:id, :other)").param("id", id).param("other", other).update();
+            SecurityContextHolder.clearContext();
         }
     }
 }

@@ -28,7 +28,10 @@ class ProductionSafetyCheckTest {
                 .withProperty("elepay.public-base-url", "https://pay.platform.example")
                 .withProperty("elepay.security.trusted-proxies", "10.0.0.0/8")
                 .withProperty("server.tomcat.remoteip.internal-proxies", "10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}")
-                .withProperty("elepay.outbound.partner-egress.allowed-hosts", "api.partner.example");
+                .withProperty("elepay.outbound.partner-egress.allowed-hosts", "api.partner.example")
+                .withProperty("elepay.auth.security-key.rp-id", "platform.example")
+                .withProperty("elepay.auth.security-key.origins", "https://console.platform.example")
+                .withProperty("elepay.auth.security-key.required", "true");
     }
 
     @Test

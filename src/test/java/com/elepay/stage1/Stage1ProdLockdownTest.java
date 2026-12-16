@@ -47,6 +47,8 @@ class Stage1ProdLockdownTest {
         secrets.put("ELEPAY_INTEGRITY_MLDSA65_KEY", "configured");
         secrets.put("ELEPAY_POS_DUKPT_BDK", "A1B2C3D4E5F60718293A4B5C6D7E8F90");
         secrets.put("ELEPAY_TRUSTED_PROXIES", "10.0.0.0/8");
+        secrets.put("ELEPAY_SECURITY_KEY_RP_ID", "platform.example");
+        secrets.put("ELEPAY_SECURITY_KEY_ORIGINS", "https://console.platform.example");
         return secrets;
     }
 

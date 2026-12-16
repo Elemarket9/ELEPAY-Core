@@ -608,18 +608,25 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
     public CallerProfile claimMainAdmin(Actor actor) {
         actor.requireUser();
         actor.requireOpsAdmin();
+        if (freshAuth != null) freshAuth.require("claim the main administrator role");
         db.sql("SELECT pg_advisory_xact_lock(hashtext('elepay:main-admin'))").query((rs, i) -> true).single();
         boolean taken = db.sql("""
                 SELECT EXISTS (SELECT 1 FROM auth_account
                 WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*')))""")
                 .query(Boolean.class).single();
         if (taken) throw ApiException.conflict("main_admin_exists", "A main administrator already exists");
-        int updated = db.sql("""
+        List<UUID> claimed = db.sql("""
                 UPDATE auth_account SET roles = roles || ',main_admin', updated_at = now()
                 WHERE lower(email) = lower(:s) AND status = 'active'
-                  AND 'ops_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))""")
-                .param("s", actor.subject()).update();
-        if (updated != 1) throw ApiException.forbidden("Only an active administrator account can claim main_admin");
+                  AND 'ops_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))
+                RETURNING id""")
+                .param("s", actor.subject()).query(UUID.class).list();
+        if (claimed.size() != 1) throw ApiException.forbidden("Only an active administrator account can claim main_admin");
+        if (grants != null) {
+            grants.record(claimed.get(0), Actor.MAIN_ADMIN, "GRANT", "claim", actor.subject(), claimed.get(0),
+                    null, null, null);
+        }
+        if (binding != null) binding.evictAll();
         if (audit != null) {
             audit.record(actor.subject(), "auth.main_admin_claimed", "auth_account:" + actor.subject(), Map.of());
         }
@@ -655,6 +662,7 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
     @Transactional
     public AuthUserView updateAccountRolesAndStatus(Actor actor, UUID accountId, List<String> requestedRoles, String status) {
         actor.requireOpsAdmin();
+        if (freshAuth != null) freshAuth.require("change staff roles or account status");
         AccountRow target = db.sql("""
                 SELECT id, email, phone, full_name, password_hash, roles, failed_login_attempts, locked_until, status
                 FROM auth_account WHERE id = :id FOR UPDATE""")
@@ -690,6 +698,11 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
             }
             transferMain = true;
         }
+        if (transferMain && !parseRoles(target.roles()).contains(Actor.OPS_ADMIN)) {
+            // ops_admin is granted under dual control first; the hand-over itself is the holder's alone.
+            throw ApiException.badRequest("main_admin_needs_admin",
+                    "Hand main_admin only to an existing operations administrator");
+        }
         if (willBeMain && !cleanRoles.contains(Actor.OPS_ADMIN)) {
             cleanRoles = java.util.stream.Stream.concat(cleanRoles.stream(), java.util.stream.Stream.of(Actor.OPS_ADMIN))
                     .distinct().toList();
@@ -717,15 +730,49 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
 
         List<String> beforeRoles = parseRoles(target.roles());
         String beforeStatus = target.status();
+        final List<String> afterRoles = cleanRoles;
+        // Granting a role that can make or check approvals needs a second person (the hand-over of main_admin
+        // to an existing administrator is the holder's own act and is recorded as a transfer).
+        List<String> needsApproval = afterRoles.stream()
+                .filter(r -> !beforeRoles.contains(r) && StaffRoleGrants.needsDualControl(r)
+                        && !Actor.MAIN_ADMIN.equals(r))
+                .toList();
+        UUID actorAccount = grants == null ? null : grants.currentCallerAccount(actor.subject()).orElse(null);
+        String grantKind = "direct";
+        DualControlGate gate = dualControl == null ? null : dualControl.getIfAvailable();
+        if (!needsApproval.isEmpty() && gate != null && gate.enforced()) {
+            if (bootstrapGrantAllowed(actor, actorAccount, accountId)) {
+                grantKind = "bootstrap";
+            } else {
+                Map<String, Object> payload = new java.util.LinkedHashMap<>();
+                payload.put("accountId", accountId.toString());
+                payload.put("email", target.email());
+                payload.put("beforeRoles", beforeRoles);
+                payload.put("beforeStatus", beforeStatus);
+                payload.put("roles", afterRoles);
+                payload.put("status", nextStatus);
+                payload.put("grantedRoles", needsApproval);
+                if (actorAccount != null) payload.put("makerAccountId", actorAccount.toString());
+                gate.hold(DualControlGate.STAFF_ROLE_GRANT, "auth_account", accountId.toString(), payload,
+                        "Grant " + String.join(", ", needsApproval) + " to " + target.email(), actor);
+            }
+        }
 
         if (transferMain) {
             // Hand-over: the current holder loses main_admin in the same transaction (keeps ops_admin).
-            db.sql("""
+            List<UUID> previous = db.sql("""
                     UPDATE auth_account
                     SET roles = array_to_string(array_remove(regexp_split_to_array(trim(roles), '\\s*,\\s*'), 'main_admin'), ','),
                         updated_at = now()
-                    WHERE id <> :id AND 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))""")
-                    .param("id", accountId).update();
+                    WHERE id <> :id AND 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))
+                    RETURNING id""")
+                    .param("id", accountId).query(UUID.class).list();
+            if (grants != null) {
+                for (UUID old : previous) {
+                    grants.record(old, Actor.MAIN_ADMIN, "REVOKE", "transfer", actor.subject(), actorAccount,
+                            null, null, null);
+                }
+            }
             if (sessionService != null) sessionService.revokeAllForUser(null, actor.subject());
         }
 
@@ -733,22 +780,92 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
                 UPDATE auth_account
                 SET roles = :roles, status = :status, updated_at = now()
                 WHERE id = :id""")
-                .param("roles", String.join(",", cleanRoles))
+                .param("roles", String.join(",", afterRoles))
                 .param("status", nextStatus)
                 .param("id", accountId)
                 .update();
+        if (grants != null) {
+            if (transferMain) {
+                grants.record(accountId, Actor.MAIN_ADMIN, "GRANT", "transfer", actor.subject(), actorAccount,
+                        null, null, null);
+            }
+            final boolean handedOver = transferMain;
+            grants.recordChanges(accountId,
+                    beforeRoles.stream().filter(r -> !Actor.MAIN_ADMIN.equals(r) || !handedOver).toList(),
+                    afterRoles.stream().filter(r -> !Actor.MAIN_ADMIN.equals(r) || !handedOver).toList(),
+                    grantKind, actor.subject(), actorAccount, null, null, null);
+        }
+        if (binding != null) binding.evictAll();
+        if ("bootstrap".equals(grantKind) && audit != null) {
+            audit.record(actor.subject(), "auth.staff_role_bootstrap_grant", "auth_account:" + accountId,
+                    Map.of("email", target.email(), "roles", needsApproval));
+        }
 
+        return finishRoleChange(actor.subject(), target, beforeRoles, afterRoles, beforeStatus, nextStatus);
+    }
+
+    /**
+     * Applies a staff role change after a different person approved it in the maker-checker queue. The account
+     * must still be exactly as it was when the change was asked for, and the rules are checked again.
+     */
+    @Transactional
+    public AuthUserView applyApprovedRoleChange(UUID proposalId, Map<String, Object> payload, String makerSubject,
+                                                String checkerSubject, UUID checkerAccount) {
+        UUID accountId = UUID.fromString(String.valueOf(payload.get("accountId")));
+        AccountRow target = findByIdForUpdate(accountId);
+        List<String> expectedRoles = stringList(payload.get("beforeRoles"));
+        String expectedStatus = String.valueOf(payload.get("beforeStatus"));
+        List<String> beforeRoles = parseRoles(target.roles());
+        if (!new java.util.HashSet<>(beforeRoles).equals(new java.util.HashSet<>(expectedRoles))
+                || !target.status().equalsIgnoreCase(expectedStatus)) {
+            throw ApiException.conflict("staff_role_change_stale",
+                    "This account's roles or status changed after the request was made; ask again");
+        }
+        List<String> afterRoles = stringList(payload.get("roles"));
+        String nextStatus = String.valueOf(payload.get("status"));
+        if (afterRoles.isEmpty() || !ALLOWED_ROLES.containsAll(afterRoles)
+                || !java.util.Set.of("pending_verification", "active", "suspended").contains(nextStatus)) {
+            throw ApiException.badRequest("invalid_proposal_payload", "The requested roles or status are not valid");
+        }
+        requireCompatibleRoles(beforeRoles, afterRoles);
+        if (beforeRoles.contains(Actor.MAIN_ADMIN) != afterRoles.contains(Actor.MAIN_ADMIN)) {
+            throw ApiException.forbidden("main_admin is handed on by its holder, not through approval");
+        }
+        if (checkerAccount != null && checkerAccount.equals(accountId)) {
+            throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN, "maker_checker_self_approval",
+                    "You cannot approve a change to your own roles");
+        }
+        UUID makerAccount = parseUuid(payload.get("makerAccountId"));
+        if (beforeRoles.contains(Actor.OPS_ADMIN) != afterRoles.contains(Actor.OPS_ADMIN) && mainAdminExists()
+                && (makerAccount == null || !makerAccount.equals(mainAdminAccount()))) {
+            // Re-checked at approval: the maker must still be the main administrator.
+            throw ApiException.forbidden("Only the main administrator can add or remove an operations administrator");
+        }
+        db.sql("UPDATE auth_account SET roles = :roles, status = :status, updated_at = now() WHERE id = :id")
+                .param("roles", String.join(",", afterRoles)).param("status", nextStatus).param("id", accountId)
+                .update();
+        if (grants != null) {
+            grants.recordChanges(accountId, beforeRoles, afterRoles, "dual_control", makerSubject, makerAccount,
+                    checkerSubject, checkerAccount, proposalId);
+        }
+        if (binding != null) binding.evictAll();
+        return finishRoleChange(makerSubject + " (approved by " + checkerSubject + ")", target, beforeRoles,
+                afterRoles, target.status(), nextStatus);
+    }
+
+    private AuthUserView finishRoleChange(String actorLabel, AccountRow target, List<String> beforeRoles,
+                                          List<String> afterRoles, String beforeStatus, String nextStatus) {
         if (audit != null) {
-            audit.record(actor.subject(), "auth.account_roles_status_updated", "auth_account:" + accountId,
+            audit.record(actorLabel, "auth.account_roles_status_updated", "auth_account:" + target.id(),
                     Map.of("email", target.email(),
                             "beforeRoles", beforeRoles,
-                            "afterRoles", cleanRoles,
+                            "afterRoles", afterRoles,
                             "beforeStatus", beforeStatus,
                             "afterStatus", nextStatus));
         }
 
         boolean statusChanged = !beforeStatus.equalsIgnoreCase(nextStatus);
-        boolean rolesChanged = !beforeRoles.equals(cleanRoles);
+        boolean rolesChanged = !beforeRoles.equals(afterRoles);
         if (sessionService != null && ("suspended".equalsIgnoreCase(nextStatus) || statusChanged || rolesChanged)) {
             sessionService.revokeAllForUser(target.id().toString(), target.email());
         }
@@ -756,7 +873,7 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
         return db.sql("""
                 SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at, status
                 FROM auth_account WHERE id = :id""")
-                .param("id", accountId)
+                .param("id", target.id())
                 .query((rs, i) -> new AuthUserView(
                         rs.getObject("id", UUID.class),
                         rs.getString("full_name"),
@@ -770,8 +887,68 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
                 .single();
     }
 
+    /**
+     * Before anyone else could check a grant, the first administrators are set up directly: when no main
+     * administrator exists yet, or when the main administrator is the only active administrator. Every such grant
+     * is recorded as {@code bootstrap}, audited and still subject to the cooling period.
+     */
+    private boolean bootstrapGrantAllowed(Actor actor, UUID actorAccount, UUID targetAccount) {
+        boolean mainExists = mainAdminExists();
+        if (mainExists && !actor.isMainAdmin()) return false;
+        List<UUID> excluded = actorAccount == null ? List.of(targetAccount) : List.of(targetAccount, actorAccount);
+        Integer otherAdmins = db.sql("""
+                SELECT count(*) FROM auth_account
+                WHERE status = 'active' AND id NOT IN (:excluded)
+                  AND 'ops_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))""")
+                .param("excluded", excluded)
+                .query(Integer.class).single();
+        if (otherAdmins != null && otherAdmins > 0) return false;
+        // Nobody else could approve: the actor must at least be an active administrator account themselves.
+        return actorAccount != null || !mainExists;
+    }
+
+    private boolean mainAdminExists() {
+        return db.sql("""
+                SELECT EXISTS (SELECT 1 FROM auth_account
+                WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*')))""")
+                .query(Boolean.class).single();
+    }
+
+    private UUID mainAdminAccount() {
+        List<UUID> holders = db.sql("""
+                SELECT id FROM auth_account
+                WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*')) LIMIT 2""")
+                .query(UUID.class).list();
+        return holders.size() == 1 ? holders.get(0) : null;
+    }
+
+    private static List<String> stringList(Object raw) {
+        if (raw instanceof java.util.Collection<?> c) {
+            return c.stream().map(String::valueOf).map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
+        }
+        return List.of();
+    }
+
+    private static UUID parseUuid(Object raw) {
+        if (raw == null) return null;
+        try {
+            return UUID.fromString(String.valueOf(raw));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     /** Keeps duties apart: who may hold what together, and who may create another administrator. */
     private void requireSensibleRoles(Actor actor, List<String> before, List<String> after) {
+        requireCompatibleRoles(before, after);
+        // An administrator who could create another one could approve their own requests through it.
+        if (before.contains(Actor.OPS_ADMIN) != after.contains(Actor.OPS_ADMIN) && !actor.isMainAdmin()
+                && mainAdminExists()) {
+            throw ApiException.forbidden("Only the main administrator can add or remove an operations administrator");
+        }
+    }
+
+    private static void requireCompatibleRoles(List<String> before, List<String> after) {
         if (after.contains(Actor.OPS) && !before.contains(Actor.OPS)) {
             throw ApiException.badRequest("invalid_roles",
                     "General Operations mixes every department and is no longer given out; choose a department role");
@@ -779,14 +956,22 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
         if (after.contains(Actor.AUDITOR) && after.stream().anyMatch(r -> !r.equals(Actor.AUDITOR) && !r.equals("user"))) {
             throw ApiException.badRequest("invalid_roles", "An auditor cannot also hold a role whose work they check");
         }
-        // An administrator who could create another one could approve their own requests through it.
-        if (before.contains(Actor.OPS_ADMIN) != after.contains(Actor.OPS_ADMIN) && !actor.isMainAdmin()
-                && db.sql("""
-                        SELECT EXISTS (SELECT 1 FROM auth_account
-                        WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*')))""")
-                        .query(Boolean.class).single()) {
-            throw ApiException.forbidden("Only the main administrator can add or remove an operations administrator");
-        }
+    }
+
+    // ---- staff governance collaborators (setter-injected to keep the constructor stable) -------------------
+
+    private StaffRoleGrants grants;
+    private StaffAccountBinding binding;
+    private FreshStrongAuth freshAuth;
+    private org.springframework.beans.factory.ObjectProvider<DualControlGate> dualControl;
+
+    @Autowired(required = false)
+    void setStaffGovernance(StaffRoleGrants grants, StaffAccountBinding binding, FreshStrongAuth freshAuth,
+                            org.springframework.beans.factory.ObjectProvider<DualControlGate> dualControl) {
+        this.grants = grants;
+        this.binding = binding;
+        this.freshAuth = freshAuth;
+        this.dualControl = dualControl;
     }
 
     private ChallengeResponse createAndDispatchChallenge(

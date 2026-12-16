@@ -51,8 +51,15 @@ public class MakerCheckerService {
             "KYC_TIER_CHANGE",
             "PLATFORM_SETTING_CHANGE",
             "PAYMENT_ROUTE_CHANGE",
-            "FRAUD_MODEL_CHANGE"
+            "FRAUD_MODEL_CHANGE",
+            com.elepay.identity.DualControlGate.STAFF_ROLE_GRANT,
+            com.elepay.identity.DualControlGate.SECURITY_KEY_RESET
     );
+
+    /** Actions whose payload names the account they change; that account's holder can never approve them. */
+    static final Set<String> ACCOUNT_ACTIONS = Set.of(
+            com.elepay.identity.DualControlGate.STAFF_ROLE_GRANT,
+            com.elepay.identity.DualControlGate.SECURITY_KEY_RESET);
 
     private final JdbcClient db;
     private final Audit audit;
@@ -226,6 +233,8 @@ public class MakerCheckerService {
                     "Dual control violation: Maker (" + existing.proposedBy() + ") cannot approve their own proposal");
         }
 
+        refuseGrantConflicts(proposalId, existing, approverSubject, proposerIds, approverIds);
+
         db.sql("""
                 UPDATE maker_checker_proposal
                 SET status = 'APPROVED',
@@ -257,6 +266,47 @@ public class MakerCheckerService {
         }
 
         return getProposal(proposalId);
+    }
+
+    /**
+     * Identity strings are not enough: the two people are resolved to their accounts and checked against the staff
+     * role grant record. Refused when it is the same account, when the checker granted (or approved the grant of)
+     * the maker's current role, when either role is still in its cooling period, or when the checker is the
+     * account the request changes.
+     */
+    private void refuseGrantConflicts(UUID proposalId, Proposal existing, String approverSubject,
+                                      Set<String> proposerIds, Set<String> approverIds) {
+        if (staffGrants == null) return;
+        Set<UUID> makerAccounts = staffGrants.accountsFor(proposerIds);
+        Set<UUID> checkerAccounts = staffGrants.accountsFor(approverIds);
+        Optional<com.elepay.identity.StaffRoleGrants.Conflict> conflict = Optional.empty();
+        if (ACCOUNT_ACTIONS.contains(existing.actionType()) && existing.payload() != null) {
+            String target = String.valueOf(existing.payload().get("accountId"));
+            if (checkerAccounts.stream().anyMatch(a -> a.toString().equalsIgnoreCase(target))
+                    || approverIds.contains(String.valueOf(existing.payload().get("email")).toLowerCase(Locale.ROOT))) {
+                conflict = Optional.of(new com.elepay.identity.StaffRoleGrants.Conflict("maker_checker_self_approval",
+                        "Dual control violation: you cannot approve a change to your own account"));
+            }
+        }
+        if (conflict.isEmpty()) conflict = staffGrants.approvalConflict(makerAccounts, checkerAccounts);
+        if (conflict.isEmpty()) return;
+        var c = conflict.get();
+        runInNewTransaction(() -> {
+            if ("maker_checker_self_approval".equals(c.code())) {
+                recordSelfApprovalAttempt(proposalId, existing, approverSubject);
+            } else if (audit != null) {
+                audit.record(approverSubject, "maker_checker.grant_conflict_blocked", "proposal:" + proposalId,
+                        Map.of("actionType", existing.actionType(), "code", c.code(), "maker", existing.proposedBy()));
+            }
+        });
+        throw new ApiException(HttpStatus.FORBIDDEN, c.code(), c.message());
+    }
+
+    private com.elepay.identity.StaffRoleGrants staffGrants;
+
+    @Autowired(required = false)
+    void setStaffGrants(com.elepay.identity.StaffRoleGrants staffGrants) {
+        this.staffGrants = staffGrants;
     }
 
     private void validateKillSwitchProposal(String actionType, Map<String, Object> payload) {
