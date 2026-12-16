@@ -127,6 +127,12 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
         return wallet(id);
     }
 
+    @GetMapping("/ops/customers/kyc-limits")
+    public List<TransferLimits.TierLimit> walletTierLimits() {
+        Actor.current().requireOps();
+        return limits.effectiveTiers();
+    }
+
     @GetMapping("/wallet")
     public Wallet read() {
         return wallet(customer(Actor.current()));

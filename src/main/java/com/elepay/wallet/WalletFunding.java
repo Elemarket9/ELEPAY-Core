@@ -88,7 +88,7 @@ class WalletFunding {
         this.ops = ops;
     }
 
-    record TopUp(@Positive @Max(1_000_000_00L) long amount, @NotBlank @Pattern(regexp = "momo|card") String method,
+    record TopUp(@Positive @Max(WalletSettings.TOPUP_CEILING) long amount, @NotBlank @Pattern(regexp = "momo|card") String method,
                  @Size(max = 40) String phone, @Size(max = 20) String network) {}
 
     record Operation(UUID id, String reference, String kind, long amount, String status, String counterparty,
@@ -106,7 +106,7 @@ class WalletFunding {
         String msisdn = null;
         if (request.method().equals("momo")) {
             msisdn = References.msisdn(request.phone());
-            if (request.network() == null || !momoNetworks.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+            if (request.network() == null || !momoNetworks.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose a network from " + String.join(", ", new java.util.TreeSet<>(momoNetworks)));
         }
         String phone = msisdn;
         if (ownMsisdnOnly && msisdn != null) {

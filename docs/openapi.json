@@ -9179,6 +9179,27 @@
         },
         "type" : "object"
       },
+      "TierLimit" : {
+        "properties" : {
+          "dailyLimit" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "maxBalance" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "monthlyLimit" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "tier" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "TokenizeRequest" : {
         "properties" : {
           "cardholderName" : {
@@ -16729,6 +16750,27 @@
         "tags" : [ "wallets" ]
       }
     },
+    "/v1/ops/customers/kyc-limits" : {
+      "get" : {
+        "operationId" : "walletTierLimits",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/TierLimit"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "wallets" ]
+      }
+    },
     "/v1/ops/customers/{id}/kyc-tier" : {
       "put" : {
         "operationId" : "changeKycTier",
@@ -18193,6 +18235,27 @@
           }
         },
         "tags" : [ "operations" ]
+      }
+    },
+    "/v1/ops/rails/health" : {
+      "get" : {
+        "operationId" : "monitoredRailHealth",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/RailHealth"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "rail-endpoints" ]
       }
     },
     "/v1/ops/rails/health/{rail}" : {
