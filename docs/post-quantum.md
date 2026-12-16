@@ -26,7 +26,7 @@ New data is protected with the configured suite. Stored data records its own sui
 | `elepay.crypto.signature-suite` | `HYBRID_MLDSA65_ED25519` | `HYBRID_MLDSA65_ED25519`, `MLDSA65`, `ED25519` |
 | `elepay.crypto.kem-suite` | `HYBRID_X25519_MLKEM768` | `HYBRID_X25519_MLKEM768`, `MLKEM768`, `X25519` |
 | `elepay.crypto.tls.named-groups` | `X25519MLKEM768,X25519` | Ordered list. It must contain a hybrid group (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`); drop `X25519` to make PQ key exchange mandatory. |
-| `elepay.crypto.denied-suites` | empty | Suite ids that may no longer be used, not even to verify or open existing data |
+| `elepay.crypto.denied-suites` | empty | Suite ids that may no longer be used, not even to verify or open existing data. Denying `HYBRID_MLDSA65_ED25519` also disables verification of legacy dual-signature (v1) checkpoints. |
 | `elepay.integrity.trusted-checkpoint-keys` | empty | Comma-separated 64-hex fingerprints (recommended) or 16-hex key ids |
 
 To retire a suite:
