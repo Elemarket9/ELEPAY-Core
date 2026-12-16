@@ -24,8 +24,16 @@ public class ElepayFlywayStrategy {
     public enum Mode { MIGRATE, VALIDATE }
 
     @Bean
-    FlywayMigrationStrategy elepayFlywayMigrationStrategy(@Value("${elepay.flyway.mode:migrate}") String mode) {
-        return strategy(parse(mode));
+    FlywayMigrationStrategy elepayFlywayMigrationStrategy(@Value("${elepay.flyway.mode:migrate}") String mode,
+                                                          org.springframework.core.env.Environment environment) {
+        FlywayMigrationStrategy delegate = strategy(parse(mode));
+        return flyway -> {
+            String url = environment.getProperty("spring.flyway.url", "");
+            if (RuntimeMode.isProduction(environment) && !url.isBlank()) {
+                PostgresTlsPolicy.requireVerified(url, null, "Production Flyway");
+            }
+            delegate.migrate(flyway);
+        };
     }
 
     static Mode parse(String raw) {

@@ -207,15 +207,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         }
         requireNoLateSuccessHold(ownerType, owner);
         UUID batchId = UUID.randomUUID();
-        if (riskEngine != null) {
-            String riskActor = "merchant".equalsIgnoreCase(ownerType)
-                    ? "merchant:" + owner
-                    : (actor != null ? actor : ownerType + ":" + owner);
-            riskEngine.admit(new com.elepay.risk.RiskEngineService.AssessmentRequest(
-                    riskActor, batchId.toString(), "PAYOUT", total, Ledger.GHS,
-                    receiverKey(items), null, null, null, null, null, false, false, false, false, false, null), actor,
-                    com.elepay.common.Idempotency.sha256(json.writeValueAsString(items)), makerCheckerApproved);
-        }
+        assessPayout(ownerType, owner, actor, batchId, items, total, makerCheckerApproved);
         db.sql("""
                 INSERT INTO payout_batch (id, reference, owner_type, owner_id, item_count, total, description, created_by)
                 VALUES (:id, :ref, :ot, :o, :n, :t, :d, :by)""")
@@ -235,6 +227,19 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         audit.record(actor, "payout.batch_created", ownerType + ":" + owner, Map.of("batch", batchId.toString(),
                 "items", items.size(), "total", total));
         return batch(batchId);
+    }
+
+    private void assessPayout(String ownerType, UUID owner, String actor, UUID batchId, List<Item> items,
+                              long total, boolean makerCheckerApproved) {
+        if (riskEngine != null) {
+            String riskActor = "merchant".equalsIgnoreCase(ownerType)
+                    ? "merchant:" + owner
+                    : (actor != null ? actor : ownerType + ":" + owner);
+            riskEngine.admit(new com.elepay.risk.RiskEngineService.AssessmentRequest(
+                    riskActor, batchId.toString(), "PAYOUT", total, Ledger.GHS,
+                    receiverKey(items), null, null, null, null, null, false, false, false, false, false, null), actor,
+                    com.elepay.common.Idempotency.sha256(json.writeValueAsString(items)), makerCheckerApproved);
+        }
     }
 
     /** Who is being paid, without storing an account number: the same receiver always gives the same key. */
@@ -354,6 +359,11 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
      */
     @Transactional
     public Batch retry(String ownerType, UUID owner, String reference, String actor) {
+        return retry(ownerType, owner, reference, actor, false);
+    }
+
+    @Transactional
+    public Batch retry(String ownerType, UUID owner, String reference, String actor, boolean makerCheckerApproved) {
         var original = db.sql("""
                 SELECT id, status, amount, destination::text, client_reference, platform, batch_id, owner_type, owner_id
                 FROM payout WHERE reference = :r FOR UPDATE""").param("r", reference)
@@ -383,13 +393,15 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         requireNoLateSuccessHold(ownerType, owner);
         Destination d = json.readValue((String) original[3], Destination.class);
         UUID batchId = UUID.randomUUID();
+        long amount = (long) original[2];
+        Item item = new Item((String) original[4], amount, d, (String) original[5], null);
+        assessPayout(ownerType, owner, actor, batchId, List.of(item), amount, makerCheckerApproved);
         db.sql("""
                 INSERT INTO payout_batch (id, reference, owner_type, owner_id, item_count, total, description, created_by)
                 VALUES (:id, :ref, :ot, :o, 1, :t, :d, :by)""")
                 .param("id", batchId).param("ref", References.next("PB")).param("ot", ownerType).param("o", owner)
                 .param("t", original[2]).param("d", "Retry of " + reference).param("by", actor).update();
-        UUID createdId = createItem(ownerType, owner, batchId, new Item((String) original[4], (long) original[2], d,
-                (String) original[5], null), (UUID) original[0], actor);
+        UUID createdId = createItem(ownerType, owner, batchId, item, (UUID) original[0], actor);
         if (velocityService != null && createdId != null) {
             velocityService.checkAndRecordOutflow(ownerType, owner, (long) original[2], 1, actor);
         }

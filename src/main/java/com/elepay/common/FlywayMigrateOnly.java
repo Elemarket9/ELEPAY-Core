@@ -27,6 +27,11 @@ public final class FlywayMigrateOnly {
         return args != null && Arrays.asList(args).contains(ARGUMENT);
     }
 
+    public static MigrateResult runVerified(Map<String, String> env) {
+        PostgresTlsPolicy.requireVerified(required(env, "ELEPAY_DB_URL"), null, "Production migration");
+        return run(env);
+    }
+
     public static MigrateResult run(Map<String, String> env) {
         return configure(env).load().migrate();
     }
