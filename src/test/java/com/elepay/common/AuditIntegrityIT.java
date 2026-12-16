@@ -30,7 +30,9 @@ class AuditIntegrityIT extends PostgresTestBase {
 
         var cp = api.call("POST", "/v1/ops/audit/checkpoints", ops, null, null);
         assertThat(cp.status()).as(cp.body().toString()).isEqualTo(200);
-        assertThat(cp.body().get("algorithm").asString()).isEqualTo("Ed25519+ML-DSA-65");
+        // New checkpoints are v2: one composite ML-DSA-65 + Ed25519 signature, named by its suite id.
+        assertThat(cp.body().get("algorithm").asString()).isEqualTo("HYBRID_MLDSA65_ED25519");
+        assertThat(cp.body().get("signatureVersion").asInt()).isEqualTo(2);
         var report = api.call("GET", "/v1/ops/audit/verify", ops, null, null).body();
         assertThat(report.get("valid").asBoolean()).as(report.toString()).isTrue();
         assertThat(report.get("checkpoints").get(report.get("checkpoints").size() - 1).get("signatureValid").asBoolean())

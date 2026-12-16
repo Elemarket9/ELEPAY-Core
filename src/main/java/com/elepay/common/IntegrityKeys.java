@@ -2,17 +2,16 @@ package com.elepay.common;
 
 import java.nio.charset.StandardCharsets;
 import java.security.*;
-import java.security.spec.PKCS8EncodedKeySpec;
-import java.security.spec.X509EncodedKeySpec;
 import java.util.*;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
-import org.bouncycastle.jcajce.interfaces.EdDSAPrivateKey;
-import org.bouncycastle.jcajce.interfaces.MLDSAPrivateKey;
+import com.elepay.security.pqc.CryptoSuites;
+import com.elepay.security.pqc.PqcKeys;
 import org.bouncycastle.jcajce.spec.MLDSAParameterSpec;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -27,8 +26,15 @@ import org.springframework.stereotype.Component;
  *   <li><b>Hybrid signatures</b>: every signature is made twice, with Ed25519 and with ML-DSA-65
  *       (FIPS 204, NIST security category 3). A signature verifies only if both do, so it holds unless both
  *       the classical and the post-quantum scheme are broken.</li>
+ *   <li><b>Composite signatures (v2)</b>: new audit checkpoints use
+ *       {@link com.elepay.security.pqc.HybridSignature}, the IETF LAMPS composite ML-DSA-65 + Ed25519
+ *       construction with domain separation and a context string, stored in a self-describing encoding
+ *       (suite id, key id, format version). The suite comes from {@code elepay.crypto.signature-suite};
+ *       verification takes it from the stored signature.</li>
  *   <li><b>Crypto-agility</b>: every stored value names its algorithm and key id; previous MAC keys stay
  *       usable for verification and every signing key's public half is recorded, so keys can rotate.</li>
+ *   <li><b>Parameter sets</b>: signing and verification keys must be exactly Ed25519 and ML-DSA-65; an ML-DSA-44/87
+ *       or Ed448 key is refused when loaded.</li>
  * </ul>
  *
  * <p>In production the keys come from configuration backed by a secrets manager or HSM; development
@@ -50,12 +56,22 @@ public class IntegrityKeys {
     private final KeyPair ed25519;
     private final KeyPair mldsa;
     private final String signingKeyId;
+    private final com.elepay.security.pqc.HybridSignature.KeyPair hybrid;
+    private final CryptoSuites suites;
 
+    public IntegrityKeys(String macKey, String previousMacKeys, String ed25519Key, String mldsaKey,
+                         boolean allowEphemeral) {
+        this(macKey, previousMacKeys, ed25519Key, mldsaKey, allowEphemeral, CryptoSuites.defaults());
+    }
+
+    @Autowired
     public IntegrityKeys(@Value("${elepay.integrity.mac-key:}") String macKey,
                          @Value("${elepay.integrity.previous-mac-keys:}") String previousMacKeys,
                          @Value("${elepay.integrity.ed25519-private-key:}") String ed25519Key,
                          @Value("${elepay.integrity.mldsa65-private-key:}") String mldsaKey,
-                         @Value("${elepay.integrity.allow-ephemeral-signing-keys:false}") boolean allowEphemeral) {
+                         @Value("${elepay.integrity.allow-ephemeral-signing-keys:false}") boolean allowEphemeral,
+                         CryptoSuites suites) {
+        this.suites = suites == null ? CryptoSuites.defaults() : suites;
         byte[] current = macKey(macKey);
         this.macKeyId = keyId(current);
         macKeys.put(macKeyId, current);
@@ -73,10 +89,13 @@ public class IntegrityKeys {
             this.ed25519 = generate("Ed25519", null);
             this.mldsa = generate("ML-DSA", MLDSAParameterSpec.ml_dsa_65);
         } else {
-            this.ed25519 = load("Ed25519", ed25519Key);
-            this.mldsa = load("ML-DSA", mldsaKey);
+            this.ed25519 = load(PqcKeys.Component.ED25519, ed25519Key);
+            this.mldsa = load(PqcKeys.Component.MLDSA65, mldsaKey);
         }
         this.signingKeyId = keyId(concat(ed25519.getPublic().getEncoded(), mldsa.getPublic().getEncoded()));
+        this.hybrid = new com.elepay.security.pqc.HybridSignature.KeyPair(
+                new com.elepay.security.pqc.HybridSignature.PublicKeys(ed25519.getPublic(), mldsa.getPublic()),
+                ed25519.getPrivate(), mldsa.getPrivate());
     }
 
     // ---- keyed integrity (MAC) ---------------------------------------------------------------
@@ -168,7 +187,10 @@ public class IntegrityKeys {
                 b64.encodeToString(signWith("ML-DSA", mldsa.getPrivate(), data)));
     }
 
-    /** Verifies both halves against the given public keys. Both must hold. */
+    /**
+     * Verifies both halves of a v1 signature against the given public keys. Both must hold, and the keys must be
+     * exactly Ed25519 and ML-DSA-65.
+     */
     public static boolean verify(PublicKeys keys, byte[] data, String ed25519Signature, String mldsaSignature) {
         if (keys == null || data == null || ed25519Signature == null || mldsaSignature == null
                 || keys.ed25519() == null || keys.mldsa65() == null) {
@@ -176,13 +198,52 @@ public class IntegrityKeys {
         }
         try {
             Base64.Decoder d = Base64.getDecoder();
-            PublicKey ed = KeyFactory.getInstance("Ed25519", BC).generatePublic(new X509EncodedKeySpec(d.decode(keys.ed25519())));
-            PublicKey ml = KeyFactory.getInstance("ML-DSA", BC).generatePublic(new X509EncodedKeySpec(d.decode(keys.mldsa65())));
-            return verifyWith("Ed25519", ed, data, d.decode(ed25519Signature))
-                    && verifyWith("ML-DSA", ml, data, d.decode(mldsaSignature));
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            com.elepay.security.pqc.HybridSignature.PublicKeys pub = hybridPublicKeys(keys);
+            return verifyWith("Ed25519", pub.ed25519(), data, d.decode(ed25519Signature))
+                    && verifyWith("ML-DSA", pub.mldsa65(), data, d.decode(mldsaSignature));
+        } catch (GeneralSecurityException | RuntimeException e) {
             return false;
         }
+    }
+
+    /** The suite policy new composite signatures follow. */
+    public CryptoSuites suites() { return suites; }
+
+    /**
+     * A v2 composite signature (the configured {@code elepay.crypto.signature-suite}, by default
+     * {@code HYBRID_MLDSA65_ED25519}) over {@code data} under {@code context}, in its self-describing text encoding.
+     */
+    public String signComposite(String context, byte[] data) {
+        var pqc = com.elepay.security.pqc.HybridSignature.context(context);
+        return com.elepay.security.pqc.HybridSignature.sign(suites.signatureSuite(), hybrid, pqc, data).encode();
+    }
+
+    /**
+     * Verifies a v2 composite signature. The suite comes from the signature itself; a suite on
+     * {@code elepay.crypto.denied-suites}, a key id other than these keys', or keys of the wrong parameter sets fail.
+     */
+    public static boolean verifyComposite(CryptoSuites policy, PublicKeys keys, String context, byte[] data,
+                                          String encodedSignature) {
+        try {
+            return com.elepay.security.pqc.HybridSignature.verify(policy, hybridPublicKeys(keys), encodedSignature,
+                    com.elepay.security.pqc.HybridSignature.context(context), data);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Parses recorded public keys, refusing anything but Ed25519 and ML-DSA-65. */
+    public static com.elepay.security.pqc.HybridSignature.PublicKeys hybridPublicKeys(PublicKeys keys) {
+        if (keys == null) throw new PqcKeys.InvalidKeyParameterException("No public keys");
+        return com.elepay.security.pqc.HybridSignature.PublicKeys.parse(keys.ed25519(), keys.mldsa65());
+    }
+
+    /**
+     * Full SHA-256 fingerprint of recorded public keys (Ed25519 then ML-DSA-65), the value operators pin in
+     * {@code elepay.integrity.trusted-checkpoint-keys}. Its first 16 hex digits are the key id.
+     */
+    public static String fingerprint(PublicKeys keys) {
+        return hybridPublicKeys(keys).fingerprint();
     }
 
     /** Records the current public keys so signatures stay verifiable after the keys rotate. */
@@ -227,16 +288,14 @@ public class IntegrityKeys {
         }
     }
 
-    static KeyPair load(String algorithm, String base64Pkcs8) {
+    /** Loads a base64 PKCS#8 private key, refusing any other parameter set (e.g. ML-DSA-44/87 or Ed448). */
+    static KeyPair load(PqcKeys.Component component, String base64Pkcs8) {
         try {
-            PrivateKey priv = KeyFactory.getInstance(algorithm, BC)
-                    .generatePrivate(new PKCS8EncodedKeySpec(Base64.getDecoder().decode(base64Pkcs8.trim())));
-            PublicKey pub = priv instanceof MLDSAPrivateKey ml ? ml.getPublicKey()
-                    : priv instanceof EdDSAPrivateKey ed ? ed.getPublicKey() : null;
-            if (pub == null) throw new IllegalStateException("Cannot derive the " + algorithm + " public key");
-            return new KeyPair(pub, priv);
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
-            throw new IllegalStateException("Invalid " + algorithm + " private key (expected base64 PKCS#8)", e);
+            PrivateKey priv = PqcKeys.privateKey(component, base64Pkcs8);
+            return new KeyPair(PqcKeys.derivePublic(component, priv), priv);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("Invalid " + component + " private key (expected base64 PKCS#8): "
+                    + e.getMessage(), e);
         }
     }
 
@@ -260,8 +319,10 @@ public class IntegrityKeys {
         byte[] mac = new byte[64];
         new SecureRandom().nextBytes(mac);
         System.out.println("ELEPAY_INTEGRITY_MAC_KEY=" + b64.encodeToString(mac));
-        System.out.println("ELEPAY_INTEGRITY_ED25519_KEY=" + b64.encodeToString(generate("Ed25519", null).getPrivate().getEncoded()));
-        System.out.println("ELEPAY_INTEGRITY_MLDSA65_KEY="
-                + b64.encodeToString(generate("ML-DSA", MLDSAParameterSpec.ml_dsa_65).getPrivate().getEncoded()));
+        com.elepay.security.pqc.HybridSignature.KeyPair kp = com.elepay.security.pqc.HybridSignature.KeyPair.generate();
+        System.out.println("ELEPAY_INTEGRITY_ED25519_KEY=" + b64.encodeToString(kp.ed25519().getEncoded()));
+        System.out.println("ELEPAY_INTEGRITY_MLDSA65_KEY=" + b64.encodeToString(kp.mldsa65().getEncoded()));
+        // Public: pin this so checkpoint verification does not trust keys stored in the database.
+        System.out.println("ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS=" + kp.publicKeys().fingerprint());
     }
 }

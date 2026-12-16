@@ -116,4 +116,75 @@ class AuditCheckpointsUnitTest {
         );
         assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), tamperedMldsa)).isFalse();
     }
+
+    private AuditCheckpoints.Checkpoint v2Checkpoint(IntegrityKeys signer, long lastEntryId, String hash, long entries,
+                                                     OffsetDateTime at) {
+        String sig = signer.signComposite(AuditCheckpoints.CHECKPOINT_CONTEXT,
+                AuditCheckpoints.messageV2(lastEntryId, hash, entries, at));
+        return new AuditCheckpoints.Checkpoint(UUID.randomUUID(), lastEntryId, hash, entries, at, signer.signingKeyId(),
+                "HYBRID_MLDSA65_ED25519", null, null, AuditCheckpoints.SIGNATURE_V2, sig);
+    }
+
+    @Test
+    @DisplayName("v2 checkpoints carry one composite signature that binds every field and the checkpoint context")
+    void v2CompositeCheckpointVerification() {
+        OffsetDateTime at = OffsetDateTime.ofInstant(Instant.now().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
+        String hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        var cp = v2Checkpoint(keys, 1500L, hash, 1500L, at);
+        assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), cp)).isTrue();
+
+        assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), new AuditCheckpoints.Checkpoint(cp.id(), 1501L,
+                hash, 1500L, at, cp.keyId(), cp.algorithm(), null, null, 2, cp.signature()))).isFalse();
+        assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), new AuditCheckpoints.Checkpoint(cp.id(), 1500L,
+                hash, 1499L, at, cp.keyId(), cp.algorithm(), null, null, 2, cp.signature()))).isFalse();
+        assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), new AuditCheckpoints.Checkpoint(cp.id(), 1500L,
+                hash, 1500L, at.plusNanos(1000), cp.keyId(), cp.algorithm(), null, null, 2, cp.signature()))).isFalse();
+        // A v2 signature presented as v1, or a v1 message signed in the composite format, does not verify.
+        assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), new AuditCheckpoints.Checkpoint(cp.id(), 1500L,
+                hash, 1500L, at, cp.keyId(), cp.algorithm(), null, null, 1, cp.signature()))).isFalse();
+        String overV1Message = keys.signComposite(AuditCheckpoints.CHECKPOINT_CONTEXT,
+                AuditCheckpoints.message(1500L, hash, 1500L, at));
+        assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), new AuditCheckpoints.Checkpoint(cp.id(), 1500L,
+                hash, 1500L, at, cp.keyId(), cp.algorithm(), null, null, 2, overV1Message))).isFalse();
+        // Signed by another key: fails against ours.
+        var other = new IntegrityKeys(randomKey(64), "", pkcs8("Ed25519", null),
+                pkcs8("ML-DSA", MLDSAParameterSpec.ml_dsa_65), false);
+        assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), v2Checkpoint(other, 1500L, hash, 1500L, at)))
+                .isFalse();
+        // A denied suite no longer verifies.
+        var retired = new com.elepay.security.pqc.CryptoSuites("MLDSA65", null, null, "HYBRID_MLDSA65_ED25519");
+        assertThat(AuditCheckpoints.verifyCheckpoint(retired, keys.publicKeys(), cp)).isFalse();
+    }
+
+    @Test
+    @DisplayName("Checkpoint keys are trusted only when pinned; in production an empty pin set trusts nothing (M4)")
+    void checkpointKeyPinning() {
+        var cps = new AuditCheckpoints(null, keys, null, null, false);
+        var pub = keys.publicKeys();
+        String fingerprint = IntegrityKeys.fingerprint(pub);
+
+        cps.configureTrust(java.util.Set.of(), false, null);
+        assertThat(cps.trusted(pub)).as("development, nothing pinned").isTrue();
+        cps.configureTrust(java.util.Set.of(), true, null);
+        assertThat(cps.trusted(pub)).as("production, nothing pinned").isFalse();
+        cps.configureTrust(AuditCheckpoints.parsePins(fingerprint.toUpperCase()), true, null);
+        assertThat(cps.trusted(pub)).as("pinned by fingerprint").isTrue();
+        cps.configureTrust(AuditCheckpoints.parsePins(" " + keys.signingKeyId() + " ,"), true, null);
+        assertThat(cps.trusted(pub)).as("pinned by key id").isTrue();
+        cps.configureTrust(AuditCheckpoints.parsePins("0000000000000000"), false, null);
+        assertThat(cps.trusted(pub)).as("another key pinned").isFalse();
+
+        // An insider inserts their own keys under the pinned key id: the material no longer hashes to the id.
+        var insider = new IntegrityKeys(randomKey(64), "", pkcs8("Ed25519", null),
+                pkcs8("ML-DSA", MLDSAParameterSpec.ml_dsa_65), false).publicKeys();
+        var forged = new IntegrityKeys.PublicKeys(pub.keyId(), pub.algorithm(), insider.ed25519(), insider.mldsa65());
+        cps.configureTrust(AuditCheckpoints.parsePins(keys.signingKeyId()), true, null);
+        assertThat(cps.trusted(forged)).isFalse();
+        cps.configureTrust(java.util.Set.of(), false, null);
+        assertThat(cps.trusted(forged)).as("even unpinned, a row whose id does not match its keys").isFalse();
+        assertThat(cps.trusted(null)).isFalse();
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> AuditCheckpoints.parsePins("abc"))
+                .isInstanceOf(IllegalStateException.class);
+    }
 }

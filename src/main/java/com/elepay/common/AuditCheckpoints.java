@@ -6,9 +6,13 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import com.elepay.security.pqc.CryptoSuites;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,15 +23,37 @@ import org.springframework.transaction.annotation.Transactional;
  * commits to the last entry id, its hash and the number of entries; anyone holding the published public
  * keys can verify it, and the chain up to it can no longer be rewritten without breaking the signature.
  * Export checkpoints to write-once storage (object lock / WORM) to keep them out of an attacker's reach.
+ *
+ * <p>Signature versions:
+ * <ul>
+ *   <li><b>v1</b> (existing rows): separate Ed25519 and ML-DSA-65 signatures over the v1 message. Still verified.</li>
+ *   <li><b>v2</b> (all new checkpoints): one IETF-composite signature ({@code HybridSignature}) over the v2 message
+ *       with the context string {@value #CHECKPOINT_CONTEXT}, stored self-describing in {@code signature}.</li>
+ * </ul>
+ *
+ * <p>Trust (audit finding M4): the public keys in {@code integrity_key} sit in the same database an insider could
+ * write to, so they are not trusted on their own. {@code elepay.integrity.trusted-checkpoint-keys} pins the signing
+ * keys by fingerprint (64 hex digits, recommended) or key id (16 hex digits); a checkpoint verifies only if its key
+ * is pinned and the stored public keys hash to the pinned value. In production an empty pin set fails verification.
  */
 @Component
 public class AuditCheckpoints {
+    private static final Logger log = LoggerFactory.getLogger(AuditCheckpoints.class);
+    /** Context string bound into every v2 checkpoint signature. */
+    public static final String CHECKPOINT_CONTEXT = "elepay-audit-checkpoint";
+    public static final int SIGNATURE_V1 = 1;
+    public static final int SIGNATURE_V2 = 2;
+    static final String PINS_PROPERTY = "elepay.integrity.trusted-checkpoint-keys";
+
     private final JdbcClient db;
     private final IntegrityKeys keys;
     private final Audit audit;
     private final OpsQueue ops;
     private final boolean scheduled;
     private ScheduledJobLock jobLock;
+    private Set<String> pinnedKeys = Set.of();
+    private boolean requirePinnedKeys;
+    private CryptoSuites suites = CryptoSuites.defaults();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setJobLock(ScheduledJobLock jobLock) {
@@ -50,10 +76,54 @@ public class AuditCheckpoints {
         this.scheduled = scheduled;
     }
 
-    public record Checkpoint(UUID id, long lastEntryId, String lastEntryHash, long entries, OffsetDateTime createdAt,
-                             String keyId, String algorithm, String ed25519Signature, String mldsa65Signature) {}
+    /**
+     * Pins the checkpoint signing keys and decides whether pins are mandatory (always in production). Called by
+     * Spring; code that builds this class directly trusts the recorded keys, as before.
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureTrust(@Value("${" + PINS_PROPERTY + ":}") String trustedKeys, Environment env, CryptoSuites suites) {
+        configureTrust(parsePins(trustedKeys), RuntimeMode.isProduction(env), suites);
+    }
 
-    public record CheckpointCheck(UUID id, long lastEntryId, boolean signatureValid, boolean chainMatches) {}
+    void configureTrust(Set<String> pins, boolean requirePins, CryptoSuites suites) {
+        this.pinnedKeys = Set.copyOf(pins);
+        this.requirePinnedKeys = requirePins;
+        if (suites != null) this.suites = suites;
+    }
+
+    /** Pins are lower-case hex: a 64-digit fingerprint or a 16-digit key id. Anything else is a configuration error. */
+    static Set<String> parsePins(String configured) {
+        Set<String> out = new LinkedHashSet<>();
+        if (configured == null) return out;
+        for (String raw : configured.split(",")) {
+            String pin = raw.trim().toLowerCase(Locale.ROOT);
+            if (pin.isEmpty()) continue;
+            if (!pin.matches("[0-9a-f]{16}|[0-9a-f]{64}")) {
+                throw new IllegalStateException(PINS_PROPERTY + " entries must be a 64-hex fingerprint or a 16-hex "
+                        + "key id (see IntegrityKeys.main): " + raw.trim());
+            }
+            out.add(pin);
+        }
+        return out;
+    }
+
+    public record Checkpoint(UUID id, long lastEntryId, String lastEntryHash, long entries, OffsetDateTime createdAt,
+                             String keyId, String algorithm, String ed25519Signature, String mldsa65Signature,
+                             int signatureVersion, String signature) {
+        /** A v1 checkpoint (separate Ed25519 and ML-DSA-65 signatures). */
+        public Checkpoint(UUID id, long lastEntryId, String lastEntryHash, long entries, OffsetDateTime createdAt,
+                          String keyId, String algorithm, String ed25519Signature, String mldsa65Signature) {
+            this(id, lastEntryId, lastEntryHash, entries, createdAt, keyId, algorithm, ed25519Signature,
+                    mldsa65Signature, SIGNATURE_V1, null);
+        }
+    }
+
+    /**
+     * {@code keyTrusted}: the signing key is pinned (or, outside production with no pins, recorded) and its stored
+     * public keys hash to its id. {@code signatureValid} implies {@code keyTrusted}.
+     */
+    public record CheckpointCheck(UUID id, long lastEntryId, int signatureVersion, boolean keyTrusted,
+                                  boolean signatureValid, boolean chainMatches) {}
 
     public record Report(boolean valid, long entriesVerified, String chainHead, String failure,
                          List<CheckpointCheck> checkpoints) {}
@@ -61,20 +131,83 @@ public class AuditCheckpoints {
     @EventListener(ApplicationReadyEvent.class)
     void registerKeys() {
         keys.register(db);
+        if (pinnedKeys.isEmpty()) {
+            if (requirePinnedKeys) {
+                log.error("{} is empty: audit checkpoint verification will fail until the checkpoint signing key "
+                        + "fingerprint is pinned (printed by IntegrityKeys.main)", PINS_PROPERTY);
+            }
+        } else if (!isPinned(keys.signingKeyId(), IntegrityKeys.fingerprint(keys.publicKeys()))) {
+            log.error("The current integrity signing key {} is not in {}: new checkpoints will not verify",
+                    keys.signingKeyId(), PINS_PROPERTY);
+        }
     }
 
     public static byte[] message(long lastEntryId, String lastEntryHash, long entries, OffsetDateTime createdAt) {
-        return ("elepay-audit-checkpoint:v1\n" + lastEntryId + "\n" + lastEntryHash + "\n" + entries + "\n"
-                + createdAt.toInstant()).getBytes(StandardCharsets.UTF_8);
+        return message("v1", lastEntryId, lastEntryHash, entries, createdAt);
+    }
+
+    /** The message a v2 checkpoint signature covers (signed with context {@value #CHECKPOINT_CONTEXT}). */
+    public static byte[] messageV2(long lastEntryId, String lastEntryHash, long entries, OffsetDateTime createdAt) {
+        return message("v2", lastEntryId, lastEntryHash, entries, createdAt);
+    }
+
+    private static byte[] message(String version, long lastEntryId, String lastEntryHash, long entries,
+                                  OffsetDateTime createdAt) {
+        return ("elepay-audit-checkpoint:" + version + "\n" + lastEntryId + "\n" + lastEntryHash + "\n" + entries
+                + "\n" + createdAt.toInstant()).getBytes(StandardCharsets.UTF_8);
     }
 
     /**
-     * Verifies a checkpoint's hybrid signature against provided public keys without requiring database access.
+     * Verifies a checkpoint's signature (v1 or v2) against provided public keys without requiring database access.
+     * The caller is responsible for having obtained the keys from a trusted source.
      */
     public static boolean verifyCheckpoint(IntegrityKeys.PublicKeys keys, Checkpoint checkpoint) {
-        if (keys == null || checkpoint == null) return false;
-        byte[] msg = message(checkpoint.lastEntryId(), checkpoint.lastEntryHash(), checkpoint.entries(), checkpoint.createdAt());
-        return IntegrityKeys.verify(keys, msg, checkpoint.ed25519Signature(), checkpoint.mldsa65Signature());
+        return verifyCheckpoint(CryptoSuites.defaults(), keys, checkpoint);
+    }
+
+    /** As {@link #verifyCheckpoint(IntegrityKeys.PublicKeys, Checkpoint)} under a suite policy (deny-list). */
+    public static boolean verifyCheckpoint(CryptoSuites policy, IntegrityKeys.PublicKeys keys, Checkpoint checkpoint) {
+        if (keys == null || checkpoint == null || checkpoint.createdAt() == null || checkpoint.lastEntryHash() == null) {
+            return false;
+        }
+        return switch (checkpoint.signatureVersion()) {
+            case SIGNATURE_V1 -> IntegrityKeys.verify(keys,
+                    message(checkpoint.lastEntryId(), checkpoint.lastEntryHash(), checkpoint.entries(),
+                            checkpoint.createdAt()),
+                    checkpoint.ed25519Signature(), checkpoint.mldsa65Signature());
+            case SIGNATURE_V2 -> signedBy(checkpoint.signature(), checkpoint.keyId())
+                    && IntegrityKeys.verifyComposite(policy, keys, CHECKPOINT_CONTEXT,
+                            messageV2(checkpoint.lastEntryId(), checkpoint.lastEntryHash(), checkpoint.entries(),
+                                    checkpoint.createdAt()),
+                            checkpoint.signature());
+            default -> false;
+        };
+    }
+
+    private static boolean signedBy(String encodedSignature, String keyId) {
+        try {
+            return com.elepay.security.pqc.HybridSignature.Signed.decode(encodedSignature).keyId().equals(keyId);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /** Whether recorded public keys are trusted: their stored id matches their material, and they are pinned. */
+    boolean trusted(IntegrityKeys.PublicKeys k) {
+        if (k == null) return false;
+        String fingerprint;
+        try {
+            fingerprint = IntegrityKeys.fingerprint(k);
+        } catch (RuntimeException e) {
+            return false; // wrong parameter sets or unparseable keys
+        }
+        if (!fingerprint.startsWith(k.keyId())) return false; // a row whose id does not belong to its keys
+        if (pinnedKeys.isEmpty()) return !requirePinnedKeys;
+        return isPinned(k.keyId(), fingerprint);
+    }
+
+    private boolean isPinned(String keyId, String fingerprint) {
+        return pinnedKeys.contains(fingerprint) || pinnedKeys.contains(keyId);
     }
 
     /** Signs the current chain head. Returns empty when nothing new has been logged since the last checkpoint. */
@@ -90,16 +223,17 @@ public class AuditCheckpoints {
         long last = db.sql("SELECT coalesce(max(last_entry_id), 0) FROM audit_checkpoint").query(Long.class).single();
         if (last >= head.get().id()) return Optional.empty();
         OffsetDateTime now = OffsetDateTime.ofInstant(Instant.now().truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
-        var sig = keys.sign(message(head.get().id(), head.get().hash(), head.get().count(), now));
+        String signature = keys.signComposite(CHECKPOINT_CONTEXT,
+                messageV2(head.get().id(), head.get().hash(), head.get().count(), now));
         var cp = new Checkpoint(UUID.randomUUID(), head.get().id(), head.get().hash(), head.get().count(), now,
-                sig.keyId(), sig.algorithm(), sig.ed25519(), sig.mldsa65());
+                keys.signingKeyId(), keys.suites().signatureSuite().id(), null, null, SIGNATURE_V2, signature);
         db.sql("""
                 INSERT INTO audit_checkpoint (id, last_entry_id, last_entry_hash, entries, created_at, key_id, algorithm,
-                    ed25519_signature, mldsa65_signature)
-                VALUES (:id, :last, :hash, :n, :at, :key, :alg, :ed, :ml)""")
+                    ed25519_signature, mldsa65_signature, signature_version, signature)
+                VALUES (:id, :last, :hash, :n, :at, :key, :alg, NULL, NULL, :version, :sig)""")
                 .param("id", cp.id()).param("last", cp.lastEntryId()).param("hash", cp.lastEntryHash())
                 .param("n", cp.entries()).param("at", cp.createdAt()).param("key", cp.keyId())
-                .param("alg", cp.algorithm()).param("ed", cp.ed25519Signature()).param("ml", cp.mldsa65Signature())
+                .param("alg", cp.algorithm()).param("version", cp.signatureVersion()).param("sig", cp.signature())
                 .update();
         return Optional.of(cp);
     }
@@ -129,16 +263,35 @@ public class AuditCheckpoints {
         }
     }
 
-    /** Every signing key's public half, oldest first, for auditors. */
+    /**
+     * Every signing key's public half, oldest first, for auditors, with the SHA-256 fingerprint to pin (null if the
+     * recorded keys cannot be parsed as Ed25519 + ML-DSA-65).
+     */
     public List<Map<String, Object>> publicKeyRecords() {
-        return db.sql("""
+        List<Map<String, Object>> rows = db.sql("""
                 SELECT key_id, algorithm, ed25519_public, mldsa65_public, created_at FROM integrity_key
                 ORDER BY created_at""").query().listOfRows();
+        List<Map<String, Object>> out = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> withFingerprint = new LinkedHashMap<>(row);
+            String fingerprint;
+            try {
+                fingerprint = IntegrityKeys.fingerprint(new IntegrityKeys.PublicKeys(String.valueOf(row.get("key_id")),
+                        String.valueOf(row.get("algorithm")), (String) row.get("ed25519_public"),
+                        (String) row.get("mldsa65_public")));
+            } catch (RuntimeException e) {
+                fingerprint = null;
+            }
+            withFingerprint.put("fingerprint", fingerprint);
+            out.add(withFingerprint);
+        }
+        return out;
     }
 
     /**
-     * Verifies the whole chain and every checkpoint's hybrid signature against the recorded public keys. Not
-     * wrapped in one transaction: a detected tampering must produce a report, not roll back the request.
+     * Verifies the whole chain and every checkpoint's hybrid signature against the recorded public keys, trusting
+     * only pinned keys (see the class comment). Not wrapped in one transaction: a detected tampering must produce a
+     * report, not roll back the request.
      */
     public Report verify() {
         Audit.VerificationResult chain;
@@ -153,23 +306,30 @@ public class AuditCheckpoints {
                         rs.getString(4))).list().forEach(k -> publicKeys.put(k.keyId(), k));
         List<Checkpoint> all = db.sql("""
                 SELECT id, last_entry_id, last_entry_hash, entries, created_at, key_id, algorithm, ed25519_signature,
-                       mldsa65_signature FROM audit_checkpoint ORDER BY last_entry_id""")
+                       mldsa65_signature, signature_version, signature FROM audit_checkpoint ORDER BY last_entry_id""")
                 .query((rs, i) -> new Checkpoint(rs.getObject(1, UUID.class), rs.getLong(2), rs.getString(3),
                         rs.getLong(4), rs.getObject(5, OffsetDateTime.class), rs.getString(6), rs.getString(7),
-                        rs.getString(8), rs.getString(9))).list();
+                        rs.getString(8), rs.getString(9), rs.getInt(10), rs.getString(11))).list();
+        if (requirePinnedKeys && pinnedKeys.isEmpty()) {
+            List<CheckpointCheck> untrusted = all.stream()
+                    .map(cp -> new CheckpointCheck(cp.id(), cp.lastEntryId(), cp.signatureVersion(), false, false, false))
+                    .toList();
+            return new Report(false, chain.entriesVerified(), chain.latestHash(), "No trusted checkpoint keys are "
+                    + "pinned (" + PINS_PROPERTY + "); keys stored in the database are not trusted on their own",
+                    untrusted);
+        }
         List<CheckpointCheck> checks = new ArrayList<>();
         boolean ok = true;
         for (Checkpoint cp : all) {
             var k = publicKeys.get(cp.keyId());
-            boolean sig = k != null && IntegrityKeys.verify(k,
-                    message(cp.lastEntryId(), cp.lastEntryHash(), cp.entries(), cp.createdAt()),
-                    cp.ed25519Signature(), cp.mldsa65Signature());
+            boolean trusted = trusted(k);
+            boolean sig = trusted && verifyCheckpoint(suites, k, cp);
             String stored = db.sql("SELECT entry_hash FROM audit_log WHERE id = :id").param("id", cp.lastEntryId())
                     .query(String.class).optional().orElse(null);
             long count = db.sql("SELECT count(*) FROM audit_log WHERE id <= :id").param("id", cp.lastEntryId())
                     .query(Long.class).single();
             boolean matches = cp.lastEntryHash().equals(stored) && count == cp.entries();
-            checks.add(new CheckpointCheck(cp.id(), cp.lastEntryId(), sig, matches));
+            checks.add(new CheckpointCheck(cp.id(), cp.lastEntryId(), cp.signatureVersion(), trusted, sig, matches));
             ok &= sig && matches;
         }
         return new Report(ok, chain.entriesVerified(), chain.latestHash(), ok ? null : "A checkpoint does not verify",
