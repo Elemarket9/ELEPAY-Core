@@ -10,6 +10,7 @@ import {
   isTerminalWaiterSubmitError,
   normalizeStoredDraft,
   normalizeWaiterCourse,
+  tablesNoLongerMine,
 } from "../waiterOrderHelpers";
 
 const baseOrder: WaiterOrder = {
@@ -219,5 +220,11 @@ describe("waiterOrderHelpers", () => {
     expect(isTerminalWaiterSubmitError(408, "timeout")).toBe(false);
     expect(isTerminalWaiterSubmitError(429, "rate_limited")).toBe(false);
     expect(isTerminalWaiterSubmitError(503, "unavailable")).toBe(false);
+  });
+
+  it("names the tables whose order the kitchen cancelled or a colleague took", () => {
+    const known = new Map([["o1", "4"], ["o2", "7"]]);
+    expect(tablesNoLongerMine(known, [{ orderId: "o1" } as WaiterOrder])).toEqual(["7"]);
+    expect(tablesNoLongerMine(new Map(), [{ orderId: "o1" } as WaiterOrder])).toEqual([]);
   });
 });

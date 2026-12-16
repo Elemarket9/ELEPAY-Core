@@ -4,6 +4,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 import { ApiError, ElepayClient, MerchantView, defaultServerUrl, formatMoney, getMobileConfig, newKey, serverUrlProblem } from "@elepay/mobile-core";
 import {
+  ColleagueOrder,
   WAITER_COURSES,
   WaiterCourse,
   WaiterDraft,
@@ -17,6 +18,7 @@ import {
   isOrderModifiableStatus,
   isTerminalWaiterSubmitError,
   normalizeStoredDraft,
+  tablesNoLongerMine,
 } from "./src/waiterOrderHelpers";
 
 type Table = WaiterTable;
@@ -37,6 +39,8 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
   const [tables,setTables] = useState<Table[]>([]);
   const [menu,setMenu] = useState<Menu[]>([]);
   const [orders,setOrders] = useState<Order[]>([]);
+  const [others,setOthers] = useState<ColleagueOrder[]>([]);
+  const known = useRef(new Map<string,string>());
   const [table,setTable] = useState("");
   const [lines,setLines] = useState<Line[]>([]);
   const [notes,setNotes] = useState("");
@@ -67,9 +71,12 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const [t,m,o] = await Promise.all([client.call<Table[]>(prefix+"/tables"),client.call<Menu[]>(prefix+"/menu"),client.call<Order[]>(prefix+"/orders")]);
+        const [t,m,o,c] = await Promise.all([client.call<Table[]>(prefix+"/tables"),client.call<Menu[]>(prefix+"/menu"),client.call<Order[]>(prefix+"/orders"),client.call<ColleagueOrder[]>(prefix+"/colleague-orders")]);
         if (!alive) return;
-        setTables(t); setMenu(m); setOrders(o);
+        setTables(t); setMenu(m); setOrders(o); setOthers(c);
+        const gone = tablesNoLongerMine(known.current, o);
+        known.current = new Map(o.map(x=>[x.orderId,x.tableNumber]));
+        if (gone.length) setNotice("No longer yours: " + gone.map(x=>"Table "+x).join(", ") + ". The kitchen cancelled the order, or it was moved or taken over.");
         const now = new Set(o.filter(x=>x.kitchenStatus==="READY").map(x=>x.orderId));
         const newlyReady = o.filter(x=>now.has(x.orderId)&&!ready.current.has(x.orderId));
         ready.current = now;
@@ -148,9 +155,23 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
     sending.current=true;setBusy(true);setError("");
     try {
       await client.call(prefix+"/orders/"+order.orderId+"/"+kind,{method:"POST",idempotencyKey:newKey()});
+      if(kind==="close-table")known.current.delete(order.orderId);
       setOrders(old=>kind==="close-table"?old.filter(x=>x.orderId!==order.orderId):old.map(x=>x.orderId===order.orderId?{...x,...(kind==="served"?{kitchenStatus:"SERVED"}:{billRequested:true})}:x));
       setNotice(kind==="served"?"Marked served":kind==="bill"?"Bill requested from cashier":"Table closed; ready for cleaning");
     } catch(e){setError(message(e));} finally{sending.current=false;setBusy(false);}
+  }
+  async function takeOver(order:ColleagueOrder) {
+    if(sending.current)return;
+    sending.current=true;setBusy(true);setError("");
+    try {
+      await client.call(prefix+"/orders/"+order.orderId+"/take-over",{method:"POST"});
+      setOthers(old=>old.filter(x=>x.orderId!==order.orderId));
+      setNotice("Table "+order.tableNumber+" is now yours");
+    } catch(e){setError(message(e));} finally{sending.current=false;setBusy(false);}
+  }
+  function confirmTakeOver(order:ColleagueOrder) {
+    Alert.alert("Take over table "+order.tableNumber+"?","It moves from "+(order.takenBy??"your colleague")+" to you.",
+      [{text:"Cancel",style:"cancel"},{text:"Take over",onPress:()=>void takeOver(order)}]);
   }
   const total=lines.reduce((sum,line)=>sum+(menu.find(x=>x.variantId===line.variantId)?.pricePesewas??0)*line.quantity,0);
   return <SafeAreaView style={s.root}>
@@ -195,6 +216,10 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
           {o.kitchenStatus==="READY"&&<Button label="Mark food served" disabled={busy} onPress={()=>void action(o,"served")}/>}
           {o.kitchenStatus==="SERVED"&&o.orderStatus==="PAID"&&<Button label="Close paid table" disabled={busy} onPress={()=>void action(o,"close-table")}/>}
           <Button label={o.billRequested?"Bill requested":"Request bill"} disabled={busy||o.billRequested||o.orderStatus!=="PENDING"} onPress={()=>void action(o,"bill")}/>
+        </View>)}
+        {others.length>0&&<Text style={s.title}>Colleagues' tables</Text>}
+        {others.map(o=><View key={o.orderId} style={s.card}><Text style={s.title}>Table {o.tableNumber} · {o.kitchenStatus}</Text><Text>{o.takenBy??"Another waiter"} · {o.orderNumber} · {formatMoney(o.totalPesewas)}</Text>
+          <Button label="Take over" disabled={busy||!!pending} onPress={()=>confirmTakeOver(o)}/>
         </View>)}
       </>}
     </ScrollView>

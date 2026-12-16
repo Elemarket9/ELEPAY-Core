@@ -598,16 +598,18 @@ public class PosOrderService {
                 FROM pos_order_item
                 WHERE order_id = :id AND NOT voided
                 """).param("id", orderId).query(Long.class).single();
+        long tax = taxFor(order, Math.subtractExact(subtotal, order.discountPesewas()));
         long total = Math.addExact(
-                Math.addExact(Math.subtractExact(subtotal, order.discountPesewas()), order.taxPesewas()),
+                Math.addExact(Math.subtractExact(subtotal, order.discountPesewas()), tax),
                 order.tipPesewas());
 
         db.sql("""
                 UPDATE pos_order
-                SET subtotal_pesewas = :subtotal, total_pesewas = :total
+                SET subtotal_pesewas = :subtotal, tax_pesewas = :tax, total_pesewas = :total
                 WHERE id = :id
                 """)
                 .param("subtotal", subtotal)
+                .param("tax", tax)
                 .param("total", total)
                 .param("id", orderId)
                 .update();
@@ -824,6 +826,39 @@ public class PosOrderService {
                     checkout.cancel(order.merchantId(), order.branchId(), l.checkoutRef(), actor);
                     db.sql("UPDATE pos_checkout_link SET status = 'cancelled' WHERE id = :id").param("id", l.id()).update();
                 });
+    }
+
+    /** The tax once the amount to be taxed changes: worked out again when the order carries a rate, else unchanged. */
+    long taxFor(PosOrder order, long taxable) {
+        Integer bps = db.sql("SELECT tax_bps FROM pos_order WHERE id = :id").param("id", order.id())
+                .query((rs, i) -> java.util.Optional.ofNullable(rs.getObject(1, Integer.class))).single().orElse(null);
+        return bps == null ? order.taxPesewas() : taxAt(taxable, bps);
+    }
+
+    /** Tax on an amount, rounded half-up to the pesewa. */
+    static long taxAt(long taxable, int bps) {
+        if (bps == 0 || taxable <= 0) return 0;
+        return java.math.BigDecimal.valueOf(taxable).multiply(java.math.BigDecimal.valueOf(bps))
+                .divide(java.math.BigDecimal.valueOf(10_000), 0, java.math.RoundingMode.HALF_UP).longValueExact();
+    }
+
+    /** Puts the restaurant's table-service tax rate on a new, unpaid order and returns it with its final total. */
+    @Transactional
+    public PosOrder applyTableTax(UUID orderId) {
+        PosOrder order = lockOrder(orderId);
+        int bps = db.sql("SELECT table_tax_bps FROM pos_merchant_settings WHERE merchant_id = :m")
+                .param("m", order.merchantId()).query(Integer.class).optional().orElse(0);
+        if (bps == 0) return order;
+        if (!"PENDING".equals(order.status()) || order.paidPesewas() > 0) {
+            throw ApiException.conflict("order_not_modifiable", "Tax can only be set on an unpaid order");
+        }
+        long taxable = Math.subtractExact(order.subtotalPesewas(), order.discountPesewas());
+        long tax = taxAt(taxable, bps);
+        db.sql("UPDATE pos_order SET tax_bps = :bps, tax_pesewas = :tax, total_pesewas = :total WHERE id = :id")
+                .param("bps", bps).param("tax", tax)
+                .param("total", Math.addExact(Math.addExact(taxable, tax), order.tipPesewas()))
+                .param("id", orderId).update();
+        return getOrder(orderId).orElseThrow();
     }
 
     @Transactional

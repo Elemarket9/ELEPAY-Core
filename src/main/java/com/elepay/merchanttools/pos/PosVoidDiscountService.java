@@ -42,6 +42,7 @@ public class PosVoidDiscountService {
             UUID merchantId,
             long discountPinThresholdPesewas,
             Integer discountPinThresholdBps,
+            int tableTaxBps,
             OffsetDateTime updatedAt
     ) {}
 
@@ -96,14 +97,14 @@ public class PosVoidDiscountService {
 
     public MerchantPosSettings getSettings(UUID merchantId) {
         return db.sql("""
-                SELECT merchant_id, discount_pin_threshold_pesewas, discount_pin_threshold_bps, updated_at
+                SELECT merchant_id, discount_pin_threshold_pesewas, discount_pin_threshold_bps, table_tax_bps, updated_at
                 FROM pos_merchant_settings
                 WHERE merchant_id = :m
                 """)
                 .param("m", merchantId)
                 .query(MerchantPosSettings.class)
                 .optional()
-                .orElse(new MerchantPosSettings(merchantId, 0L, null, null));
+                .orElse(new MerchantPosSettings(merchantId, 0L, null, 0, null));
     }
 
     @Transactional
@@ -128,6 +129,88 @@ public class PosVoidDiscountService {
                 .param("bps", discountPinThresholdBps)
                 .update();
         return getSettings(merchantId);
+    }
+
+    /** The tax added to orders taken at the table, in hundredths of a percent. Orders already open keep theirs. */
+    @Transactional
+    public MerchantPosSettings setTableTax(UUID merchantId, Integer bps) {
+        if (bps == null || bps < 0 || bps > 5000) {
+            throw ApiException.badRequest("invalid_tax", "Tax must be between 0% and 50%");
+        }
+        db.sql("""
+                INSERT INTO pos_merchant_settings (merchant_id, table_tax_bps, updated_at) VALUES (:m, :bps, now())
+                ON CONFLICT (merchant_id) DO UPDATE SET table_tax_bps = EXCLUDED.table_tax_bps, updated_at = now()
+                """).param("m", merchantId).param("bps", bps).update();
+        return getSettings(merchantId);
+    }
+
+    /**
+     * Takes the dishes of a ticket the kitchen cancelled off an unpaid bill; an emptied order is voided and its
+     * table freed. Refuses when anything is paid or being paid, which needs a person's decision.
+     */
+    @Transactional
+    public void removeCancelledDishes(UUID orderId, UUID ticketId, String reason) {
+        PosOrderService.PosOrder order = lockOrder(orderId);
+        if (!"PENDING".equals(order.status()) || order.paidPesewas() > 0) {
+            throw ApiException.conflict("order_not_modifiable", "Order is already paid or closed");
+        }
+        // A dish cooked at two stations stays on the bill while any part of it is still coming.
+        record Dish(UUID id, String itemName, BigDecimal quantity, long totalPesewas) {}
+        List<Dish> dishes = db.sql("""
+                SELECT i.id, i.item_name, i.quantity, i.total_pesewas FROM pos_order_item i
+                WHERE i.order_id = :o AND NOT i.voided
+                  AND EXISTS (SELECT 1 FROM restaurant_kds_item k WHERE k.order_item_id = i.id AND k.ticket_id = :t)
+                  AND NOT EXISTS (SELECT 1 FROM restaurant_kds_item k
+                                  WHERE k.order_item_id = i.id AND k.item_status <> 'CANCELLED')
+                FOR UPDATE
+                """).param("o", orderId).param("t", ticketId).query(Dish.class).list();
+        long left = db.sql("SELECT count(*) FROM pos_order_item WHERE order_id = :o AND NOT voided")
+                .param("o", orderId).query(Long.class).single() - dishes.size();
+        boolean liveTickets = db.sql("SELECT count(*) FROM restaurant_kds_ticket WHERE order_id = :o AND status <> 'CANCELLED'")
+                .param("o", orderId).query(Long.class).single() > 0;
+        boolean linked = db.sql("SELECT count(*) FROM restaurant_kds_item WHERE ticket_id = :t AND order_item_id IS NOT NULL")
+                .param("t", ticketId).query(Long.class).single() > 0;
+        if (linked ? left == 0 : !liveTickets) {
+            orderService.voidOrder(orderId, "kitchen");
+            db.sql("""
+                    UPDATE restaurant_table SET status = 'AVAILABLE', current_order_id = NULL
+                    WHERE merchant_id = :m AND current_order_id = :o
+                    """).param("m", order.merchantId()).param("o", orderId).update();
+            logKitchenVoid(order, null, null, null, order.totalPesewas(), reason);
+            return;
+        }
+        if (dishes.isEmpty()) {
+            if (linked) return;
+            throw ApiException.conflict("dishes_unknown", "This ticket does not say which dishes on the bill it was for");
+        }
+        invalidateOrRejectSplits(orderId);
+        for (Dish d : dishes) {
+            db.sql("UPDATE pos_order_item SET voided = true, voided_at = now() WHERE id = :id").param("id", d.id()).update();
+            logKitchenVoid(order, d.id(), d.itemName(), d.quantity(), d.totalPesewas(), reason);
+        }
+        long subtotal = db.sql("SELECT COALESCE(SUM(total_pesewas), 0) FROM pos_order_item WHERE order_id = :o AND NOT voided")
+                .param("o", orderId).query(Long.class).single();
+        long discount = Math.min(order.discountPesewas(), subtotal);
+        long taxable = Math.subtractExact(subtotal, discount);
+        long tax = orderService.taxFor(order, taxable);
+        db.sql("""
+                UPDATE pos_order SET subtotal_pesewas = :subtotal, discount_pesewas = :discount, tax_pesewas = :tax,
+                       total_pesewas = :total
+                WHERE id = :o
+                """).param("subtotal", subtotal).param("discount", discount).param("tax", tax)
+                .param("total", Math.addExact(Math.addExact(taxable, tax), order.tipPesewas()))
+                .param("o", orderId).update();
+    }
+
+    private void logKitchenVoid(PosOrderService.PosOrder order, UUID itemId, String name, BigDecimal quantity,
+                                long amount, String reason) {
+        db.sql("""
+                INSERT INTO pos_void_log (id, merchant_id, branch_id, order_id, order_item_id, void_scope, item_name,
+                    quantity, amount_pesewas, was_fired, reason, voided_by, created_at)
+                VALUES (:id, :m, :b, :o, :item, :scope, :name, :qty, :amount, true, :reason, 'kitchen', now())
+                """).param("id", UUID.randomUUID()).param("m", order.merchantId()).param("b", order.branchId())
+                .param("o", order.id()).param("item", itemId).param("scope", itemId == null ? "ORDER" : "ITEM")
+                .param("name", name).param("qty", quantity).param("amount", amount).param("reason", reason).update();
     }
 
     private PosOrderService.PosOrder lockOrder(UUID orderId) {
@@ -222,8 +305,9 @@ public class PosVoidDiscountService {
                 .query(Long.class)
                 .single();
         long effectiveDiscount = Math.min(order.discountPesewas(), newSubtotal);
+        long newTax = orderService.taxFor(order, Math.subtractExact(newSubtotal, effectiveDiscount));
         long newTotal = Math.addExact(
-                Math.addExact(Math.subtractExact(newSubtotal, effectiveDiscount), order.taxPesewas()),
+                Math.addExact(Math.subtractExact(newSubtotal, effectiveDiscount), newTax),
                 order.tipPesewas());
 
         if (order.paidPesewas() > newTotal) {
@@ -241,9 +325,10 @@ public class PosVoidDiscountService {
 
         db.sql("""
                 UPDATE pos_order
-                SET subtotal_pesewas = :subtotal, discount_pesewas = :discount, total_pesewas = :total
+                SET subtotal_pesewas = :subtotal, discount_pesewas = :discount, tax_pesewas = :tax, total_pesewas = :total
                 WHERE id = :orderId
                 """)
+                .param("tax", newTax)
                 .param("subtotal", newSubtotal)
                 .param("discount", effectiveDiscount)
                 .param("total", newTotal)
@@ -532,8 +617,9 @@ public class PosVoidDiscountService {
             if (order.discountPesewas() > newSubtotal) {
                 throw ApiException.conflict("discount_exceeds_subtotal", "Order discount exceeds updated subtotal");
             }
+            long newTax = orderService.taxFor(order, Math.subtractExact(newSubtotal, order.discountPesewas()));
             long newOrderTotal = Math.addExact(
-                    Math.addExact(Math.subtractExact(newSubtotal, order.discountPesewas()), order.taxPesewas()),
+                    Math.addExact(Math.subtractExact(newSubtotal, order.discountPesewas()), newTax),
                     order.tipPesewas());
             if (newOrderTotal < order.paidPesewas()) {
                 throw ApiException.conflict("discount_below_paid_amount",
@@ -553,9 +639,10 @@ public class PosVoidDiscountService {
 
             db.sql("""
                     UPDATE pos_order
-                    SET subtotal_pesewas = :subtotal, total_pesewas = :total
+                    SET subtotal_pesewas = :subtotal, tax_pesewas = :tax, total_pesewas = :total
                     WHERE id = :orderId
                     """)
+                    .param("tax", newTax)
                     .param("subtotal", newSubtotal)
                     .param("total", newOrderTotal)
                     .param("orderId", orderId)
@@ -569,8 +656,9 @@ public class PosVoidDiscountService {
                     || (managerPin != null && !managerPin.isBlank())) {
                 manager = cashierService.verifyManagerPin(order.merchantId(), managerBadgeNumber, managerPin);
             }
+            long newTax = orderService.taxFor(order, Math.subtractExact(order.subtotalPesewas(), newOrderDiscount));
             long newOrderTotal = Math.addExact(
-                    Math.addExact(Math.subtractExact(order.subtotalPesewas(), newOrderDiscount), order.taxPesewas()),
+                    Math.addExact(Math.subtractExact(order.subtotalPesewas(), newOrderDiscount), newTax),
                     order.tipPesewas());
             if (newOrderTotal < order.paidPesewas()) {
                 throw ApiException.conflict("discount_below_paid_amount",
@@ -580,9 +668,10 @@ public class PosVoidDiscountService {
 
             db.sql("""
                     UPDATE pos_order
-                    SET discount_pesewas = :discount, total_pesewas = :total
+                    SET discount_pesewas = :discount, tax_pesewas = :tax, total_pesewas = :total
                     WHERE id = :orderId
                     """)
+                    .param("tax", newTax)
                     .param("discount", newOrderDiscount)
                     .param("total", newOrderTotal)
                     .param("orderId", orderId)

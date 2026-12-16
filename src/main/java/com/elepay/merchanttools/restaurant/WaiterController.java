@@ -31,11 +31,13 @@ public class WaiterController {
     private final RestaurantTableService tableService;
     private final Idempotency idempotency;
     private final NativeAuthService nativeAuth;
+    private final com.elepay.common.Audit audit;
 
     public WaiterController(JdbcClient db, MerchantAccess merchants, MerchantToolAccess access,
             ProductCatalogService catalog, PosOrderService orders, KdsService kitchen,
             RestaurantTableService tableService, Idempotency idempotency,
-            NativeAuthService nativeAuth) {
+            NativeAuthService nativeAuth, com.elepay.common.Audit audit) {
+        this.audit = audit;
         this.db = db; this.merchants = merchants; this.access = access; this.catalog = catalog;
         this.orders = orders; this.kitchen = kitchen; this.tableService = tableService;
         this.idempotency = idempotency; this.nativeAuth = nativeAuth;
@@ -182,6 +184,7 @@ public class WaiterController {
             throw ApiException.conflict("table_in_use", "Table is not available");
         var items = resolveWaiterItems(merchant, req.items());
         var order = orders.createOrder(merchant, caller.branchId(), null, null, null, items, 0, 0, 0, "DINE_IN");
+        order = orders.applyTableTax(order.id());
         String serverName = resolveServerName(caller);
         var ticket = orders.fireUnfiredItemsToKds(order.id(), table.id(), serverName, req.notes())
                 .orElseThrow(() -> ApiException.conflict("kds_ticket_failed", "Failed to create KDS ticket"));
@@ -239,6 +242,47 @@ public class WaiterController {
                   AND t.current_order_id = o.id ORDER BY o.created_at DESC
                 """).param("m", merchant).param("s", caller.actor().subject()).param("b", caller.branchId())
                 .query(WaiterOrderView.class).list();
+    }
+
+    /** An open order at the branch that another waiter took. */
+    public record WaiterColleagueOrder(UUID orderId, String tableNumber, String orderNumber, String takenBy,
+                                       String orderStatus, String kitchenStatus, long totalPesewas) {}
+
+    @GetMapping("/{merchant}/colleague-orders")
+    public List<WaiterColleagueOrder> waiterColleagueOrders(@PathVariable UUID merchant) {
+        var caller = waiter(merchant);
+        return db.sql("""
+                SELECT o.id AS order_id, t.table_number, o.order_number, k.server_name AS taken_by,
+                    o.status AS order_status, k.status AS kitchen_status, o.total_pesewas
+                FROM restaurant_waiter_order w JOIN pos_order o ON o.id = w.order_id
+                JOIN restaurant_table t ON t.id = w.table_id JOIN restaurant_kds_ticket k ON k.id = w.ticket_id
+                WHERE w.merchant_id = :m AND w.waiter_subject <> :s AND o.branch_id = :b
+                  AND t.current_order_id = o.id ORDER BY t.table_number
+                """).param("m", merchant).param("s", caller.actor().subject()).param("b", caller.branchId())
+                .query(WaiterColleagueOrder.class).list();
+    }
+
+    /** Shift change or cover: the order moves to the caller, and the kitchen calls them when food is ready. */
+    @PostMapping("/{merchant}/orders/{order}/take-over")
+    @Transactional
+    public void waiterTakeOver(@PathVariable UUID merchant, @PathVariable UUID order) {
+        var caller = waiter(merchant);
+        String me = caller.actor().subject();
+        String from = db.sql("""
+                SELECT w.waiter_subject FROM restaurant_waiter_order w JOIN pos_order o ON o.id = w.order_id
+                JOIN restaurant_table t ON t.id = w.table_id
+                WHERE w.order_id = :o AND w.merchant_id = :m AND o.branch_id = :b AND t.current_order_id = o.id
+                FOR UPDATE OF w
+                """).param("o", order).param("m", merchant).param("b", caller.branchId())
+                .query(String.class).optional().orElseThrow(() -> ApiException.notFound("Order not found"));
+        if (from.equals(me)) return;
+        db.sql("UPDATE restaurant_waiter_order SET waiter_subject = :s WHERE order_id = :o")
+                .param("s", me).param("o", order).update();
+        db.sql("""
+                UPDATE restaurant_kds_ticket SET server_name = :name
+                WHERE order_id = :o AND merchant_id = :m AND status IN ('NEW', 'PREPARING', 'READY')
+                """).param("name", resolveServerName(caller)).param("o", order).param("m", merchant).update();
+        audit.record(me, "restaurant.order_taken_over", "pos_order:" + order, Map.of("from", from));
     }
 
     private UUID ownedTicket(UUID merchant, MerchantAccess.Access caller, UUID order) {
