@@ -17010,6 +17010,24 @@
         "tags" : [ "integrity-api" ]
       }
     },
+    "/v1/ops/audit/checkpoints/latest" : {
+      "get" : {
+        "operationId" : "latestCheckpoint",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Checkpoint"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "integrity-api" ]
+      }
+    },
     "/v1/ops/audit/verify" : {
       "get" : {
         "operationId" : "verify_1",
