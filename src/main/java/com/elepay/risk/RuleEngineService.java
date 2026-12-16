@@ -100,7 +100,7 @@ public class RuleEngineService {
             SimSwapService.SimSwapEvaluation simResult,
             AccountTakeoverService.AtoAssessment atoResult,
             BehavioralBiometricsService.BiometricAssessment biometricResult,
-            GradientBoostedFraudModel.PredictionResult mlResult
+            String target
     ) {}
 
     public record RuleHit(
@@ -275,16 +275,6 @@ public class RuleEngineService {
             worstDecision = elevate(worstDecision, RiskDecision.REJECT);
         }
 
-        // The fraud model is recorded for comparison only. It adds no score and cannot change the decision: its weights
-        // were written by hand, not learned from real payments, so it must never stop anyone's money.
-        boolean mlHighFraud = context.mlResult() != null && context.mlResult().fraudProbability() >= 0.70;
-        treeTrace.add(new DecisionTreeNode(
-                "Observe_ML_Fraud_Model",
-                "mlResult.fraudProbability >= 0.70",
-                mlHighFraud,
-                "Recorded only; never affects the decision"
-        ));
-
         int finalScore = Math.min(100, Math.max(0, totalScore));
 
         // Aggregate decision: score gates
@@ -310,10 +300,10 @@ public class RuleEngineService {
         db.sql("""
             INSERT INTO risk_evaluations (
                 id, actor_id, reference_id, action_type, amount_minor_units,
-                risk_score, decision, rule_version, triggered_rules_json, explanation_json, created_at
+                risk_score, decision, rule_version, triggered_rules_json, explanation_json, created_at, target
             ) VALUES (
                 :id, :actorId, :refId, :actionType, :amount,
-                :score, :decision, :version, :hits, :trace, :now
+                :score, :decision, :version, :hits, :trace, :now, :target
             )
         """)
                 .param("id", evalId)
@@ -327,6 +317,7 @@ public class RuleEngineService {
                 .param("hits", jsonHits)
                 .param("trace", jsonTrace)
                 .param("now", now)
+                .param("target", context.target())
                 .update();
 
         return new RiskEvaluationResult(
@@ -345,15 +336,15 @@ public class RuleEngineService {
     void saveStopped(RiskEvaluationResult r, RiskEngineService.AssessmentRequest q, String reason) {
         db.sql("""
                 INSERT INTO risk_evaluations (id, actor_id, reference_id, action_type, amount_minor_units, risk_score, decision,
-                    rule_version, triggered_rules_json, explanation_json, created_at, stopped, reason)
-                VALUES (:id, :actor, :ref, :action, :amount, :score, :decision, :version, :hits, :trace, :at, true, :reason)
+                    rule_version, triggered_rules_json, explanation_json, created_at, stopped, reason, target)
+                VALUES (:id, :actor, :ref, :action, :amount, :score, :decision, :version, :hits, :trace, :at, true, :reason, :target)
                 ON CONFLICT (id) DO UPDATE SET stopped = true, reason = EXCLUDED.reason""")
                 .param("id", r.evaluationId()).param("actor", r.actorId()).param("ref", q.referenceId())
                 .param("action", q.actionType()).param("amount", q.amountMinorUnits()).param("score", r.overallRiskScore())
                 .param("decision", r.decision().name()).param("version", r.engineVersion())
                 .param("hits", objectMapper.writeValueAsString(r.triggeredRules()))
                 .param("trace", objectMapper.writeValueAsString(r.decisionTreeTrace()))
-                .param("at", r.evaluatedAt()).param("reason", reason).update();
+                .param("at", r.evaluatedAt()).param("reason", reason).param("target", q.targetRecipient()).update();
     }
 
     void noteExtraCheck(UUID evaluation, String how) {

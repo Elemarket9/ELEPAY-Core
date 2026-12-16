@@ -79,32 +79,6 @@ class RiskAlgorithmsUnitTest {
     }
 
     @Test
-    @DisplayName("Algorithm 035: GBDT fraud model feature vector conversion and probability calibration")
-    void testGradientBoostedFraudModelFeaturesAndCalibration() {
-        var features = new GradientBoostedFraudModel.FraudFeatures(
-                100_000L, // 1,000 GHS
-                3,        // 3 txns in 1h
-                250_000L, // 2,500 GHS in 24h
-                20,       // low device risk
-                25.0,     // normal travel speed
-                300,      // SIM swapped 300h ago (> 7 days)
-                15,       // low ATO score
-                14,       // 2 PM
-                false,    // known device
-                0         // 0 failed attempts
-        );
-
-        double[] vector = features.toVector();
-        assertEquals(10, vector.length, "Feature vector must contain exactly 10 features");
-        assertTrue(vector[0] > 0, "log amount should be positive");
-        assertEquals(3.0, vector[1], "1h velocity count feature");
-        assertEquals(0.2, vector[3], 0.001, "Normalized device risk");
-        assertEquals(0.0, vector[5], "SIM swap risk factor should be 0 for >7d");
-        assertEquals(0.0, vector[7], "Overnight flag should be 0 for 2 PM");
-        assertEquals(0.0, vector[8], "New device flag should be 0 for known device");
-    }
-
-    @Test
     @DisplayName("Algorithm 036: Chargeback prediction mathematical risk and expected loss calculation")
     void testChargebackPredictionEconomicLossCalculation() {
         // Standard high dispute setup

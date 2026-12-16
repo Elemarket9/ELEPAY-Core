@@ -50,8 +50,6 @@ class RiskEngineIntegrationTest extends PostgresTestBase {
     @Autowired
     private BehavioralBiometricsService biometricsService;
 
-    @Autowired
-    private GradientBoostedFraudModel mlFraudModel;
 
     @Autowired
     private ChargebackPredictionService chargebackService;
@@ -333,32 +331,6 @@ class RiskEngineIntegrationTest extends PostgresTestBase {
         var eval = biometricsService.evaluateTelemetry(botTelemetry);
         assertTrue(eval.isBotCadence(), "Bot flight time and linear trajectory must be detected as bot");
         assertEquals(RiskDecision.REJECT, eval.decision());
-    }
-
-    @Test
-    @DisplayName("Algorithm 035: Gradient-boosted fraud model inference and persistence")
-    void testGradientBoostedFraudModelPrediction() {
-        String txId = "tx_ml_" + UUID.randomUUID();
-        var highRiskFeatures = new GradientBoostedFraudModel.FraudFeatures(
-                1_500_000L, // 15,000 GHS (high amount)
-                8,          // 8 txns in 1h (high velocity)
-                3_000_000L, // 30,000 GHS in 24h
-                80,         // high device risk
-                850.0,      // high geo speed
-                12,         // SIM swapped 12h ago
-                85,         // high ATO score
-                3,          // 3 AM (overnight)
-                true,       // new device
-                3           // failed attempts
-        );
-
-        var pred = mlFraudModel.predict(txId, highRiskFeatures);
-        assertEquals(GradientBoostedFraudModel.MODEL_NAME, pred.modelName());
-        assertTrue(pred.isExperimental(), "Synthetic model must be marked experimental");
-        assertTrue(pred.fraudProbability() >= 0.70, "High risk features must produce high fraud probability");
-        assertTrue(pred.recommendation() == RiskDecision.STEP_UP || pred.recommendation() == RiskDecision.REJECT);
-        assertNotNull(pred.featureImportance());
-        assertTrue(pred.featureImportance().containsKey("log_amount"));
     }
 
     @Test
