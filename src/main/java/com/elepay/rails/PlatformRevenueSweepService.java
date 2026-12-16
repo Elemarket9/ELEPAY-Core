@@ -692,6 +692,59 @@ public class PlatformRevenueSweepService {
         }
     }
 
+    /**
+     * The rail paid a sweep it had first reported as failed, after the failure returned the amount to earned revenue.
+     * Left there, a later sweep would pay the same revenue out a second time from the trust account. The amount is
+     * taken out of earned revenue to the rail's clearing account, as a timely success would have done; any part that
+     * revenue no longer covers (it was swept again meanwhile) is recorded against
+     * {@link Ledger#LATE_RAIL_SUCCESS_RECEIVABLE}. Keyed on the rail transaction, so a replay posts nothing more.
+     */
+    @EventListener
+    @Transactional
+    void onLateSucceeded(RailEvents.LateSucceeded event) {
+        if (!"revenue_sweep".equals(event.purpose())) return;
+        var sweepOpt = lockSweep(event.purposeId());
+        if (sweepOpt.isEmpty()) return;
+        var s = sweepOpt.get();
+        String scope = "revenue-sweep-late-success";
+        String key = event.railTxId().toString();
+        if (ledger.findTransactionByIdempotency(scope, key).isPresent()) return;
+        if (!"failed".equals(s.status()) || !event.railTxId().equals(s.railTx())) {
+            ops.raise("revenue_sweep_late_success_unexpected", "high", "revenue_sweep:" + s.reference(), Map.of(
+                    "status", s.status(), "railTx", key, "amount", s.amountPesewas(),
+                    "note", "The rail reported a failed sweep paid, but this sweep was not released by it; nothing"
+                            + " was moved. Check the sweep and the rail statement."));
+            return;
+        }
+        long amount = s.amountPesewas();
+        long covered = Math.min(amount, Math.max(0L, ledger.lockStripedBalance(Ledger.REVENUE)));
+        long shortfall = amount - covered;
+        List<Leg> legs = new ArrayList<>();
+        if (covered > 0) legs.addAll(ledger.debitAcrossStripes(Ledger.REVENUE, covered));
+        if (shortfall > 0) {
+            ledger.openSystem(Ledger.LATE_RAIL_SUCCESS_RECEIVABLE, "suspense", Ledger.GHS, true);
+            legs.add(Leg.debit(Ledger.LATE_RAIL_SUCCESS_RECEIVABLE, shortfall));
+        }
+        String clearing = ledger.openStripedSystem(Ledger.clearing(event.rail()), "clearing", Ledger.GHS, true, s.id());
+        legs.add(Leg.credit(clearing, amount));
+        var posted = ledger.post(Ledger.Posting.of(scope, key, "revenue_sweep_late_success", legs)
+                .describedAs(s.reference() + " paid by the rail after it failed")
+                .relatedTo(s.completionTx()));
+        db.sql("UPDATE platform_revenue_sweep SET failure_reason = :r WHERE id = :id")
+                .param("r", "The rail reported this sweep paid after it had failed; recorded as paid from revenue")
+                .param("id", s.id()).update();
+        if (audit != null) {
+            audit.record("system:late-rail-success", "revenue_sweep.late_success", "revenue_sweep:" + s.reference(),
+                    Map.of("amount", amount, "shortfall", shortfall));
+        }
+        ops.raise("revenue_sweep_paid_late", "high", "revenue_sweep:" + s.reference(), Map.of(
+                "amount", amount, "railTx", key, "shortfall", shortfall, "journalTx", posted.transactionId().toString(),
+                "note", "Paid by the rail after it was reported failed; the amount was taken out of earned revenue"
+                        + (shortfall > 0 ? " (short by " + shortfall + ", recorded against "
+                        + Ledger.LATE_RAIL_SUCCESS_RECEIVABLE + ": the operating account was paid twice)" : "")
+                        + ". Do not sweep it again."));
+    }
+
     @EventListener
     @Transactional
     void onReturned(RailEvents.Returned event) {

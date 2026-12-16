@@ -2,10 +2,9 @@ package com.elepay.merchanttools.pos;
 
 import com.elepay.common.ApiException;
 import com.elepay.common.Idempotency;
+import com.elepay.common.SecretCodeHasher;
 import com.elepay.identity.ApiKeys;
 import com.elepay.merchant.MerchantAccess;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -20,11 +19,13 @@ public class PosTerminalService {
     private static final int PAIRING_TTL_MINUTES = 10;
     private static final int MAX_FAILED_PAIRING_ATTEMPTS = 5;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    static final String PAIRING_PURPOSE = "pos-pairing-code";
 
     private final JdbcClient db;
     private final ApiKeys apiKeys;
     private final MerchantAccess merchants;
     private final PosDukptKeyManagementService dukptService;
+    private final SecretCodeHasher codeHasher;
     private final String defaultCountry;
     private final int pairingTtlMinutes;
     private final int maxFailedPairingAttempts;
@@ -33,8 +34,9 @@ public class PosTerminalService {
             JdbcClient db,
             ApiKeys apiKeys,
             MerchantAccess merchants,
-            PosDukptKeyManagementService dukptService) {
-        this(db, apiKeys, merchants, dukptService, PAIRING_TTL_MINUTES, MAX_FAILED_PAIRING_ATTEMPTS, "GH");
+            PosDukptKeyManagementService dukptService,
+            SecretCodeHasher codeHasher) {
+        this(db, apiKeys, merchants, dukptService, codeHasher, PAIRING_TTL_MINUTES, MAX_FAILED_PAIRING_ATTEMPTS, "GH");
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -43,6 +45,7 @@ public class PosTerminalService {
             ApiKeys apiKeys,
             MerchantAccess merchants,
             PosDukptKeyManagementService dukptService,
+            SecretCodeHasher codeHasher,
             @org.springframework.beans.factory.annotation.Value("${elepay.pos.terminal.pairing-ttl-minutes:10}") int pairingTtlMinutes,
             @org.springframework.beans.factory.annotation.Value("${elepay.pos.terminal.max-failed-pairing-attempts:5}") int maxFailedPairingAttempts,
             @org.springframework.beans.factory.annotation.Value("${elepay.pos.terminal.default-country:GH}") String defaultCountry) {
@@ -51,6 +54,7 @@ public class PosTerminalService {
         this.apiKeys = apiKeys;
         this.merchants = merchants;
         this.dukptService = dukptService;
+        this.codeHasher = java.util.Objects.requireNonNull(codeHasher, "codeHasher");
         this.pairingTtlMinutes = pairingTtlMinutes > 0 ? pairingTtlMinutes : PAIRING_TTL_MINUTES;
         this.maxFailedPairingAttempts = maxFailedPairingAttempts > 0 ? maxFailedPairingAttempts : MAX_FAILED_PAIRING_ATTEMPTS;
     }
@@ -177,7 +181,7 @@ public class PosTerminalService {
         if (model == null || model.isBlank()) model = "UNSPECIFIED";
         UUID id = UUID.randomUUID();
         String pairingCode = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
-        String pairingCodeHash = hashPairingCode(merchantId, pairingCode);
+        String pairingCodeHash = codeHasher.hash(PAIRING_PURPOSE, pairingBinding(merchantId, id), pairingCode);
         OffsetDateTime pairingExpiresAt = OffsetDateTime.now().plusMinutes(pairingTtlMinutes);
         String secretKey = UUID.randomUUID().toString().replace("-", "");
 
@@ -376,9 +380,9 @@ public class PosTerminalService {
                 && state.pairingExpiresAt().isAfter(OffsetDateTime.now())
                 && state.failedAttempts() < maxFailedPairingAttempts
                 && "INACTIVE".equals(state.status())
-                && MessageDigest.isEqual(
-                        hashPairingCode(merchantId, pairingCode).getBytes(StandardCharsets.UTF_8),
-                        state.pairingCodeHash().getBytes(StandardCharsets.UTF_8));
+                && codeHasher.matches(state.pairingCodeHash(), PAIRING_PURPOSE, pairingBinding(merchantId, terminal.id()),
+                        pairingCode, SecretCodeHasher.isKeyedFormat(state.pairingCodeHash())
+                                ? null : legacyPairingHash(merchantId, pairingCode));
 
         if (!codeValid) {
             db.sql("""
@@ -452,7 +456,12 @@ public class PosTerminalService {
         return getTerminal(terminalId).orElseThrow();
     }
 
-    static String hashPairingCode(UUID merchantId, String code) {
+    private static String pairingBinding(UUID merchantId, UUID terminalId) {
+        return merchantId + ":" + terminalId;
+    }
+
+    /** The merchant-salted SHA-256 used before keyed hashing; only compared against codes already issued. */
+    static String legacyPairingHash(UUID merchantId, String code) {
         return Idempotency.sha256("pos-pairing:" + merchantId + ":" + code);
     }
 }

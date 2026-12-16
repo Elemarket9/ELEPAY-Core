@@ -5,6 +5,7 @@ import com.elepay.common.ApiException;
 import com.elepay.common.Audit;
 import com.elepay.common.Idempotency;
 import com.elepay.common.References;
+import com.elepay.common.SecretCodeHasher;
 import com.elepay.common.VerificationDelivery;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -12,7 +13,6 @@ import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -46,6 +46,8 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
     private static final int CHALLENGE_TTL_MINUTES = 10;
     private static final int MAX_CHALLENGE_ATTEMPTS = 5;
     private static final int MAX_RESENDS = 3;
+    static final String EMAIL_CODE = "auth-email-code";
+    static final String SMS_CODE = "auth-sms-code";
 
     public record ChallengeResponse(
             UUID challengeId,
@@ -101,6 +103,7 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
     private final Audit audit;
     private final DistributedSessionService sessionService;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
+    private final SecretCodeHasher codeHasher;
     private final String jwtSigningSecret;
     private final long jwtTtlSeconds;
     private final long resendCooldownSeconds;
@@ -120,12 +123,13 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
             Audit audit,
             DistributedSessionService sessionService,
             SecurityKeyService securityKeys,
+            SecretCodeHasher codeHasher,
             String jwtSigningSecret,
             long jwtTtlSeconds,
             long resendCooldownSeconds,
             String jwtIssuer,
             String jwtAudience) {
-        this(db, verificationDelivery, env, audit, sessionService, securityKeys,
+        this(db, verificationDelivery, env, audit, sessionService, securityKeys, codeHasher,
                 jwtSigningSecret, jwtTtlSeconds, resendCooldownSeconds, jwtIssuer, jwtAudience,
                 MAX_LOGIN_FAILURES, LOCKOUT_MINUTES, CHALLENGE_TTL_MINUTES,
                 MAX_CHALLENGE_ATTEMPTS, MAX_RESENDS, MAX_SECURITY_KEY_ATTEMPTS);
@@ -139,6 +143,7 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
             @Autowired(required = false) Audit audit,
             @Autowired(required = false) DistributedSessionService sessionService,
             @Autowired(required = false) SecurityKeyService securityKeys,
+            SecretCodeHasher codeHasher,
             @Value("${elepay.auth.jwt-signing-secret:}") String jwtSigningSecret,
             @Value("${elepay.auth.jwt-ttl-seconds:3600}") long jwtTtlSeconds,
             @Value("${elepay.auth.resend-cooldown-seconds:30}") long resendCooldownSeconds,
@@ -156,6 +161,7 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
         this.audit = audit;
         this.sessionService = sessionService;
         this.securityKeys = securityKeys;
+        this.codeHasher = java.util.Objects.requireNonNull(codeHasher, "codeHasher");
         this.jwtSigningSecret = jwtSigningSecret == null ? "" : jwtSigningSecret.trim();
         this.jwtTtlSeconds = Math.max(300, jwtTtlSeconds);
         this.resendCooldownSeconds = Math.max(0, resendCooldownSeconds);
@@ -284,8 +290,8 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
             throw ApiException.badRequest("codes_required", "Enter both the email code and the SMS code");
         }
 
-        boolean emailMatch = emailAlreadyVerified || (emailProvided && hashEquals(ch.emailCodeHash(), emailCode.trim()));
-        boolean smsMatch = smsAlreadyVerified || (smsProvided && hashEquals(ch.smsCodeHash(), smsCode.trim()));
+        boolean emailMatch = emailAlreadyVerified || (emailProvided && codeMatches(EMAIL_CODE, ch.id(), ch.emailCodeHash(), emailCode.trim()));
+        boolean smsMatch = smsAlreadyVerified || (smsProvided && codeMatches(SMS_CODE, ch.id(), ch.smsCodeHash(), smsCode.trim()));
 
         boolean wrongAttempt = (emailProvided && !emailMatch) || (smsProvided && !smsMatch);
         if (wrongAttempt) {
@@ -476,8 +482,8 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
                     last_sent_at = :now,
                     expires_at = :exp
                 WHERE id = :id""")
-                .param("eh", Idempotency.sha256(emailCode))
-                .param("sh", Idempotency.sha256(smsCode))
+                .param("eh", codeHasher.hash(EMAIL_CODE, challengeId.toString(), emailCode))
+                .param("sh", codeHasher.hash(SMS_CODE, challengeId.toString(), smsCode))
                 .param("now", now)
                 .param("exp", expiresAt)
                 .param("id", challengeId)
@@ -526,8 +532,8 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
         if (ch.consumedAt() != null || ch.expiresAt().isBefore(now) || ch.attempts() >= ch.maxAttempts()) {
             throw ApiException.forbidden("Password reset challenge is invalid or expired");
         }
-        boolean emailOk = emailCode != null && !emailCode.isBlank() && hashEquals(ch.emailCodeHash(), emailCode.trim());
-        boolean smsOk = smsCode != null && !smsCode.isBlank() && hashEquals(ch.smsCodeHash(), smsCode.trim());
+        boolean emailOk = emailCode != null && !emailCode.isBlank() && codeMatches(EMAIL_CODE, ch.id(), ch.emailCodeHash(), emailCode.trim());
+        boolean smsOk = smsCode != null && !smsCode.isBlank() && codeMatches(SMS_CODE, ch.id(), ch.smsCodeHash(), smsCode.trim());
         if (!emailOk || !smsOk) {
             db.sql("UPDATE auth_verification_challenge SET attempts = attempts + 1 WHERE id = :id")
                     .param("id", challengeId).update();
@@ -805,8 +811,8 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
                 .param("id", challengeId)
                 .param("accountId", accountId)
                 .param("purpose", purpose)
-                .param("eh", Idempotency.sha256(emailCode))
-                .param("sh", Idempotency.sha256(smsCode))
+                .param("eh", codeHasher.hash(EMAIL_CODE, challengeId.toString(), emailCode))
+                .param("sh", codeHasher.hash(SMS_CODE, challengeId.toString(), smsCode))
                 .param("maxAttempts", maxChallengeAttempts)
                 .param("now", now)
                 .param("exp", expiresAt)
@@ -985,12 +991,14 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
         }
     }
 
-    private static boolean hashEquals(String storedHex, String rawCode) {
-        if (storedHex == null || rawCode == null) return false;
-        String presented = Idempotency.sha256(rawCode);
-        return MessageDigest.isEqual(
-                storedHex.getBytes(StandardCharsets.UTF_8),
-                presented.getBytes(StandardCharsets.UTF_8));
+    /**
+     * Keyed, challenge-bound check of a verification code. Legacy unkeyed SHA-256 hashes are still accepted for
+     * challenges written before keyed hashing; those expire within {@code challenge-ttl-minutes}.
+     */
+    private boolean codeMatches(String purpose, UUID challengeId, String stored, String rawCode) {
+        if (rawCode == null) return false;
+        String legacy = SecretCodeHasher.isKeyedFormat(stored) ? null : Idempotency.sha256(rawCode);
+        return codeHasher.matches(stored, purpose, challengeId.toString(), rawCode, legacy);
     }
 
     private static List<String> parseRoles(String csv) {

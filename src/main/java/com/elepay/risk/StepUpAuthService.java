@@ -1,5 +1,6 @@
 package com.elepay.risk;
 
+import com.elepay.common.SecretCodeHasher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,11 +22,18 @@ import java.util.UUID;
 @Service
 public class StepUpAuthService {
 
+    /** Codes from {@link #issueChallenge}, checked by {@link #verifyChallenge}. */
+    static final String CHALLENGE_CODE = "step-up-challenge-code";
+    /** Codes from {@link #prepare}, checked by {@link #confirm}. Kept apart so neither flow accepts the other's rows. */
+    static final String PAYMENT_CODE = "step-up-payment-code";
+
     private final JdbcClient db;
+    private final SecretCodeHasher codeHasher;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public StepUpAuthService(JdbcClient db) {
+    public StepUpAuthService(JdbcClient db, SecretCodeHasher codeHasher) {
         this.db = db;
+        this.codeHasher = java.util.Objects.requireNonNull(codeHasher, "codeHasher");
     }
 
     public enum ChallengeType {
@@ -112,7 +120,7 @@ public class StepUpAuthService {
             secretCode = String.valueOf(codeInt);
         }
 
-        String codeHash = hashCode(secretCode);
+        String codeHash = codeHasher.hash(CHALLENGE_CODE, challengeToken, secretCode);
 
         db.sql("""
             INSERT INTO risk_step_up_challenges (
@@ -218,12 +226,9 @@ public class StepUpAuthService {
             return new VerificationResult(false, "Cryptographic payload mismatch: challenge was not issued for this action or recipient");
         }
 
-        // Verify secret code hash
-        String expectedHash = rec.secretCodeHash;
-        String actualHash = hashCode(secretCode);
-
-        if (!java.security.MessageDigest.isEqual(expectedHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                actualHash.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+        // Verify the secret code: keyed, bound to this challenge, constant time
+        String legacy = SecretCodeHasher.isKeyedFormat(rec.secretCodeHash) ? null : legacyHash(secretCode);
+        if (!codeHasher.matches(rec.secretCodeHash, CHALLENGE_CODE, challengeToken, secretCode, legacy)) {
             int newAttempts = rec.attempts + 1;
             String newStatus = newAttempts >= rec.maxAttempts ? "FAILED" : "PENDING";
             db.sql("UPDATE risk_step_up_challenges SET attempts = :attempts, status = :status WHERE id = :id")
@@ -259,7 +264,7 @@ public class StepUpAuthService {
                 VALUES (:id, :token, :actor, :action, :payload, 'SMS_OTP', :code, 'PENDING', 0, 3, now() + interval '10 minutes')""")
                 .param("id", UUID.randomUUID()).param("token", check.token()).param("actor", check.payload().actorId())
                 .param("action", check.payload().actionType()).param("payload", check.payload().computeHash())
-                .param("code", hashCode(check.token() + ":" + check.code())).update();
+                .param("code", codeHasher.hash(PAYMENT_CODE, check.token(), check.code())).update();
     }
 
     long recentlyIssued(String payer) {
@@ -278,8 +283,8 @@ public class StepUpAuthService {
                 .query((rs, i) -> new Row(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3), rs.getInt(4)))
                 .optional().orElse(null);
         if (row == null) return new VerificationResult(false, "This code is no longer valid. Start the payment again.");
-        boolean right = MessageDigest.isEqual(row.hash().getBytes(StandardCharsets.UTF_8),
-                hashCode(token + ":" + code).getBytes(StandardCharsets.UTF_8));
+        String legacy = SecretCodeHasher.isKeyedFormat(row.hash()) || code == null ? null : legacyHash(token + ":" + code);
+        boolean right = codeHasher.matches(row.hash(), PAYMENT_CODE, token, code, legacy);
         int left = row.max() - row.attempts() - 1;
         db.sql("""
                 UPDATE risk_step_up_challenges SET status = :s, attempts = attempts + 1,
@@ -301,7 +306,11 @@ public class StepUpAuthService {
                 .param("t", token).param("a", payload.actorId()).param("p", payload.computeHash()).update() == 1;
     }
 
-    private String hashCode(String code) {
+    /**
+     * The constant-salt SHA-256 used before keyed hashing. Only compared against rows already stored, which expire
+     * within ten minutes; never written.
+     */
+    private static String legacyHash(String code) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(("elepay_step_up_salt:" + code).getBytes(StandardCharsets.UTF_8));

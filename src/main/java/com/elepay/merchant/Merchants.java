@@ -45,6 +45,8 @@ class Merchants {
     private final com.elepay.outbox.Outbox outbox;
     private final com.elepay.security.DualControl dualControl;
     private final OobDelivery oobDelivery;
+    private final com.elepay.common.SecretCodeHasher codeHasher;
+    static final String OOB_PURPOSE = "destination-oob-code";
 
     @org.springframework.beans.factory.annotation.Value("${elepay.security.destination-cooling-off-hours:24}")
     private volatile int destinationCoolingOffHours = 24;
@@ -73,9 +75,11 @@ class Merchants {
     Merchants(JdbcClient db, MerchantAccess access, Ledger ledger, Audit audit, ApiKeys apiKeys, Webhooks webhooks,
               com.elepay.rails.NameVerifications verifications, tools.jackson.databind.ObjectMapper json,
               com.elepay.outbox.Outbox outbox, com.elepay.security.DualControl dualControl, OobDelivery oobDelivery,
+              com.elepay.common.SecretCodeHasher codeHasher,
               @org.springframework.beans.factory.annotation.Autowired(required = false)
               org.springframework.context.ApplicationEventPublisher events) {
         this.events = events;
+        this.codeHasher = java.util.Objects.requireNonNull(codeHasher, "codeHasher");
         this.outbox = outbox;
         this.dualControl = dualControl;
         this.oobDelivery = oobDelivery;
@@ -466,7 +470,7 @@ class Merchants {
         boolean requireOob = destinationOobRequired || Boolean.TRUE.equals(request.requireOob());
         String oobStatus = requireOob ? "pending_oob" : "confirmed";
         String oobToken = References.digits(6);
-        String oobHash = com.elepay.common.Idempotency.sha256(oobToken);
+        String oobHash = codeHasher.hash(OOB_PURPOSE, dest.toString(), oobToken);
         java.time.OffsetDateTime oobExpires = requireOob ? java.time.OffsetDateTime.now().plusMinutes(destinationOobTtlMinutes) : null;
         if (requireOob) {
             String phone = access.contactPhone(id).orElse(null);
@@ -534,9 +538,11 @@ class Merchants {
         if (oobExpires != null && oobExpires.isBefore(java.time.OffsetDateTime.now())) {
             throw ApiException.forbidden("The confirmation code has expired");
         }
-        String presented = com.elepay.common.Idempotency.sha256(request.token().trim());
-        if (!java.security.MessageDigest.isEqual(storedHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                presented.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+        String presented = request.token().trim();
+        // Legacy unkeyed hashes are accepted only for codes sent before keyed hashing; they expire within the OOB TTL.
+        String legacy = com.elepay.common.SecretCodeHasher.isKeyedFormat(storedHash)
+                ? null : com.elepay.common.Idempotency.sha256(presented);
+        if (!codeHasher.matches(storedHash, OOB_PURPOSE, destination.toString(), presented, legacy)) {
             db.sql("UPDATE settlement_destination SET oob_attempts = oob_attempts + 1, updated_at = now() WHERE id = :d")
                     .param("d", destination).update();
             throw ApiException.forbidden("Invalid out-of-band confirmation token");
@@ -600,7 +606,7 @@ class Merchants {
             throw ApiException.tooManyRequests("Please wait " + destinationOobResendCooldownSeconds + " seconds before requesting another confirmation code");
         }
         String oobToken = References.digits(6);
-        String oobHash = com.elepay.common.Idempotency.sha256(oobToken);
+        String oobHash = codeHasher.hash(OOB_PURPOSE, destination.toString(), oobToken);
         java.time.OffsetDateTime oobExpires = now.plusMinutes(destinationOobTtlMinutes);
         String phone = access.contactPhone(id).orElse(null);
         String email = db.sql("SELECT contact_email FROM merchant WHERE id = :id").param("id", id)

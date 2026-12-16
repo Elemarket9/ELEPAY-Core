@@ -116,6 +116,30 @@ public class IntegrityKeys {
         }
     }
 
+    /** Ids of every configured MAC key, the current one first. */
+    public List<String> macKeyIds() {
+        return List.copyOf(macKeys.keySet());
+    }
+
+    /**
+     * A subkey of the MAC key with this id, derived with HKDF-SHA-256 (RFC 5869) under {@code info}, so other
+     * components get their own keys without a new secret to configure and without the MAC key leaving this class.
+     */
+    public byte[] deriveKey(String keyId, String info, int length) {
+        byte[] key = macKeys.get(keyId);
+        if (key == null) throw new IllegalStateException("Unknown integrity MAC key " + keyId);
+        if (info == null || info.isBlank()) throw new IllegalArgumentException("A derived key needs an info string");
+        try {
+            javax.crypto.KDF hkdf = javax.crypto.KDF.getInstance("HKDF-SHA256");
+            return hkdf.deriveData(javax.crypto.spec.HKDFParameterSpec.ofExtract()
+                    .addIKM(key)
+                    .addSalt("elepay-integrity-subkey".getBytes(StandardCharsets.UTF_8))
+                    .thenExpand(info.getBytes(StandardCharsets.UTF_8), length));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("HKDF-SHA256 unavailable", e);
+        }
+    }
+
     /** Constant-time check of a stored MAC. False for an unknown key or invalid inputs. */
     public boolean verifyMac(String keyId, String data, String expected) {
         if (expected == null || data == null || keyId == null || !macKeys.containsKey(keyId)) return false;

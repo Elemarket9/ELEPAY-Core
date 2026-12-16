@@ -268,4 +268,44 @@ class PlatformRevenueSweepIT extends PostgresTestBase {
         assertThat(custodianOutflowToday()).containsExactly(0L, 0L);
         assertThat(ledger.integrity().ok()).isTrue();
     }
+
+    @Test
+    @DisplayName("A sweep the rail pays after reporting it failed is taken out of revenue once, so it is not swept twice")
+    void revenueSweepPaidAfterItFailedIsNotSweptAgain() {
+        UUID operatingAccountId = registerOperatingAccount();
+        String revStripe = ledger.revenueStripe(Ledger.GHS, "late-rev-" + UUID.randomUUID());
+        ledger.post(Ledger.Posting.of("rev-late-seed", UUID.randomUUID().toString(), "seed", List.of(
+                Ledger.Leg.debit(Ledger.clearing("sandbox"), 20_000L),
+                Ledger.Leg.credit(revStripe, 20_000L))));
+        long totalRevenue = ledger.balance(Ledger.REVENUE);
+        sweepService.setClawbackBufferPesewas(totalRevenue - 10_000L);
+        long liabilities = custodianBackstop.verifyTrustSafeguarding("GHS").totalSafeguardedLiabilitiesPesewas();
+        custodianBackstop.updateConfig(null, null, 0L, liabilities + 50_000L, false, "ops");
+
+        var sweep = sweepService.executeSweep(operatingAccountId, 5_000L, "GHS",
+                "late-sw-" + UUID.randomUUID(), "maker", "checker", null);
+        rails.apply(sweep.railTx(), new PaymentRail.Result(
+                PaymentRail.Status.FAILED, null, null, null, null, null, "Beneficiary bank offline"), "callback");
+        assertThat(sweepService.findSweep(sweep.id()).orElseThrow().status()).isEqualTo("failed");
+        assertThat(ledger.balance(Ledger.REVENUE)).isEqualTo(totalRevenue);
+        long clearingBefore = ledger.balance(Ledger.clearing("sandbox"));
+
+        String railRef = rails.find(sweep.railTx()).orElseThrow().reference();
+        var paid = new PaymentRail.Result(PaymentRail.Status.SUCCEEDED, "SIM-" + railRef, 5_000L, "GHS", 0L, null, null);
+        rails.apply(sweep.railTx(), paid, "callback");
+        rails.apply(sweep.railTx(), paid, "query");
+
+        assertThat(ledger.balance(Ledger.REVENUE)).isEqualTo(totalRevenue - 5_000L);
+        assertThat(clearingBefore - ledger.balance(Ledger.clearing("sandbox"))).isEqualTo(-5_000L);
+        assertThat(db.sql("SELECT count(*) FROM journal_transaction WHERE idempotency_scope = 'revenue-sweep-late-success' AND idempotency_key = :k")
+                .param("k", sweep.railTx().toString()).query(Long.class).single()).isEqualTo(1);
+        assertThat(db.sql("SELECT count(*) FROM ops_item WHERE kind = 'revenue_sweep_paid_late' AND subject = :s AND status = 'open'")
+                .param("s", "revenue_sweep:" + sweep.reference()).query(Long.class).single()).isEqualTo(1);
+        // Only the 5,000 still unswept is left above the buffer: a second 6,000 sweep of the same revenue is refused.
+        assertThatThrownBy(() -> sweepService.executeSweep(operatingAccountId, 6_000L, "GHS",
+                "late-sw2-" + UUID.randomUUID(), "maker", "checker", null))
+                .isInstanceOf(ApiException.class)
+                .satisfies(e -> assertThat(((ApiException) e).code()).isEqualTo("revenue_clawback_buffer_breached"));
+        assertThat(ledger.integrity().ok()).isTrue();
+    }
 }

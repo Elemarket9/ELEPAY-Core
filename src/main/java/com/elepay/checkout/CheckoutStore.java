@@ -88,6 +88,11 @@ class CheckoutStore {
                 .orElseGet(config::defaultDeliveryConfirmDays);
     }
 
+    /** True when an earlier rail attempt of this refund was paid after it had been reported failed. */
+    boolean refundPaidAfterFailure(UUID refundId) {
+        return rails.anyPaidAfterFailure("refund", refundId);
+    }
+
     /** Starts returning money to the customer through the rail that took the payment. */
     UUID railRefund(Checkout c, UUID refundId, long amount) {
         UUID charge = db.sql("SELECT rail_tx FROM payment_attempt WHERE checkout_id = :c AND status = 'succeeded'")

@@ -252,6 +252,39 @@ class WalletFunding {
                         Ledger.Leg.credit(clearing, event.amount()))));
     }
 
+    /**
+     * The rail delivered a top-up return it had first reported as failed. The money is still held in refunds in
+     * flight (nothing retries a top-up return automatically), so the return is completed now, under the same key a
+     * timely success would have used, so that operations do not retry it or credit the wallet as well. If refunds in
+     * flight no longer covers it (it was settled by hand meanwhile), the rest is recorded against
+     * {@link Ledger#LATE_RAIL_SUCCESS_RECEIVABLE} instead of failing the callback.
+     */
+    @EventListener
+    @Transactional
+    void onTopupRefundLateSucceeded(RailEvents.LateSucceeded event) {
+        if (!event.purpose().equals(TOPUP_REFUND_PURPOSE)) return;
+        String clearing = ledger.openStripedSystem(Ledger.clearing(event.rail()), "clearing", Ledger.GHS, true, event.purposeId());
+        long covered = Math.min(event.amount(), Math.max(0, ledger.lockBalance(Ledger.REFUNDS_IN_FLIGHT)));
+        long shortfall = event.amount() - covered;
+        var legs = new java.util.ArrayList<Ledger.Leg>();
+        if (covered > 0) legs.add(Ledger.Leg.debit(Ledger.REFUNDS_IN_FLIGHT, covered));
+        if (shortfall > 0) {
+            ledger.openSystem(Ledger.LATE_RAIL_SUCCESS_RECEIVABLE, "suspense", Ledger.GHS, true);
+            legs.add(Ledger.Leg.debit(Ledger.LATE_RAIL_SUCCESS_RECEIVABLE, shortfall));
+        }
+        legs.add(Ledger.Leg.credit(clearing, event.amount()));
+        var posted = ledger.post(Ledger.Posting.of("wallet-topup-refund-completion", event.railTxId().toString(),
+                "wallet_topup_refund_completion", legs)
+                .describedAs("Top-up return delivered by the rail after it was reported failed"));
+        ops.raise("topup_return_paid_late", "high", "wallet_operation:" + event.purposeId(), Map.of(
+                "amount", event.amount(), "railTx", event.railTxId().toString(), "shortfall", shortfall,
+                "journalTx", posted.transactionId().toString(),
+                "note", "The rail delivered this top-up return after reporting it failed. It is now completed from"
+                        + " refunds_in_flight: do not retry it or credit the customer's wallet."
+                        + (shortfall > 0 ? " refunds_in_flight was short by " + shortfall + ", recorded against "
+                        + Ledger.LATE_RAIL_SUCCESS_RECEIVABLE + "; check whether the customer was paid twice." : "")));
+    }
+
     /** The return could not be delivered: the money stays held in refunds in flight for operations to resolve. */
     @EventListener
     void onTopupRefundFailed(RailEvents.Failed event) {
