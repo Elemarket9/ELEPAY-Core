@@ -60,8 +60,13 @@ public class StaffAccountBinding {
             @Value("${elepay.auth.jwt-issuer:" + NativeJwtDecoderConfig.DEFAULT_NATIVE_ISSUER + "}") String nativeIssuer,
             @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri:}") String oidcIssuer,
             @Value("${elepay.auth.staff-token-issuers:}") String staffTokenIssuers,
-            @Value("${elepay.auth.dev-tokens.trusted:false}") boolean devTokensTrusted,
             @Value("${elepay.auth.staff-roles.cache-ttl-seconds:15}") long cacheTtlSeconds) {
+        this(db, env, nativeIssuer, oidcIssuer, staffTokenIssuers,
+                env.getProperty("elepay.auth.dev-tokens.trusted", Boolean.class, false), cacheTtlSeconds);
+    }
+
+    StaffAccountBinding(JdbcClient db, Environment env, String nativeIssuer, String oidcIssuer,
+                        String staffTokenIssuers, boolean devTokensTrusted, long cacheTtlSeconds) {
         this.db = db;
         this.nativeIssuer = nativeIssuer == null || nativeIssuer.isBlank()
                 ? NativeJwtDecoderConfig.DEFAULT_NATIVE_ISSUER : nativeIssuer.trim();
