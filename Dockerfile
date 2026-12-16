@@ -12,14 +12,24 @@ ARG VITE_OIDC_CLIENT_ID=""
 ENV VITE_OIDC_ISSUER=$VITE_OIDC_ISSUER VITE_OIDC_CLIENT_ID=$VITE_OIDC_CLIENT_ID
 RUN npm run build
 
-FROM maven:3.9-eclipse-temurin-25 AS build
+FROM maven:3.9-eclipse-temurin-25 AS maven-base
+RUN mkdir -p /empty-maven-repo
+
+# CI can supply its existing dependency cache as a named context. Ordinary builds start empty.
+FROM scratch AS maven-repo-seed
+COPY --from=maven-base /empty-maven-repo/ /
+
+FROM maven-base AS build
 WORKDIR /src
 COPY pom.xml ./
-# Downloads are retried: one dropped connection should not fail the whole build.
-RUN for i in 1 2 3; do mvn -B -q dependency:go-offline && exit 0; sleep 10; done; exit 1
 COPY src ./src
 COPY --from=web /web/dist ./src/main/resources/static
-RUN mvn -B -q -DskipTests package && cp target/elepay-core-*.jar /app.jar
+RUN --mount=type=bind,from=maven-repo-seed,target=/maven-repo-seed,ro \
+    mkdir -p /root/.m2/repository && cp -a /maven-repo-seed/. /root/.m2/repository/ && \
+    (mvn -B -q -o -DskipTests package && exit 0; \
+     for delay in 10 20 40; do \
+       mvn -B -q -U -DskipTests clean package && exit 0; sleep "$delay"; \
+     done; exit 1) && cp target/elepay-core-*.jar /app.jar
 
 FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 # curl is used only by the container HEALTHCHECK below.
