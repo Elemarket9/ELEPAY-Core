@@ -731,7 +731,10 @@ public class CustodianBankBackstopService {
                 : 0L;
         long effectiveTrustAssets = Math.max(0L, totalTrustAssets - unreconciledOutflows);
 
-        boolean satisfied = !trust.outflowFrozen()
+        // A balance without a connected account is a leftover, not money held for anyone.
+        boolean connected = trust.bankCode() != null && !trust.bankCode().isBlank()
+                && trust.bankAccountNumber() != null && !trust.bankAccountNumber().isBlank();
+        boolean satisfied = connected && !trust.outflowFrozen()
                 && trust.lastReconciledBankBalancePesewas() != null
                 && isBalanceFresh(trust)
                 && effectiveTrustAssets >= totalLiabilities

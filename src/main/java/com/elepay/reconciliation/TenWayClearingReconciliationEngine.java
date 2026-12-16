@@ -92,6 +92,73 @@ public class TenWayClearingReconciliationEngine {
     private record StmtLine(UUID id, int lineNum, String dcMark, long amount, LocalDate valueDate,
                             String bankRef, String custRef, String matchStatus, String searchRef) {}
     private record CarrierRow(UUID id, long amount, String sessionType) {}
+    /**
+     * Ledger transactions that carry a bank reference, strongest evidence first: the whole key, the last part of
+     * the key, the description. When several are equally strong, only the single one with the right amount and
+     * direction is taken. Otherwise none is, and the line goes to suspense for a person: a guess here would close
+     * the books on the wrong transaction.
+     */
+    static final class LedgerCandidates {
+        private final List<Map<String, List<LedgerRow>>> levels;
+
+        LedgerCandidates(int size) {
+            levels = List.of(new HashMap<>(size), new HashMap<>(size), new HashMap<>());
+        }
+
+        void add(String key, String description, LedgerRow row) {
+            if (key != null) {
+                put(0, key, row);
+                int colon = key.lastIndexOf(':');
+                if (colon >= 0 && colon + 1 < key.length()) put(1, key.substring(colon + 1), row);
+            }
+            if (description != null) put(2, description, row);
+        }
+
+        void put(int level, String ref, LedgerRow row) {
+            List<LedgerRow> rows = levels.get(level).computeIfAbsent(ref, k -> new ArrayList<>(1));
+            if (rows.stream().noneMatch(r -> r.id().equals(row.id()))) rows.add(row);
+        }
+
+        boolean has(String ref) {
+            return levels.stream().anyMatch(l -> l.containsKey(ref));
+        }
+
+        /** A transaction explains one bank line only; a second line with its reference is not covered by it. */
+        LedgerRow pick(String ref, Set<UUID> alreadyMatched, java.util.function.Predicate<LedgerRow> agrees) {
+            for (Map<String, List<LedgerRow>> level : levels) {
+                List<LedgerRow> rows = level.getOrDefault(ref, List.of());
+                if (rows.isEmpty()) continue;
+                List<LedgerRow> free = rows.stream().filter(r -> !alreadyMatched.contains(r.id())).toList();
+                if (rows.size() == 1) return free.isEmpty() ? null : free.getFirst();
+                List<LedgerRow> fitting = free.stream().filter(agrees).toList();
+                return fitting.size() == 1 ? fitting.getFirst() : null;
+            }
+            return null;
+        }
+    }
+
+    /** Looks for the reference as a whole word inside keys and descriptions; "REF1" must not match "REF12". */
+    private void findByPartOfKeyOrDescription(String ref, String currency, LedgerCandidates into) {
+        String like = "%" + ref.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+        java.util.regex.Pattern word = java.util.regex.Pattern.compile(
+                "(?<![A-Za-z0-9_-])" + java.util.regex.Pattern.quote(ref) + "(?![A-Za-z0-9_-])");
+        db.sql("""
+                SELECT jt.id, jt.idempotency_key, jt.description, COALESCE(SUM(je.amount), 0) AS total_amount, jt.kind
+                FROM journal_transaction jt
+                JOIN journal_entry je ON je.transaction_id = jt.id AND je.amount > 0 AND je.currency = :currency
+                WHERE jt.idempotency_key LIKE :like OR jt.description LIKE :like
+                GROUP BY jt.id, jt.idempotency_key, jt.description, jt.kind
+                """).param("currency", currency).param("like", like)
+                .query((rs, i) -> {
+                    LedgerRow row = new LedgerRow(rs.getObject(1, UUID.class), rs.getLong(4), rs.getString(5));
+                    String key = rs.getString(2);
+                    String description = rs.getString(3);
+                    if (key != null && word.matcher(key).find()) into.put(1, ref, row);
+                    else if (description != null && word.matcher(description).find()) into.put(2, ref, row);
+                    return row;
+                }).list();
+    }
+
     private record LedgerRow(UUID id, long amount, String kind) {}
 
     private static String extractSearchRef(String bankRef, String custRef) {
@@ -199,7 +266,7 @@ public class TenWayClearingReconciliationEngine {
         List<String> allRefs = new ArrayList<>(refSet);
 
         Map<String, CarrierRow> carrierMap = new HashMap<>(allRefs.size());
-        Map<String, LedgerRow> ledgerMap = new HashMap<>(allRefs.size());
+        LedgerCandidates ledgerCandidates = new LedgerCandidates(allRefs.size());
 
         if (jdbcTemplate != null && !allRefs.isEmpty()) {
             int arrayChunkSize = 50_000;
@@ -265,14 +332,7 @@ public class TenWayClearingReconciliationEngine {
                                         rs.getString(5));
                                 String ik = rs.getString(2);
                                 String desc = rs.getString(3);
-                                if (ik != null) {
-                                    ledgerMap.putIfAbsent(ik, lr);
-                                    int colon = ik.lastIndexOf(':');
-                                    if (colon >= 0 && colon + 1 < ik.length()) {
-                                        ledgerMap.putIfAbsent(ik.substring(colon + 1), lr);
-                                    }
-                                }
-                                if (desc != null) ledgerMap.putIfAbsent(desc, lr);
+                                ledgerCandidates.add(ik, desc, lr);
                             }
                         }
                     }
@@ -311,14 +371,7 @@ public class TenWayClearingReconciliationEngine {
                             LedgerRow lr = new LedgerRow(rs.getObject(1, UUID.class), rs.getLong(4), rs.getString(5));
                             String ik = rs.getString(2);
                             String desc = rs.getString(3);
-                            if (ik != null) {
-                                ledgerMap.putIfAbsent(ik, lr);
-                                int colon = ik.lastIndexOf(':');
-                                if (colon >= 0 && colon + 1 < ik.length()) {
-                                    ledgerMap.putIfAbsent(ik.substring(colon + 1), lr);
-                                }
-                            }
-                            if (desc != null) ledgerMap.putIfAbsent(desc, lr);
+                            ledgerCandidates.add(ik, desc, lr);
                             return lr;
                         }).list();
             }
@@ -357,30 +410,12 @@ public class TenWayClearingReconciliationEngine {
                     carrierSessionType = cr.sessionType();
                 }
 
-                LedgerRow lr = ledgerMap.get(searchRef);
-                if (lr == null && allowFallbackLike) {
-                    var ledgerOpt = db.sql("""
-                        SELECT jt.id, COALESCE(SUM(je.amount), 0) AS total_amount, jt.kind
-                        FROM journal_transaction jt
-                        JOIN journal_entry je ON je.transaction_id = jt.id AND je.amount > 0 AND je.currency = :currency
-                        WHERE jt.idempotency_key = :ref OR jt.idempotency_key LIKE :refPattern OR jt.description LIKE :descPattern
-                        GROUP BY jt.id, jt.posted_at, jt.kind
-                        ORDER BY jt.posted_at DESC LIMIT 1
-                    """)
-                            .param("currency", currency)
-                            .param("ref", searchRef)
-                            .param("refPattern", "%" + searchRef + "%")
-                            .param("descPattern", "%" + searchRef + "%")
-                            .query((rs, rowNum) -> new LedgerRow(
-                                    rs.getObject("id", UUID.class),
-                                    rs.getLong("total_amount"),
-                                    rs.getString("kind")))
-                            .optional();
-                    if (ledgerOpt.isPresent()) {
-                        lr = ledgerOpt.get();
-                        ledgerMap.put(searchRef, lr);
-                    }
+                if (allowFallbackLike && !ledgerCandidates.has(searchRef)) {
+                    findByPartOfKeyOrDescription(searchRef, currency, ledgerCandidates);
                 }
+                String session = carrierSessionType;
+                LedgerRow lr = ledgerCandidates.pick(searchRef, matchedLedgerTxIds, row -> row.amount() == line.amount()
+                        && isDirectionCompatible(line.dcMark(), session, row.kind()));
                 if (lr != null) {
                     ledgerTxId = lr.id();
                     ledgerAmount = lr.amount();
