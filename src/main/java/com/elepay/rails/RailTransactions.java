@@ -235,6 +235,20 @@ public class RailTransactions {
                 .query(RailTransactions::map).optional();
     }
 
+    /** True when the rail reported this transaction succeeded after it had been recorded as failed. */
+    public boolean paidAfterFailure(UUID id) {
+        return db.sql("SELECT late_success_at IS NOT NULL FROM rail_transaction WHERE id = :id")
+                .param("id", id).query(Boolean.class).optional().orElse(false);
+    }
+
+    /** True when any rail transaction for this purpose was reported succeeded after it had been recorded as failed. */
+    public boolean anyPaidAfterFailure(String purpose, UUID purposeId) {
+        return db.sql("""
+                SELECT EXISTS (SELECT 1 FROM rail_transaction
+                               WHERE purpose = :p AND purpose_id = :id AND late_success_at IS NOT NULL)""")
+                .param("p", purpose).param("id", purposeId).query(Boolean.class).single();
+    }
+
     public Optional<RailTx> findByReference(String reference) {
         return db.sql("SELECT * FROM rail_transaction WHERE reference = :r").param("r", reference)
                 .query(RailTransactions::map).optional();
@@ -354,9 +368,20 @@ public class RailTransactions {
             boolean contradictory = (status == Status.SUCCEEDED && t.status().equals("failed"))
                     || (status == Status.FAILED && t.status().equals("succeeded"));
             if (contradictory) {
-                ops.raise("rail_status_conflict", "high", "rail_tx:" + t.reference(), Map.of(
-                        "recorded", t.status(), "reported", status.name(), "source", source,
-                        "rail", t.rail(), "direction", t.direction(), "amount", t.amount()));
+                boolean lateSuccess = status == Status.SUCCEEDED;
+                Map<String, Object> details = new LinkedHashMap<>();
+                details.put("recorded", t.status());
+                details.put("reported", status.name());
+                details.put("source", source);
+                details.put("rail", t.rail());
+                details.put("direction", t.direction());
+                details.put("amount", t.amount());
+                if (lateSuccess) {
+                    details.put("reportedAmount", String.valueOf(result.amount()));
+                    details.put("note", lateSuccessNote(t));
+                }
+                ops.raise("rail_status_conflict", "high", "rail_tx:" + t.reference(), details);
+                if (lateSuccess) recordLateSuccess(t, result);
             } else if (!same) {
                 log.debug("Ignoring {} for terminal {} {}", status, t.status(), t.reference());
             }
@@ -389,17 +414,7 @@ public class RailTransactions {
                                rail_reference = coalesce(:pref, rail_reference), rail_fee = :fee
                         WHERE id = :id""")
                         .param("id", id).param("pref", result.railReference()).param("fee", fee).update();
-                String cur = t.currency() == null || t.currency().isBlank()
-                        ? Ledger.GHS : t.currency().toUpperCase(Locale.ROOT);
-                String clearingAcct = ledger.clearingStripe(t.rail(), cur,
-                        t.purposeId() != null ? t.purposeId() : t.id());
-                if (fee > 0) {
-                    String feeAcct = "system:rail_fees:" + cur;
-                    ledger.openSystem(feeAcct, "rail_fees", cur, true);
-                    ledger.post(Ledger.Posting.of("rail-fee", t.reference(), "rail_fee", List.of(
-                            Ledger.Leg.debit(feeAcct, fee),
-                            Ledger.Leg.credit(clearingAcct, fee))));
-                }
+                postRailFee(t, fee);
                 if (custodianBackstop != null && ("payout".equals(t.direction()) || "refund".equals(t.direction()))) {
                     custodianBackstop.onOutboundSucceeded(t.id(), t.amount(), t.currency(), accraDate(t));
                 }
@@ -465,6 +480,107 @@ public class RailTransactions {
                 }
             }
         }
+    }
+
+    /** What the late success means for this kind of transaction, for the rail_status_conflict ops item. */
+    private static String lateSuccessNote(RailTx t) {
+        String lead = "The rail reports this " + t.direction() + " succeeded after ELEPAY recorded it as failed: the"
+                + " money moved. ";
+        if ("charge".equals(t.direction())) {
+            return lead + "It is kept in system suspense, out of every merchant and wallet balance; refund the payer"
+                    + " (see the late_charge_refund_due item).";
+        }
+        return lead + switch (t.purpose()) {
+            case "payout" -> "The funds released by the failure were taken back from the owner's available balance"
+                    + " into a hold, and the owner's payouts stopped until operations resolve it"
+                    + " (see the payout_late_success_held item).";
+            case "refund" -> "The refund is completed if it was not retried; if it was, the second payment is"
+                    + " recorded against " + Ledger.LATE_RAIL_SUCCESS_RECEIVABLE + " (see refund_paid_twice).";
+            case "wallet_topup_refund" -> "The top-up return is completed from refunds_in_flight; do not retry it or"
+                    + " credit the customer's wallet.";
+            case "revenue_sweep" -> "The sweep is recorded as paid out of earned revenue; do not sweep it again.";
+            default -> "No automatic correction exists for purpose " + t.purpose() + "; review it by hand.";
+        };
+    }
+
+    private static String currencyOf(RailTx t) {
+        return t.currency() == null || t.currency().isBlank() ? Ledger.GHS : t.currency().toUpperCase(Locale.ROOT);
+    }
+
+    private String clearingOf(RailTx t) {
+        return ledger.clearingStripe(t.rail(), currencyOf(t), t.purposeId() != null ? t.purposeId() : t.id());
+    }
+
+    /** The rail's fee for a transaction it completed, keyed on the reference so it is posted at most once. */
+    private void postRailFee(RailTx t, long fee) {
+        if (fee <= 0) return;
+        String cur = currencyOf(t);
+        String feeAcct = "system:rail_fees:" + cur;
+        ledger.openSystem(feeAcct, "rail_fees", cur, true);
+        ledger.post(Ledger.Posting.of("rail-fee", t.reference(), "rail_fee", List.of(
+                Ledger.Leg.debit(feeAcct, fee),
+                Ledger.Leg.credit(clearingOf(t), fee))));
+    }
+
+    /**
+     * A rail reported SUCCEEDED for a transaction already recorded as {@code failed}: the money moved after all.
+     * Runs once per rail transaction ({@code late_success_at}); a replayed callback or query changes nothing more.
+     *
+     * <ul>
+     * <li>Charge: the payer's money is in clearing but no merchant was credited (the checkout or top-up failed,
+     *     expired or was paid another way). It is moved to suspense, out of every merchant balance, and an
+     *     operations item asks for it to be refunded to the payer.</li>
+     * <li>Payout or refund: the failure released the funds (to the owner's available balance, or kept them for a
+     *     retry). The owning module takes them back on {@link RailEvents.LateSucceeded}, in this transaction.</li>
+     * </ul>
+     * The rail transaction stays {@code failed}: listeners and reports treat it as terminal.
+     */
+    private void recordLateSuccess(RailTx t, Result result) {
+        int first = db.sql("""
+                UPDATE rail_transaction SET late_success_at = now(), late_success_amount = :amt,
+                       late_success_rail_reference = :pref, updated_at = now()
+                WHERE id = :id AND late_success_at IS NULL""")
+                .param("id", t.id()).param("amt", result.amount()).param("pref", result.railReference()).update();
+        if (first == 0) {
+            log.info("Late success for {} was already recorded; ignoring replay", t.reference());
+            return;
+        }
+        boolean exact = result.amount() != null && result.amount() == t.amount()
+                && result.currency() != null && result.currency().equalsIgnoreCase(currencyOf(t));
+        if (exact && result.fee() != null && result.fee() > 0) {
+            postRailFee(t, result.fee());
+        }
+        if (t.direction().equals("charge")) {
+            if (!exact) {
+                ops.raise("late_charge_success_unapplied", "high", "rail_tx:" + t.reference(), Map.of(
+                        "railTx", t.id().toString(), "purpose", t.purpose(), "purposeId", String.valueOf(t.purposeId()),
+                        "expected", t.amount(), "reported", String.valueOf(result.amount()),
+                        "currency", String.valueOf(result.currency()),
+                        "note", "The rail reports collecting a different amount after the payment failed; nothing"
+                                + " was posted. Reconcile with the rail statement and refund the payer."));
+                return;
+            }
+            String cur = currencyOf(t);
+            String suspense = "system:suspense:" + cur;
+            ledger.openSystem(suspense, "suspense", cur, true);
+            var posted = ledger.post(Ledger.Posting.of("late-charge-success", t.id().toString(), "suspense", List.of(
+                            Ledger.Leg.debit(clearingOf(t), t.amount()),
+                            Ledger.Leg.credit(suspense, t.amount())))
+                    .describedAs("Late success of failed charge " + t.reference() + ": refund due to payer")
+                    .withMetadata(Map.of("railTx", t.id().toString(), "purpose", t.purpose(),
+                            "purposeId", String.valueOf(t.purposeId()))));
+            ops.raise("late_charge_refund_due", "high", "rail_tx:" + t.reference(), Map.of(
+                    "railTx", t.id().toString(), "purpose", t.purpose(), "purposeId", String.valueOf(t.purposeId()),
+                    "amount", t.amount(), "currency", cur, "rail", t.rail(),
+                    "journalTx", posted.transactionId().toString(),
+                    "note", "Collected after the payment was recorded as failed. Held in " + suspense
+                            + ", not in any merchant balance. Refund the payer of this rail transaction."));
+        } else if (custodianBackstop != null) {
+            // The money did leave the trust account: count it as settled outflow (released on failure).
+            custodianBackstop.onOutboundSucceeded(t.id(), t.amount(), t.currency(), accraDate(t));
+        }
+        events.publishEvent(new RailEvents.LateSucceeded(t.id(), t.rail(), t.direction(), t.purpose(), t.purposeId(),
+                t.amount(), result.amount(), result.railReference()));
     }
 
     private void handleNotFound(RailTx t) {
