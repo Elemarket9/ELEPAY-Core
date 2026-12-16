@@ -43,6 +43,19 @@ public class SimulatedRail implements PaymentRail {
         this.baseUrl = baseUrl;
     }
 
+    /** Only the test-classpath simulator owns this fixture. Never alter a configured account. */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    void prepareSimulatedTrustAccount() {
+        db.sql("""
+                UPDATE custodian_trust_account
+                   SET bank_code = 'SANDBOX', bank_account_number = 'SIMULATED',
+                       outflow_frozen = false, updated_by = 'sandbox-fixture'
+                 WHERE id = '00000000-0000-0000-0000-000000000049'
+                   AND bank_code = 'UNCONFIGURED' AND bank_account_number = 'UNCONFIGURED'
+                   AND last_reconciled_bank_balance_pesewas IS NULL AND updated_by = 'system'
+                """).update();
+    }
+
     @Override public String name() { return "sandbox"; }
 
     @Override public boolean callbacksAreAuthoritative() { return true; }
@@ -74,7 +87,7 @@ public class SimulatedRail implements PaymentRail {
         if (outcome.equals("timeout_succeeded")) return Result.unknown("Simulated timeout after rail accepted request");
         if (outcome.equals("decline")) return new Result(Status.FAILED, "SIM-" + reference, amount, "GHS", 0L, null, "Declined by simulated rail");
         String redirect = "card".equals(channel) ? baseUrl + "/v1/public/sandbox-rail/authorize/" + reference
-                // Like the GhIPSS rail, a GhQR charge returns the code to display (carrying the rail reference).
+                // A simulated QR charge returns the code to display (carrying the rail reference).
                 : "ghqr".equals(channel) ? com.elepay.common.qr.EmvcoQr.builder().merchantName("Sandbox Merchant")
                         .reference(reference).build()
                 : null;

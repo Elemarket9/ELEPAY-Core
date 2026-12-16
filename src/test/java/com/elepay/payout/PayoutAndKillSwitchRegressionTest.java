@@ -283,6 +283,7 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
 
         ExternalWalletWithdrawalEngine engine1 = new ExternalWalletWithdrawalEngine(
                 null, funding, compliance, payouts, db, txManager);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(engine1, "configureNetworks", "mtn");
 
         // Caller tries to forge kycTier = 3 for a Tier 1 customer (Tier 1 limit = 100,000 pesewas)
         var forgedReq = new EnterpriseWithdrawalRequest(
@@ -306,6 +307,7 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
         // Simulate restart with a fresh engine instance: PostgreSQL idempotency returns replay
         ExternalWalletWithdrawalEngine engine2 = new ExternalWalletWithdrawalEngine(
                 null, funding, compliance, payouts, db, txManager);
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(engine2, "configureNetworks", "mtn");
         var res2 = engine2.requestWithdrawal(validReq);
         assertThat(res2.replayed()).isTrue();
         assertThat(res2.withdrawalId()).isEqualTo(res1.withdrawalId());
@@ -329,6 +331,7 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
 
         Payouts customPayouts = new Payouts(db, ledger, rails, notFoundVerifier, outbox, audit, ops, json,
                 events, null, velocityService);
+        customPayouts.setPayoutLimits("mtn");
 
         long beforeHourly = db.sql("SELECT COALESCE(SUM(total_outflow_pesewas), 0) FROM payout_global_velocity_window WHERE window_type = 'HOURLY'")
                 .query(Long.class).single();
