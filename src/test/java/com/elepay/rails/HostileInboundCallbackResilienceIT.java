@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -46,6 +47,8 @@ import org.springframework.test.context.DynamicPropertySource;
  * body only.
  */
 @DisplayName("Hostile inbound rail callback resilience (ledger + idempotency)")
+// Its settings need an app of its own; close it afterwards so it does not keep database connections from later tests.
+@DirtiesContext
 class HostileInboundCallbackResilienceIT extends PostgresTestBase {
 
     @DynamicPropertySource
