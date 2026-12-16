@@ -117,7 +117,7 @@ class FxServiceTest {
     @Test
     @DisplayName("075: CardTokenVault envelope encryption encrypts PAN and network tokens with AES-GCM-256")
     void testCardTokenVaultEnvelopeEncryption() {
-        CardTokenVault vault = new CardTokenVault("0123456789abcdef0123456789abcdef");
+        CardTokenVault vault = new CardTokenVault("dGVzdC1vbmx5LWNhcmQtdmF1bHQta2V5LTMyLWJ5dGU=");
 
         // 1. Tokenize card
         String rawPan = "4111111111111111";
@@ -133,13 +133,8 @@ class FxServiceTest {
         assertThat(tokenized.status()).isEqualTo("active");
 
         // Verify EnvelopeEncryption round-trip with vault's derived master KEK (Algorithm 075)
-        byte[] kekBytes;
-        try {
-            kekBytes = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest("0123456789abcdef0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        // A pre-ring ENC:v1 envelope (its KEK was the root key itself) still decrypts.
+        byte[] kekBytes = java.util.Base64.getDecoder().decode("dGVzdC1vbmx5LWNhcmQtdmF1bHQta2V5LTMyLWJ5dGU=");
         javax.crypto.SecretKey masterKek = new javax.crypto.spec.SecretKeySpec(kekBytes, "AES");
         String panEnvelope = com.elepay.security.EnvelopeEncryption.encrypt(
                 rawPan, "card:" + tokenized.id() + ":pan", "elepay-kms-card-vault", 1, masterKek
@@ -176,7 +171,7 @@ class FxServiceTest {
     @Test
     @DisplayName("075: CardTokenVault enforces Luhn checksum and rejects invalid PAN")
     void testCardTokenVaultLuhnValidation() {
-        CardTokenVault vault = new CardTokenVault("0123456789abcdef0123456789abcdef");
+        CardTokenVault vault = new CardTokenVault("dGVzdC1vbmx5LWNhcmQtdmF1bHQta2V5LTMyLWJ5dGU=");
 
         assertThat(CardTokenVault.passesLuhn("4111111111111111")).isTrue();
         assertThat(CardTokenVault.passesLuhn("4111111111111112")).isFalse();

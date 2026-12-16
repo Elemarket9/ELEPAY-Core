@@ -37,7 +37,7 @@ class CardTokenVaultTest {
             return 1;
         });
 
-        vault = new CardTokenVault(db, binLookup, "0123456789abcdef0123456789abcdef");
+        vault = new CardTokenVault(db, binLookup, "dGVzdC1vbmx5LWNhcmQtdmF1bHQta2V5LTMyLWJ5dGU=");
     }
 
     @Test

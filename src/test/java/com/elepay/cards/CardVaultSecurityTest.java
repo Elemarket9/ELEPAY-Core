@@ -18,9 +18,8 @@ class CardVaultSecurityTest {
         String pan = "4022340123456789";
 
         String encrypted = vault.encryptPan(cardId, pan);
-        assertThat(encrypted).startsWith("v1:env:");
+        assertThat(encrypted).startsWith("ENC:v2:mk-1:card-pan:A256GCM:");
         assertThat(encrypted).doesNotContain(pan);
-        assertThat(encrypted).doesNotContain("ENC:");
 
         String decrypted = vault.decryptPan(cardId, encrypted);
         assertThat(decrypted).isEqualTo(pan);

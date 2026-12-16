@@ -58,7 +58,7 @@ class PosDukptTest extends PostgresTestBase {
         // 4. Verify encrypted_ipek is envelope-encrypted in DB
         String storedIpek = db.sql("SELECT encrypted_ipek FROM pos_terminal_dukpt_key WHERE terminal_id = :tid")
                 .param("tid", terminalId).query(String.class).single();
-        assertThat(storedIpek).startsWith("ENC:v1:");
+        assertThat(storedIpek).startsWith("ENC:v2:");
     }
 
     @Test

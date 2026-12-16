@@ -46,8 +46,8 @@ class CardVaultSecurityIT extends PostgresTestBase {
         record Row(String encrypted, String fingerprint, int version) {}
         Row row = db.sql("SELECT encrypted_pan, fingerprint, fingerprint_version FROM card_token WHERE token = :t")
                 .param("t", token).query((rs, i) -> new Row(rs.getString(1), rs.getString(2), rs.getInt(3))).single();
-        assertThat(row.encrypted()).startsWith("v3:").doesNotContain("4111111111111111");
-        assertThat(row.version()).isEqualTo(2);
+        assertThat(row.encrypted()).startsWith("ENC:v2:mk-1:card-token:A256GCM:").doesNotContain("4111111111111111");
+        assertThat(row.version()).isEqualTo(3);
         // The old fingerprint was an unkeyed hash anyone could recompute from a guessed card number.
         assertThat(row.fingerprint()).isNotEqualTo(Idempotency.sha256("elepay:card:fingerprint:4111111111111111"));
         assertThat(vault.decryptPanForRail(token)).isEqualTo("4111111111111111");
@@ -59,7 +59,7 @@ class CardVaultSecurityIT extends PostgresTestBase {
     void cardsSavedByEarlierReleasesAreUpgraded() throws Exception {
         // A row as the old code wrote it: the published default key, no AAD, unkeyed fingerprint.
         String pan = "5123456789012346";
-        byte[] key = Arrays.copyOf(legacyFixtureKey.getBytes(StandardCharsets.UTF_8), 32);
+        byte[] key = Base64.getDecoder().decode(legacyFixtureKey);
         byte[] iv = new byte[12];
         new SecureRandom().nextBytes(iv);
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
@@ -80,7 +80,7 @@ class CardVaultSecurityIT extends PostgresTestBase {
         assertThat(vault.upgradeLegacyRows()).isGreaterThanOrEqualTo(1);
         String stored = db.sql("SELECT encrypted_pan FROM card_token WHERE token = :t").param("t", token)
                 .query(String.class).single();
-        assertThat(stored).startsWith("v2:");
+        assertThat(stored).startsWith("ENC:v2:mk-1:card-token:");
         assertThat(vault.decryptPanForRail(token)).isEqualTo(pan);
         assertThat(vault.upgradeLegacyRows()).isZero();
     }

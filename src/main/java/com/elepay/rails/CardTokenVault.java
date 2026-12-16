@@ -2,8 +2,10 @@ package com.elepay.rails;
 
 import com.elepay.common.ApiException;
 import com.elepay.common.Idempotency;
+import com.elepay.security.EnvelopeEncryption;
+import com.elepay.security.KeyRotationService;
+import com.elepay.security.MasterKeyRing;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.*;
@@ -30,24 +32,28 @@ import org.springframework.transaction.annotation.Transactional;
  * </ul>
  */
 @Service
-public class CardTokenVault {
+public class CardTokenVault implements KeyRotationService.TargetSource {
     private static final Logger log = LoggerFactory.getLogger(CardTokenVault.class);
     private static final int GCM_TAG_LENGTH = 128;
     private static final int GCM_IV_LENGTH = 12;
 
-    /** Ciphertext written with the configured key carries this prefix; older rows have none. */
+    /** Pre-ring ciphertext (root key used directly, constant AAD); read-only. */
     static final String V2 = "v2:";
+    /** Pre-ring ciphertext (root key used directly, token-bound AAD); read-only. */
+    private static final String V3 = "v3:";
+    /** Fingerprints keyed with the HKDF card-fingerprint subkey of the current master key. */
+    static final int FINGERPRINT_VERSION = 3;
+    private static final byte[] LEGACY_FINGERPRINT_LABEL = "elepay:card-fingerprint:v2".getBytes(StandardCharsets.UTF_8);
 
     private final JdbcClient db;
     private final CardBinLookupService binLookup;
-    private final byte[] vaultKey;
-    private final byte[] fingerprintKey;
+    private final MasterKeyRing ring;
+    /** Key of unprefixed rows written by the earliest releases: exactly 32 bytes, supplied only for a migration. */
     private final byte[] legacyKey;
     private final org.springframework.transaction.support.TransactionTemplate tx;
-    private final SecureRandom rng = new SecureRandom();
 
     public CardTokenVault(JdbcClient db, CardBinLookupService binLookup, String masterKey) {
-        this(db, binLookup, masterKey, "", null);
+        this(db, binLookup, masterKey, "");
     }
 
     public CardTokenVault(
@@ -56,52 +62,26 @@ public class CardTokenVault {
             String masterKey,
             String legacyMasterKey
     ) {
-        this(db, binLookup, masterKey, legacyMasterKey, null);
+        this(db, binLookup, MasterKeyRing.fromBase64(masterKey), legacyMasterKey, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public CardTokenVault(
             JdbcClient db,
             CardBinLookupService binLookup,
-            @Value("${elepay.vault.master-key:}") String masterKey,
+            MasterKeyRing ring,
             @Value("${elepay.vault.legacy-master-key:}") String legacyMasterKey,
             @org.springframework.beans.factory.annotation.Autowired(required = false)
             org.springframework.transaction.PlatformTransactionManager tm
     ) {
         this.db = db;
         this.binLookup = binLookup;
-        this.vaultKey = vaultKey(masterKey);
-        // Separate key for fingerprints, derived from the vault key (key separation).
-        this.fingerprintKey = hmac(vaultKey, "elepay:card-fingerprint:v2".getBytes(StandardCharsets.UTF_8));
-        // Legacy token migration is opt-in, with the old key supplied externally.
-        // A hardcoded fallback would allow anyone with the source to decrypt historic PANs.
+        this.ring = ring;
+        // Legacy token migration is opt-in, with the old key supplied externally as base64 of its 32 bytes.
+        // There is no padding or truncation: a key of any other length is refused.
         this.legacyKey = legacyMasterKey == null || legacyMasterKey.isBlank()
-                ? null : Arrays.copyOf(legacyMasterKey.getBytes(StandardCharsets.UTF_8), 32);
+                ? null : MasterKeyRing.parseKey("elepay.vault.legacy-master-key", legacyMasterKey, false);
         this.tx = tm != null ? new org.springframework.transaction.support.TransactionTemplate(tm) : null;
-    }
-
-    /**
-     * The 256-bit vault key: base64 of 32 random bytes in production. A non-production passphrase of at least
-     * 32 characters is stretched with SHA-256. There is no default.
-     */
-    static byte[] vaultKey(String configured) {
-        if (configured == null || configured.isBlank()) {
-            throw new IllegalStateException("elepay.vault.master-key is required (base64 of 32 random bytes)");
-        }
-        try {
-            byte[] decoded = Base64.getDecoder().decode(configured.trim());
-            if (decoded.length == 32) return decoded;
-        } catch (IllegalArgumentException notBase64) {
-            // fall through to passphrase handling
-        }
-        if (configured.length() < 32) {
-            throw new IllegalStateException("elepay.vault.master-key must be base64 of 32 bytes or at least 32 characters");
-        }
-        try {
-            return java.security.MessageDigest.getInstance("SHA-256").digest(configured.getBytes(StandardCharsets.UTF_8));
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     static byte[] hmac(byte[] key, byte[] data) {
@@ -114,9 +94,27 @@ public class CardTokenVault {
         }
     }
 
-    /** Keyed fingerprint (PCI DSS 3.5.1.1): HMAC-SHA256 of the card number under a vault-derived key. */
+    /** Keyed fingerprint (PCI DSS 3.5.1.1): HMAC-SHA256 under the card-fingerprint subkey of the current master key. */
     String fingerprint(String pan) {
-        return java.util.HexFormat.of().formatHex(hmac(fingerprintKey, pan.getBytes(StandardCharsets.UTF_8)));
+        return HexFormat.of().formatHex(ring.hmac(MasterKeyRing.Purpose.CARD_FINGERPRINT, bytes(pan)));
+    }
+
+    /**
+     * Every fingerprint this card may be stored under: one per key in the ring, plus the pre-ring derivation, so
+     * de-duplication keeps working while the re-encryption job rewrites fingerprints after a rotation.
+     */
+    List<String> fingerprintCandidates(String pan) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        HexFormat hex = HexFormat.of();
+        for (byte[] fp : ring.hmacAll(MasterKeyRing.Purpose.CARD_FINGERPRINT, bytes(pan))) out.add(hex.formatHex(fp));
+        for (String fp : ring.mapLegacy(root -> hex.formatHex(hmac(hmac(root.getEncoded(), LEGACY_FINGERPRINT_LABEL), bytes(pan))))) {
+            out.add(fp);
+        }
+        return List.copyOf(out);
+    }
+
+    private static byte[] bytes(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
     }
 
     public record CardInput(
@@ -191,6 +189,7 @@ public class CardTokenVault {
         // Compute masked PAN: keep first 6 and last 4, mask middle
         String maskedPan = maskPan(cleanPan);
         String fingerprint = fingerprint(cleanPan);
+        List<String> fingerprints = fingerprintCandidates(cleanPan);
 
         // Serialize concurrent tokenization for the same owner + card fingerprint within this transaction
         String dedupeOwner = input.customerId() != null
@@ -202,8 +201,8 @@ public class CardTokenVault {
                     .query(Object.class)
                     .list();
             Optional<TokenizedCard> existing = input.customerId() != null
-                    ? findByFingerprint(input.customerId(), fingerprint)
-                    : findByOwnerFingerprint(input.ownerSubject(), fingerprint);
+                    ? findByAnyFingerprint("customer_id", input.customerId(), fingerprints)
+                    : findByAnyFingerprint("owner_subject", input.ownerSubject(), fingerprints);
             if (existing.isPresent() && "active".equals(existing.get().status())) {
                 return existing.get();
             }
@@ -218,7 +217,8 @@ public class CardTokenVault {
                                         issuer_bank, expiry_month, expiry_year, cardholder_name,
                                         encrypted_pan, status, owner_subject, fingerprint_version)
                 VALUES (:id, :tok, :cust, :masked, :fp, :scheme, :ctype, :bank, :month, :year,
-                        :name, :enc, 'active', :owner, 2)""")
+                        :name, :enc, 'active', :owner, :fpv)""")
+                .param("fpv", FINGERPRINT_VERSION)
                 .param("owner", input.ownerSubject())
                 .param("id", id)
                 .param("tok", token)
@@ -256,6 +256,15 @@ public class CardTokenVault {
         return db.sql("SELECT * FROM card_token WHERE owner_subject = :owner AND fingerprint = :fp AND status = 'active' ORDER BY created_at ASC LIMIT 1")
                 .param("owner", ownerSubject)
                 .param("fp", fingerprint)
+                .query(this::mapRecord)
+                .optional();
+    }
+
+    private Optional<TokenizedCard> findByAnyFingerprint(String ownerColumn, Object owner, List<String> fingerprints) {
+        return db.sql("SELECT * FROM card_token WHERE " + ownerColumn + " = :owner AND fingerprint IN (:fps)"
+                        + " AND status = 'active' ORDER BY created_at ASC LIMIT 1")
+                .param("owner", owner)
+                .param("fps", fingerprints)
                 .query(this::mapRecord)
                 .optional();
     }
@@ -305,43 +314,55 @@ public class CardTokenVault {
     }
 
     /**
-     * Upgrades rows written by earlier releases: re-encrypts each card number under the configured vault key
-     * and replaces the unkeyed fingerprint with a keyed one. Safe to run repeatedly.
+     * Moves every row not yet under the current master key (older vault formats, a previous key, or a pre-ring
+     * fingerprint) to {@code ENC:v2} under the current key with a current keyed fingerprint. Batched, transactional
+     * per batch, safe alongside traffic and to run repeatedly; the scheduled job in KeyRotationMonitor does the same.
      */
-    @Transactional
     public int upgradeLegacyRows() {
-        record Legacy(UUID id, String encrypted) {}
-        List<Legacy> rows = db.sql("""
-                SELECT id, encrypted_pan FROM card_token
-                WHERE fingerprint_version < 2 OR (encrypted_pan NOT LIKE 'v2:%' AND encrypted_pan NOT LIKE 'v3:%')
-                FOR UPDATE SKIP LOCKED""")
-                .query((rs, i) -> new Legacy(rs.getObject(1, UUID.class), rs.getString(2))).list();
-        int upgraded = 0;
-        for (Legacy row : rows) {
-            String pan;
-            try {
-                pan = decrypt(row.encrypted());
-            } catch (IllegalStateException e) {
-                log.warn("Card token {} could not be decrypted for upgrade; set elepay.vault.legacy-master-key", row.id());
-                continue;
-            }
-            db.sql("""
-                    UPDATE card_token SET encrypted_pan = :enc, fingerprint = :fp, fingerprint_version = 2,
-                           updated_at = now() WHERE id = :id""")
-                    .param("enc", encrypt(pan)).param("fp", fingerprint(pan)).param("id", row.id()).update();
-            upgraded++;
+        int total = 0;
+        while (true) {
+            var run = KeyRotationService.reEncrypt(db, tx, reEncryptionTarget(), ring.currentPrefix(), 500, 20);
+            total += run.rewritten();
+            if (run.rewritten() == 0 || run.remaining() == 0) break;
         }
-        if (upgraded > 0) log.info("Upgraded {} card tokens to the configured vault key and keyed fingerprints", upgraded);
-        return upgraded;
+        if (total > 0) log.info("Upgraded {} card tokens to master key {}", total, ring.currentKeyId());
+        return total;
     }
 
+    /**
+     * One bounded pass at start-up (at most 10,000 rows) so rows from older releases move promptly; the scheduled
+     * job in KeyRotationMonitor finishes anything left without holding up start-up.
+     */
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
     void upgradeOnStartup() {
-        if (tx != null) {
-            tx.executeWithoutResult(s -> upgradeLegacyRows());
-        } else {
-            upgradeLegacyRows();
+        try {
+            KeyRotationService.reEncrypt(db, tx, reEncryptionTarget(), ring.currentPrefix(), 500, 20);
+        } catch (RuntimeException e) {
+            log.warn("Start-up card token upgrade did not complete ({}); the scheduled job will retry",
+                    e.getClass().getSimpleName());
         }
+    }
+
+    /** {@code card_token.encrypted_pan} for the re-encryption job, with the fingerprint rewritten alongside. */
+    public KeyRotationService.ReEncryptionTarget reEncryptionTarget() {
+        return new KeyRotationService.ReEncryptionTarget("card-token", "card_token", "encrypted_pan", List.of("token"),
+                null, "fingerprint_version < " + FINGERPRINT_VERSION, row -> {
+                    String token = (String) row.columns().get("token");
+                    String pan = decrypt(row.value(), token);
+                    String enc = encrypt(pan, token);
+                    if (!pan.equals(decrypt(enc, token))) throw new IllegalStateException("re-encrypted PAN did not read back");
+                    Map<String, Object> updates = new LinkedHashMap<>();
+                    updates.put("encrypted_pan", enc);
+                    updates.put("fingerprint", fingerprint(pan));
+                    updates.put("fingerprint_version", FINGERPRINT_VERSION);
+                    updates.put("updated_at", OffsetDateTime.now());
+                    return updates;
+                });
+    }
+
+    @Override
+    public List<KeyRotationService.ReEncryptionTarget> reEncryptionTargets() {
+        return List.of(reEncryptionTarget());
     }
 
     public static boolean passesLuhn(String pan) {
@@ -376,73 +397,77 @@ public class CardTokenVault {
         return "card";
     }
 
-    private static final String V3 = "v3:";
-    private static final byte[] AAD = "elepay:card_token:pan:v2".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] LEGACY_V2_AAD = "elepay:card_token:pan:v2".getBytes(StandardCharsets.UTF_8);
 
-    private static byte[] aadForToken(String token) {
+    private static byte[] legacyV3Aad(String token) {
         return ("elepay:card_token:pan:v3:" + token).getBytes(StandardCharsets.UTF_8);
     }
 
-    private String encrypt(String plainText) {
-        return encryptWithAad(plainText, V2, AAD);
+    /** Ring context for a card number: bound to its token, shared with the cards module's vault. */
+    static String context(String token) {
+        return "card_token:" + token;
     }
 
     private String encrypt(String plainText, String token) {
-        return encryptWithAad(plainText, V3, aadForToken(token));
+        if (token == null || token.isBlank()) throw new IllegalStateException("Token binding required to encrypt a card");
+        return ring.encrypt(MasterKeyRing.Purpose.CARD_TOKEN, plainText, context(token));
     }
 
-    private String encryptWithAad(String plainText, String prefix, byte[] aad) {
-        try {
-            byte[] iv = new byte[GCM_IV_LENGTH];
-            rng.nextBytes(iv);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(vaultKey, "AES"), new GCMParameterSpec(GCM_TAG_LENGTH, iv));
-            cipher.updateAAD(aad);
-            byte[] cipherText = cipher.doFinal(plainText.getBytes(StandardCharsets.UTF_8));
-            byte[] combined = new byte[iv.length + cipherText.length];
-            System.arraycopy(iv, 0, combined, 0, iv.length);
-            System.arraycopy(cipherText, 0, combined, iv.length, cipherText.length);
-            return prefix + Base64.getEncoder().encodeToString(combined);
-        } catch (Exception e) {
-            throw new IllegalStateException("Vault encryption failure", e);
-        }
-    }
-
-    private String decrypt(String stored) {
-        return decrypt(stored, null);
-    }
-
+    /**
+     * Reads any format this table has held: {@code ENC:v2} (current), pre-ring {@code v3:} / {@code v2:} (root key
+     * used directly), pre-ring {@code ENC:v1} envelopes from the cards module, and unprefixed rows from the earliest
+     * releases (only with {@code elepay.vault.legacy-master-key}).
+     */
     private String decrypt(String stored, String token) {
-        boolean isV3 = stored.startsWith(V3);
-        boolean isV2 = stored.startsWith(V2);
-        boolean current = isV3 || isV2;
-        if (!current && legacyKey == null) {
+        if (stored == null) throw new IllegalStateException("Vault decryption failure");
+        if (MasterKeyRing.isV2(stored)) {
+            if (token == null || token.isBlank()) throw new IllegalStateException("Token binding required to decrypt");
+            return ring.decrypt(MasterKeyRing.Purpose.CARD_TOKEN, stored, context(token));
+        }
+        if (stored.startsWith("ENC:v1:")) {
+            EnvelopeEncryption.EncryptedField field = EnvelopeEncryption.EncryptedField.deserialize(stored);
+            return ring.firstLegacy(root -> EnvelopeEncryption.decrypt(field, root))
+                    .orElseThrow(() -> new IllegalStateException("Vault decryption failure"));
+        }
+        if (stored.startsWith(V3)) {
+            if (token == null || token.isBlank()) {
+                throw new IllegalStateException("Token binding required to decrypt v3 ciphertext");
+            }
+            byte[] combined = decode(stored.substring(V3.length()));
+            return ring.firstLegacy(root -> gcmDecrypt(root.getEncoded(), combined, legacyV3Aad(token)))
+                    .orElseThrow(() -> new IllegalStateException("Vault decryption failure"));
+        }
+        if (stored.startsWith(V2)) {
+            byte[] combined = decode(stored.substring(V2.length()));
+            return ring.firstLegacy(root -> gcmDecrypt(root.getEncoded(), combined, LEGACY_V2_AAD))
+                    .orElseThrow(() -> new IllegalStateException("Vault decryption failure"));
+        }
+        if (legacyKey == null) {
             throw new IllegalStateException(
                     "Legacy card tokens require an externally supplied migration key; refusing fallback decryption");
         }
-        String base64Combined = isV3 ? stored.substring(V3.length())
-                : isV2 ? stored.substring(V2.length()) : stored;
         try {
-            byte[] combined = Base64.getDecoder().decode(base64Combined);
-            if (combined.length < GCM_IV_LENGTH) throw new IllegalArgumentException("Invalid ciphertext");
-            byte[] iv = Arrays.copyOfRange(combined, 0, GCM_IV_LENGTH);
-            byte[] cipherText = Arrays.copyOfRange(combined, GCM_IV_LENGTH, combined.length);
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(current ? vaultKey : legacyKey, "AES"),
-                    new GCMParameterSpec(GCM_TAG_LENGTH, iv));
-            if (isV3) {
-                if (token == null || token.isBlank()) {
-                    throw new IllegalStateException("Token binding required to decrypt v3 ciphertext");
-                }
-                cipher.updateAAD(aadForToken(token));
-            } else if (isV2) {
-                cipher.updateAAD(AAD);
-            }
-            byte[] plainText = cipher.doFinal(cipherText);
-            return new String(plainText, StandardCharsets.UTF_8);
+            return gcmDecrypt(legacyKey, decode(stored), null);
         } catch (Exception e) {
             throw new IllegalStateException("Vault decryption failure", e);
         }
+    }
+
+    private static byte[] decode(String b64) {
+        try {
+            return Base64.getDecoder().decode(b64);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("Vault decryption failure");
+        }
+    }
+
+    private static String gcmDecrypt(byte[] key, byte[] combined, byte[] aad) throws Exception {
+        if (combined.length < GCM_IV_LENGTH + GCM_TAG_LENGTH / 8) throw new IllegalArgumentException("Invalid ciphertext");
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"),
+                new GCMParameterSpec(GCM_TAG_LENGTH, combined, 0, GCM_IV_LENGTH));
+        if (aad != null) cipher.updateAAD(aad);
+        return new String(cipher.doFinal(combined, GCM_IV_LENGTH, combined.length - GCM_IV_LENGTH), StandardCharsets.UTF_8);
     }
 
     private TokenizedCard mapRecord(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
