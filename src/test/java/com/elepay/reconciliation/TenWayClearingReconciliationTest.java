@@ -101,6 +101,47 @@ class TenWayClearingReconciliationTest extends PostgresTestBase {
     }
 
     @Test
+    @DisplayName("A bank line is never matched by guessing between transactions or to part of another reference")
+    void similarOrSharedReferencesAreNotGuessed() {
+        String s = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String a = "test:guess:a:" + s + ":GHS";
+        String b = "test:guess:b:" + s + ":GHS";
+        ledger.openSystem(a, "clearing", "GHS", true);
+        ledger.openSystem(b, "clearing", "GHS", true);
+        post(a, b, "P" + s + "12", null, 10_000);                  // another reference that contains P<s>1
+        post(a, b, "k1-" + s, "SHARED" + s, 20_000);               // two equal transactions share a reference
+        post(a, b, "k2-" + s, "SHARED" + s, 20_000);
+        post(a, b, "k3-" + s, "PICK" + s, 30_000);                 // only one of the two has the right amount
+        post(a, b, "k4-" + s, "PICK" + s, 31_000);
+        post(a, b, "ONCE" + s, null, 40_000);                      // one transaction, two bank lines
+        post(a, b, "pay:WORD" + s + ":1", null, 50_000);           // reference as a whole part of the key
+
+        String mt940 = """
+                :20:GCB-GUESS-%1$s
+                :25:1010%1$s
+                :28C:00021/001
+                :60F:C260301GHS10000,00
+                :61:2603010301CR100,00NTRFNONREF//P%1$s1
+                :61:2603010301CR200,00NTRFNONREF//SHARED%1$s
+                :61:2603010301CR300,00NTRFNONREF//PICK%1$s
+                :61:2603010301CR400,00NTRFNONREF//ONCE%1$s
+                :61:2603010301CR400,00NTRFNONREF//ONCE%1$s
+                :61:2603010301CR500,00NTRFNONREF//WORD%1$s
+                :62F:C260301GHS11900,00
+                -
+                """.formatted(s);
+        var result = reconEngine.reconcileBatch(parser.ingestStatement("GCB", mt940).batchId());
+        assertThat(result.exactMatches()).as("PICK, the first ONCE and WORD").isEqualTo(3);
+        assertThat(result.missingInLedger()).as("the partial, the shared and the second ONCE").isEqualTo(3);
+    }
+
+    private void post(String from, String to, String key, String description, long amount) {
+        var posting = Ledger.Posting.of("guess_test", key, "PAYMENT",
+                List.of(Ledger.Leg.debit(from, amount), Ledger.Leg.credit(to, amount)));
+        ledger.post(description == null ? posting : posting.describedAs(description));
+    }
+
+    @Test
     @DisplayName("Empty or missing reference does not wildcard-match arbitrary ledger transaction")
     void testEmptyReferenceDoesNotMatchArbitraryLedgerTransaction() {
         // 1. Create an unrelated ledger transaction

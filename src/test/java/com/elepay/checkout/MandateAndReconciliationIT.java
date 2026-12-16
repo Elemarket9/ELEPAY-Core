@@ -130,6 +130,11 @@ class MandateAndReconciliationIT extends PostgresTestBase {
     @Test
     @DisplayName("Algorithm 049, 052, 053, 054: Exact 4-Way Matching, Fuzzy Matching, Fee Verification & Suspense Aging")
     void testReconciliationAndSuspense() {
+        // The contracted fee the statement is checked against.
+        db.sql("""
+                INSERT INTO partner_fee_schedule (rail, version, fee_bps, fixed_fee_pesewas, cap_pesewas)
+                VALUES ('mtn', 1, 100, 0, 1000) ON CONFLICT DO NOTHING
+                """).update();
         // Set up rail transactions for matching
         UUID txExactId = UUID.randomUUID();
         String exactRef = "MTN-REC-" + UUID.randomUUID().toString().substring(0, 8);

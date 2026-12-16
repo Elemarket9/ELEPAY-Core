@@ -28,6 +28,33 @@ export type WaiterOrder = {
   billRequested: boolean;
 };
 
+/** An open order at the branch that another waiter took. */
+export type ColleagueOrder = {
+  orderId: string;
+  tableNumber: string;
+  orderNumber: string;
+  takenBy: string | null;
+  kitchenStatus: string;
+  totalPesewas: number;
+};
+
+/** What a guest asked for with the QR code on their table. */
+export type GuestRequest = {
+  id: string;
+  tableNumber: string;
+  totalPesewas: number;
+  items: { variantId: string; name: string; quantity: number; notes: string | null }[];
+};
+
+/** Tables whose order left this waiter's list since the last look: cancelled, moved or taken over. */
+export function tablesNoLongerMine(
+  known: ReadonlyMap<string, string>,
+  orders: readonly WaiterOrder[]
+): string[] {
+  const open = new Set(orders.map((o) => o.orderId));
+  return [...known].filter(([id]) => !open.has(id)).map(([, table]) => table);
+}
+
 export type WaiterDraft = {
   merchant: string;
   tableId: string;

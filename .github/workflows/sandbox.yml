@@ -16,7 +16,7 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -35,7 +35,7 @@ jobs:
         working-directory: apps
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
           cache: npm
@@ -90,7 +90,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U elepay -d elepay_sandbox"
+          --health-cmd "pg_isready -h 127.0.0.1 -U elepay -d elepay_sandbox"
           --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine
@@ -122,7 +122,7 @@ jobs:
         run: mvn -B clean verify
 
       - name: Upload CycloneDX SBOM Artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cyclonedx-sbom
           path: target/bom.json
@@ -191,6 +191,33 @@ jobs:
             exit 1
           fi
           echo "Non-root user validation passed (UID: ${RUNNING_UID}, Configured: ${USER_SPEC})"
+
+      - name: Smoke-test first production migration with a fresh database
+        env:
+          ELEPAY_IMAGE_TAG: ci-test
+          ELEPAY_DB_NAME: elepay_ci
+          ELEPAY_DB_PASSWORD: ci-only-elepay-app-password
+          ELEPAY_DB_SUPERUSER_PASSWORD: ci-only-elepay-bootstrap-password
+          ELEPAY_FLYWAY_PASSWORD: ci-only-elepay-migrator-password
+          ELEPAY_REDIS_PASSWORD: unused-ci-redis-password
+          ELEPAY_OIDC_ISSUER: https://issuer.example.invalid
+          ELEPAY_OIDC_CLIENT_ID: ci-test
+          ELEPAY_OIDC_AUDIENCE: ci-test
+          ELEPAY_PUBLIC_BASE_URL: https://elepay.example.invalid
+          ELEPAY_VAULT_MASTER_KEY: unused-ci-only
+          ELEPAY_INTEGRITY_MAC_KEY: unused-ci-only
+          ELEPAY_INTEGRITY_ED25519_KEY: unused-ci-only
+          ELEPAY_INTEGRITY_MLDSA65_KEY: unused-ci-only
+          ELEPAY_TRUSTED_PROXIES: 172.30.240.1/32
+        run: |
+          compose=(docker compose --project-name "elepay-prod-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f deploy/docker-compose.prod.yml)
+          cleanup() {
+            "${compose[@]}" logs --no-color postgres elepay-migrate
+            "${compose[@]}" down --volumes
+          }
+          trap cleanup EXIT
+          # Start only Postgres and the one-shot migration; no app, credentials, or external payment rails.
+          "${compose[@]}" up --no-build --abort-on-container-exit --exit-code-from elepay-migrate elepay-migrate
 
       - name: Container Build Secret Scan (TruffleHog)
         uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # audited 2026-11-23

@@ -14,6 +14,13 @@ describe("money", () => {
     expect(parseMoney("1.999")).toBeNull();
     expect(parseMoney("abc")).toBeNull();
   });
+  it("allows thousands separators only in groups of three before the decimal", () => {
+    expect(parseMoney(" 1,234.50 ")).toBe(123450);
+    expect(parseMoney("999,999,999.99")).toBe(99999999999);
+    for (const input of ["12,50", ",10", "50,", "1,,234", "1,23,456", "1.2,5", "1,000,000,000"]) {
+      expect(parseMoney(input)).toBeNull();
+    }
+  });
   it("treats local and +233 forms as the same number", () => {
     expect(normalizeGhanaPhone("024 123 4567")).toBe("233241234567");
     expect(normalizeGhanaPhone("+233 24 123 4567")).toBe("233241234567");

@@ -27,6 +27,8 @@ import {
   type SplitPlan,
   type SubBill,
 } from "./pos/PosTenderPanel";
+import { OfflineSalesPanel } from "./pos/OfflineSalesPanel";
+import { isConnectionProblem } from "./pos/offlineSales";
 import { IconCheckCircle, IconChefHat, IconPrinter, IconSearch } from "./ui/Icons";
 
 /*
@@ -282,6 +284,25 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const [order, setOrder] = useState<PosOrder | null>(null);
   const [orderKey, setOrderKey] = useState<string>(() => newKey());
   const [receipt, setReceipt] = useState<{ receipt: PosReceipt; order: PosOrder } | null>(null);
+  const [receiptLink, setReceiptLink] = useState<string | null>(null);
+  /** The server could not be reached for this sale. Only then is an offline cash sale offered. */
+  const [unreachable, setUnreachable] = useState(() => navigator.onLine === false);
+  const connected = useCallback(() => setUnreachable(false), []);
+  useEffect(() => {
+    const lost = () => setUnreachable(true);
+    window.addEventListener("offline", lost);
+    window.addEventListener("online", connected);
+    return () => { window.removeEventListener("offline", lost); window.removeEventListener("online", connected); };
+  }, [connected]);
+
+  async function shareReceipt(orderId: string) {
+    setError(null);
+    try {
+      const { url } = await api<{ url: string }>(`/v1/pos/orders/${orderId}/receipt/share`, { method: "POST" });
+      setReceiptLink(url);
+      if (navigator.share) await navigator.share({ title: "Receipt", url }).catch(() => undefined);
+    } catch (e) { setError(message(e)); }
+  }
 
   const [heldCarts, setHeldCarts] = useState<HeldCart[]>([]);
   const [holdCustomer, setHoldCustomer] = useState("");
@@ -374,6 +395,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
         idempotencyKey: orderKey,
       });
       setOrder(created);
+      setUnreachable(false);
       if (orderType === "DINE_IN" && tableId) {
         try {
           await api(`/v1/restaurant/tables/${tableId}/seat?orderId=${encodeURIComponent(created.id)}`, { method: "POST" });
@@ -385,6 +407,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
       return created;
     } catch (e) {
       if (isFeatureNotEnabled(e)) setModuleDisabled(true);
+      setUnreachable(isConnectionProblem(e));
       throw e;
     }
   }
@@ -715,11 +738,14 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
         </div>
         <pre className="receipt">{receipt.receipt.escposFormattedText}</pre>
         <div className="flex-row">
-          <button onClick={() => { setReceipt(null); setKdsTicket(null); }}>New sale</button>
+          <button onClick={() => { setReceipt(null); setReceiptLink(null); setKdsTicket(null); }}>New sale</button>
+          <button type="button" className="secondary" onClick={() => void shareReceipt(receipt.order.id)}>Share receipt link</button>
           <button type="button" className="secondary" onClick={() => window.print()}>
             <IconPrinter size={15} /> Print receipt
           </button>
         </div>
+        {error && <p className="notice error" role="alert">{error}</p>}
+        {receiptLink && <label>Receipt link<input className="mono" readOnly value={receiptLink} onFocus={(e) => e.target.select()} /></label>}
       </div>
     );
   }
@@ -733,6 +759,15 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
         onSelectTerminal={setTerminal}
         onSelectCashier={setCashier}
         onModuleDisabled={disablePos}
+      />
+      <OfflineSalesPanel
+        merchantId={merchant.id}
+        sale={unreachable && !order && !selectedTableOrderId && cart.length > 0 && terminal && cashier && orderType !== "DINE_IN"
+          && effectiveDiscount === 0 && taxValid
+          ? { branchId: terminal.branchId, terminalId: terminal.id, cashierId: cashier.id, lines: cart, taxPesewas: tax, totalPesewas: total, forKitchen: orderType !== "STANDARD" }
+          : null}
+        onSaved={() => { setCart([]); setOrderKey(newKey()); }}
+        onConnected={connected}
       />
 
       <div className="pos-layout">
