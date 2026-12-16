@@ -15,14 +15,16 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>Custody is on from launch. Any operations administrator can switch it off, for the whole platform or
  * one merchant, at once and with a recorded reason. Switching it back on, platform-wide or for a merchant,
- * is reserved to the main administrator.
+ * is reserved to the main administrator. Every switch needs a fresh security-key sign-in ({@link FreshStrongAuth}).
  */
 @RestController
 public class CustodyModeController {
     private final PaymentCustody custody;
+    private final FreshStrongAuth freshAuth;
 
-    public CustodyModeController(PaymentCustody custody) {
+    public CustodyModeController(PaymentCustody custody, FreshStrongAuth freshAuth) {
         this.custody = custody;
+        this.freshAuth = freshAuth;
     }
 
     public record DeploymentCustody(CustodyMode deploymentMode, boolean custodial) {}
@@ -49,6 +51,7 @@ public class CustodyModeController {
         } else {
             actor.requireOpsAdmin();
         }
+        freshAuth.require(request.enabled() ? "switch payment custody on" : "switch payment custody off");
         return custody.setPlatformEnabled(request.enabled(), request.reason(), actor.subject());
     }
 
@@ -81,6 +84,7 @@ public class CustodyModeController {
         if (mode.isCustodial()) {
             actor.requireMainAdmin();
         }
+        freshAuth.require("change a merchant's payment custody");
         return custody.setMerchantMode(merchantId, mode, request.reason(), actor.subject());
     }
 }

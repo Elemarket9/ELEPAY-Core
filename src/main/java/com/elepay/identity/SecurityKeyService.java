@@ -313,10 +313,14 @@ public class SecurityKeyService {
         return codes;
     }
 
-    /** Another ops_admin removes every key and recovery code of an account (lost keys). */
+    /**
+     * Another ops_admin removes every key and recovery code of an account (lost keys). The request needs a fresh
+     * security-key sign-in and, with dual control on, a different administrator's approval before anything changes.
+     */
     @Transactional
     public int adminReset(Actor actor, UUID callerAccountId, UUID targetAccountId, String reason) {
         actor.requireOpsAdmin();
+        if (freshAuth != null) freshAuth.require("reset another person's security keys");
         if (callerAccountId != null && callerAccountId.equals(targetAccountId)) {
             throw ApiException.forbidden("Another ops admin must reset your security keys");
         }
@@ -324,19 +328,62 @@ public class SecurityKeyService {
         if (isSameOperatorEmail(target.email(), actor.subject())) {
             throw ApiException.forbidden("Another ops admin must reset your security keys");
         }
-        String why = reason == null || reason.isBlank() ? "admin_reset" : reason.strip();
-        if (why.length() > 200) why = why.substring(0, 200);
+        String why = cleanReason(reason);
+        DualControlGate gate = dualControl == null ? null : dualControl.getIfAvailable();
+        if (gate != null && gate.enforced()) {
+            Map<String, Object> payload = new java.util.LinkedHashMap<>();
+            payload.put("accountId", target.id().toString());
+            payload.put("email", target.email());
+            payload.put("reason", why);
+            if (callerAccountId != null) payload.put("makerAccountId", callerAccountId.toString());
+            gate.hold(DualControlGate.SECURITY_KEY_RESET, "auth_account", target.id().toString(), payload,
+                    "Reset security keys of " + target.email() + ": " + why, actor);
+        }
+        return revokeAll(actor.subject(), target, why, Map.of());
+    }
+
+    /** Runs an approved {@link DualControlGate#SECURITY_KEY_RESET}; the checker may not be the key holder. */
+    @Transactional
+    public int applyApprovedReset(UUID targetAccountId, String reason, String makerSubject, String checkerSubject,
+                                  UUID checkerAccountId) {
+        Account target = requireAccount(targetAccountId);
+        if ((checkerAccountId != null && checkerAccountId.equals(target.id()))
+                || isSameOperatorEmail(target.email(), checkerSubject)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "maker_checker_self_approval",
+                    "You cannot approve a reset of your own security keys");
+        }
+        return revokeAll(makerSubject, target, cleanReason(reason), Map.of("approvedBy", checkerSubject));
+    }
+
+    private int revokeAll(String bySubject, Account target, String why, Map<String, Object> extra) {
         int revoked = db.sql("""
                 UPDATE auth_security_key SET revoked_at = now(), revoked_by = :by, revoked_reason = :why
                 WHERE account_id = :a AND revoked_at IS NULL""")
-                .param("by", actor.subject()).param("why", "admin_reset: " + why).param("a", target.id()).update();
+                .param("by", bySubject).param("why", "admin_reset: " + why).param("a", target.id()).update();
         revokeRecoveryCodes(target.id());
         if (sessions != null) sessions.revokeAllForUser(target.id().toString(), target.email());
         if (audit != null) {
-            audit.record(actor.subject(), "auth.security_keys_reset_by_admin", "auth_account:" + target.id(),
-                    Map.of("email", target.email(), "revokedKeys", revoked, "reason", why));
+            Map<String, Object> details = new java.util.LinkedHashMap<>(Map.of(
+                    "email", target.email(), "revokedKeys", revoked, "reason", why));
+            details.putAll(extra);
+            audit.record(bySubject, "auth.security_keys_reset_by_admin", "auth_account:" + target.id(), details);
         }
         return revoked;
+    }
+
+    private static String cleanReason(String reason) {
+        String why = reason == null || reason.isBlank() ? "admin_reset" : reason.strip();
+        return why.length() > 200 ? why.substring(0, 200) : why;
+    }
+
+    private FreshStrongAuth freshAuth;
+    private org.springframework.beans.factory.ObjectProvider<DualControlGate> dualControl;
+
+    @Autowired(required = false)
+    void setStepUpAndDualControl(FreshStrongAuth freshAuth,
+                                 org.springframework.beans.factory.ObjectProvider<DualControlGate> dualControl) {
+        this.freshAuth = freshAuth;
+        this.dualControl = dualControl;
     }
 
     static boolean isSameOperatorEmail(String targetEmail, String actorSubject) {

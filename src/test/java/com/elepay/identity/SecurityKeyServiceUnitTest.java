@@ -48,15 +48,38 @@ class SecurityKeyServiceUnitTest {
     // ---- ProductionSafetyCheck: security key settings ------------------------------------------------------
 
     @Test
-    void securityKeysMayBeLeftUnconfiguredInProduction() {
-        assertThat(ProductionSafetyCheck.securityKeyProblems(new MockEnvironment())).isEmpty();
+    void productionRefusesToStartWithoutMandatorySecurityKeys() {
+        assertThat(ProductionSafetyCheck.securityKeyProblems(new MockEnvironment()))
+                .anySatisfy(p -> assertThat(p).contains("elepay.auth.security-key.required must be true"))
+                .anySatisfy(p -> assertThat(p).contains("ELEPAY_SECURITY_KEY_RP_ID"))
+                .anySatisfy(p -> assertThat(p).contains("ELEPAY_SECURITY_KEY_ORIGINS"));
     }
 
     @Test
     void mandatoryModeNeedsTheFeatureConfigured() {
         var env = new MockEnvironment().withProperty("elepay.auth.security-key.required", "true");
         assertThat(ProductionSafetyCheck.securityKeyProblems(env))
-                .singleElement().asString().contains("ELEPAY_SECURITY_KEY_RP_ID");
+                .hasSize(2)
+                .anySatisfy(p -> assertThat(p).contains("ELEPAY_SECURITY_KEY_RP_ID"))
+                .anySatisfy(p -> assertThat(p).contains("ELEPAY_SECURITY_KEY_ORIGINS"));
+    }
+
+    @Test
+    void productionRefusesRelaxedStaffAccessSettings() {
+        var base = new MockEnvironment()
+                .withProperty("elepay.auth.security-key.rp-id", "elepay.com.gh")
+                .withProperty("elepay.auth.security-key.origins", "https://console.elepay.com.gh")
+                .withProperty("elepay.auth.security-key.required", "true");
+        assertThat(ProductionSafetyCheck.securityKeyProblems(base)).isEmpty();
+        assertThat(ProductionSafetyCheck.securityKeyProblems(base.withProperty("elepay.auth.step-up.enforced", "false")))
+                .singleElement().asString().contains("step-up");
+        base.setProperty("elepay.auth.step-up.enforced", "true");
+        assertThat(ProductionSafetyCheck.securityKeyProblems(base.withProperty("elepay.auth.dev-tokens.trusted", "true")))
+                .singleElement().asString().contains("dev-tokens");
+        base.setProperty("elepay.auth.dev-tokens.trusted", "false");
+        assertThat(ProductionSafetyCheck.securityKeyProblems(
+                base.withProperty("elepay.security.staff-role-grant.cooling-period-hours", "1")))
+                .singleElement().asString().contains("cooling-period-hours");
     }
 
     @Test

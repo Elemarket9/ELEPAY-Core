@@ -15,10 +15,18 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/v1/ops/maker-checker")
 public class MakerCheckerController {
-    private final MakerCheckerService service;
+    /** Approving these changes the platform's controls themselves: the checker needs a fresh security-key sign-in. */
+    static final java.util.Set<String> STEP_UP_ACTIONS = java.util.Set.of(
+            PlatformSettingChangeHandler.ACTION,
+            com.elepay.identity.DualControlGate.STAFF_ROLE_GRANT,
+            com.elepay.identity.DualControlGate.SECURITY_KEY_RESET);
 
-    public MakerCheckerController(MakerCheckerService service) {
+    private final MakerCheckerService service;
+    private final com.elepay.identity.FreshStrongAuth freshAuth;
+
+    public MakerCheckerController(MakerCheckerService service, com.elepay.identity.FreshStrongAuth freshAuth) {
         this.service = service;
+        this.freshAuth = freshAuth;
     }
 
     public record ProposeRequest(
@@ -49,6 +57,11 @@ public class MakerCheckerController {
 
     private static void requireMakerRole(Actor actor, String rawActionType) {
         String actionType = rawActionType == null ? "" : rawActionType.trim().toUpperCase(java.util.Locale.ROOT);
+        if (MakerCheckerService.ACCOUNT_ACTIONS.contains(actionType)) {
+            // Asked for only through the account endpoints, which check the role rules and build the payload.
+            throw com.elepay.common.ApiException.badRequest("invalid_action_type",
+                    actionType + " is requested from the staff account screens, not here");
+        }
         switch (actionType) {
             case "REVENUE_SWEEP", "LARGE_PAYOUT", "CUSTODIAN_CONFIG", "OPERATING_ACCOUNT_REGISTER",
                     "VELOCITY_CEILING_CHANGE", "FORCE_SETTLEMENT", "ESCROW_RELEASE",
@@ -98,7 +111,11 @@ public class MakerCheckerController {
             @RequestBody(required = false) ReviewRequest request
     ) {
         Actor actor = Actor.current();
-        requireChecker(actor, service.getProposal(id));
+        var proposal = service.getProposal(id);
+        requireChecker(actor, proposal);
+        if (STEP_UP_ACTIONS.contains(proposal.actionType())) {
+            freshAuth.require("approve " + proposal.actionType().toLowerCase(java.util.Locale.ROOT).replace('_', ' '));
+        }
         return service.approve(id, actor.subject(), request != null ? request.note() : null);
     }
 

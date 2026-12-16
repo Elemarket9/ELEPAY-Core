@@ -115,9 +115,25 @@ class SecurityKeyLoginIT extends PostgresTestBase {
         assertThat(post("/v1/auth/admin/accounts/" + admin.id() + "/security-keys/reset", keyToken, Map.of()).status)
                 .isEqualTo(403);
 
-        // Another ops admin resets the lost key: the account is back to password + codes.
+        // Resetting someone's keys needs a fresh security-key sign-in: codes alone are refused.
         String otherToken = signInWithCodes(otherAdmin).get("accessToken").asString();
-        Response reset = post("/v1/auth/admin/accounts/" + admin.id() + "/security-keys/reset", otherToken,
+        Response codesOnly = post("/v1/auth/admin/accounts/" + admin.id() + "/security-keys/reset", otherToken,
+                Map.of("reason", "lost key, ticket #42"));
+        assertThat(codesOnly.status).isEqualTo(403);
+        assertThat(codesOnly.json.get("code").asString()).isEqualTo("fresh_security_key_required");
+        assertThat(codesOnly.json.get("reason").asString()).isEqualTo("security_key_not_used");
+
+        // Another ops admin, signed in with their own key, resets the lost key: back to password + codes.
+        var otherKey = new SoftwareAuthenticator(ORIGIN);
+        JsonNode otherOptions = post("/v1/auth/security-keys/registration/options", otherToken, Map.of()).json;
+        post("/v1/auth/security-keys/registration", otherToken, Map.of(
+                "ceremonyId", otherOptions.get("ceremonyId").asString(),
+                "credential", otherKey.register(otherOptions.get("publicKeyOptionsJson").asString()),
+                "nickname", "Other key"));
+        JsonNode otherStep = signInWithCodes(otherAdmin);
+        String otherKeyToken = verifyKey(otherStep.get("challengeId").asString(),
+                otherKey.assertion(otherStep.get("securityKeyOptions").asString()), null).json.get("accessToken").asString();
+        Response reset = post("/v1/auth/admin/accounts/" + admin.id() + "/security-keys/reset", otherKeyToken,
                 Map.of("reason", "lost key, ticket #42"));
         assertThat(reset.status).isEqualTo(200);
         assertThat(reset.json.get("revokedKeys").asInt()).isEqualTo(1);

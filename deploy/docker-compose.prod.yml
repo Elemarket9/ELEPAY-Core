@@ -210,11 +210,11 @@ services:
       # edge_egress network, e.g. 172.30.240.1/32.
       ELEPAY_TRUSTED_PROXIES: ${ELEPAY_TRUSTED_PROXIES:?set me}
       ELEPAY_TOMCAT_INTERNAL_PROXIES: ${ELEPAY_TOMCAT_INTERNAL_PROXIES:-${ELEPAY_TRUSTED_PROXIES:?set me}}
-      # Optional security keys for ops_admin / finance_ops (docs/security-keys.md). Leave the RP ID empty to keep
-      # the feature off; ELEPAY_ADMIN_SECURITY_KEY_REQUIRED=true makes keys mandatory for those roles.
-      ELEPAY_SECURITY_KEY_RP_ID: ${ELEPAY_SECURITY_KEY_RP_ID:-}
-      ELEPAY_SECURITY_KEY_ORIGINS: ${ELEPAY_SECURITY_KEY_ORIGINS:-}
-      ELEPAY_ADMIN_SECURITY_KEY_REQUIRED: ${ELEPAY_ADMIN_SECURITY_KEY_REQUIRED:-false}
+      # Security keys for ops_admin / finance_ops (docs/security-keys.md) are mandatory in production: the app
+      # refuses to start without the console domain, its https origin(s) and ELEPAY_ADMIN_SECURITY_KEY_REQUIRED=true.
+      ELEPAY_SECURITY_KEY_RP_ID: ${ELEPAY_SECURITY_KEY_RP_ID:?set me}
+      ELEPAY_SECURITY_KEY_ORIGINS: ${ELEPAY_SECURITY_KEY_ORIGINS:?set me}
+      ELEPAY_ADMIN_SECURITY_KEY_REQUIRED: ${ELEPAY_ADMIN_SECURITY_KEY_REQUIRED:-true}
       # Notifications (SMS, Email) and incident alerts webhook.
       ELEPAY_MOMO_NETWORKS: ${ELEPAY_MOMO_NETWORKS:-}
       ELEPAY_CUSTODIAN_TRUST_RAILS: ${ELEPAY_CUSTODIAN_TRUST_RAILS:-}
