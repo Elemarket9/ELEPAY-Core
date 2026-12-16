@@ -7,6 +7,8 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import com.elepay.security.pqc.CryptoSuites;
+import com.elepay.security.pqc.HybridSignature;
+import com.elepay.security.pqc.SignatureSuite;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -171,11 +173,12 @@ public class AuditCheckpoints {
             return false;
         }
         return switch (checkpoint.signatureVersion()) {
-            case SIGNATURE_V1 -> IntegrityKeys.verify(keys,
+            case SIGNATURE_V1 -> policy.allowed(SignatureSuite.HYBRID_MLDSA65_ED25519.id())
+                    && IntegrityKeys.verify(keys,
                     message(checkpoint.lastEntryId(), checkpoint.lastEntryHash(), checkpoint.entries(),
                             checkpoint.createdAt()),
                     checkpoint.ed25519Signature(), checkpoint.mldsa65Signature());
-            case SIGNATURE_V2 -> signedBy(checkpoint.signature(), checkpoint.keyId())
+            case SIGNATURE_V2 -> matchesSignatureMetadata(checkpoint)
                     && IntegrityKeys.verifyComposite(policy, keys, CHECKPOINT_CONTEXT,
                             messageV2(checkpoint.lastEntryId(), checkpoint.lastEntryHash(), checkpoint.entries(),
                                     checkpoint.createdAt()),
@@ -184,9 +187,11 @@ public class AuditCheckpoints {
         };
     }
 
-    private static boolean signedBy(String encodedSignature, String keyId) {
+    private static boolean matchesSignatureMetadata(Checkpoint checkpoint) {
         try {
-            return com.elepay.security.pqc.HybridSignature.Signed.decode(encodedSignature).keyId().equals(keyId);
+            var signature = HybridSignature.Signed.decode(checkpoint.signature());
+            return signature.keyId().equals(checkpoint.keyId())
+                    && signature.suite().id().equals(checkpoint.algorithm());
         } catch (IllegalArgumentException e) {
             return false;
         }
