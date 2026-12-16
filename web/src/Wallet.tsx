@@ -136,13 +136,23 @@ export function Wallet() {
 function SendMoney({ onSent }: { onSent: () => void }) {
   const [rail, setRail] = useState("wallet");
   const [phone, setPhone] = useState("");
-  const [network, setNetwork] = useState("mtn");
+  const [network, setNetwork] = useState("");
+  const [networks, setNetworks] = useState<string[]>([]);
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [amount, setAmount] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [key, setKey] = useState(newKey());
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (rail !== "momo") return;
+    let active = true;
+    void api<string[]>("/v1/wallet/recipients/networks").then(values => {
+      if (active) setNetworks(values);
+    }).catch(() => { if (active) setMessage("Unable to load mobile money networks."); });
+    return () => { active = false; };
+  }, [rail]);
 
   function edit(next: string) {
     setPhone(next);
@@ -152,6 +162,7 @@ function SendMoney({ onSent }: { onSent: () => void }) {
 
   async function check() {
     if (busy) return;
+    if (rail === "momo" && !networks.includes(network)) { setMessage("Choose a mobile money network."); return; }
     const msisdn = normalizeGhanaPhone(phone);
     if (!msisdn) { setMessage(`Enter the full number, e.g. 024 123 4567 or +${config.phoneCountryCode} 24 123 4567`); return; }
     setBusy(true);
@@ -196,12 +207,13 @@ function SendMoney({ onSent }: { onSent: () => void }) {
   return (
     <section className="panel">
       <h2>Send money</h2>
-      <label>Send to<select value={rail} onChange={(e) => { setRail(e.target.value); edit(phone); }}>
+      <label>Send to<select value={rail} onChange={(e) => { setRail(e.target.value); setNetwork(""); setNetworks([]); edit(phone); }}>
         <option value="wallet">ELEPAY wallet</option><option value="momo">Mobile money</option>
       </select></label>
       <label>Phone number<input inputMode="tel" value={phone} onChange={(e) => edit(e.target.value)} onBlur={() => phone && void check()} /></label>
-      {rail === "momo" && <label>Network<select value={network} onChange={(e) => { setNetwork(e.target.value); setLookup(null); }}>
-        <option value="mtn">MTN</option><option value="telecel">Telecel</option><option value="airteltigo">AirtelTigo</option>
+      {rail === "momo" && <label>Network<select value={network} onChange={(e) => { setNetwork(e.target.value); edit(phone); setMessage(null); }}>
+        <option value="">Select a network</option>
+        {networks.map(name => <option key={name} value={name}>{name.toUpperCase()}</option>)}
       </select></label>}
       {!lookup && <button disabled={busy} onClick={() => void check()}>{busy ? "Checking…" : "Check recipient"}</button>}
       {lookup && lookup.status !== "verified" && <p className="notice warn">{lookup.message}</p>}

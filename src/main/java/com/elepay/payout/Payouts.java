@@ -1,5 +1,6 @@
 package com.elepay.payout;
 
+import com.elepay.common.MomoNetworks;
 import com.elepay.common.ApiException;
 import com.elepay.common.Audit;
 import com.elepay.common.OpsQueue;
@@ -31,7 +32,13 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyControlsReport {
-    private static final Set<String> MOMO = Set.of("mtn", "telecel", "airteltigo");
+    private Set<String> momoNetworks = MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(MomoNetworks.PAYOUT)
+    void setPayoutLimits(String csv) {
+        momoNetworks = MomoNetworks.parse(csv);
+    }
+
     public static final int MAX_BATCH = 500;
 
     private final JdbcClient db;
@@ -90,20 +97,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
     public int maxBatch() {
         return Integer.parseInt(com.elepay.common.PlatformSettings.valueOf(settings, MAX_BATCH_SIZE));
     }
-    private Set<String> momoNetworks = MOMO;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setPayoutLimits(
-            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.momo-networks:mtn,telecel,airteltigo}") String momoNetworksCsv
-    ) {
-        if (momoNetworksCsv != null && !momoNetworksCsv.isBlank()) {
-            Set<String> parsed = java.util.Arrays.stream(momoNetworksCsv.split(","))
-                    .map(s -> s.trim().toLowerCase(java.util.Locale.ROOT))
-                    .filter(s -> !s.isEmpty())
-                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
-            if (!parsed.isEmpty()) this.momoNetworks = parsed;
-        }
-    }
 
     Payouts(JdbcClient db, Ledger ledger, RailTransactions rails, NameVerifications verifications, Outbox outbox,
             Audit audit, OpsQueue ops, ObjectMapper json, org.springframework.context.ApplicationEventPublisher events,
@@ -163,7 +157,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         if (d.accountName() == null || d.accountName().isBlank()) throw ApiException.badRequest("invalid_destination", "Account name is required");
         return switch (d.type()) {
             case "momo" -> {
-                if (d.network() == null || !momoNetworks.contains(d.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+                if (d.network() == null || !momoNetworks.contains(d.network())) throw ApiException.badRequest("invalid_network", "Choose a network from " + String.join(", ", momoNetworks));
                 yield new Destination("momo", d.network(), References.msisdn(d.accountNumber()), d.accountName());
             }
             case "bank" -> {

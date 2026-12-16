@@ -1,5 +1,6 @@
 package com.elepay.checkout;
 
+import com.elepay.common.MomoNetworks;
 import com.elepay.common.ApiException;
 import com.elepay.common.Idempotency;
 import com.elepay.common.References;
@@ -32,7 +33,13 @@ import org.springframework.web.bind.annotation.*;
  */
 @RestController
 class PublicCheckouts {
-    private static final Set<String> NETWORKS = Set.of("mtn", "telecel", "airteltigo");
+    private Set<String> momoNetworks = MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(MomoNetworks.COLLECTION)
+    void setMomoNetworks(String csv) {
+        momoNetworks = MomoNetworks.parse(csv);
+    }
+
     private static final int MAX_PAY_ATTEMPT_ENTRIES = 10_000;
 
     private static final class AttemptWindow {
@@ -98,7 +105,7 @@ class PublicCheckouts {
     record MethodTotal(String method, long fee, long total) {}
 
     record PublicCheckout(String reference, String collector, String description, String status, String currency,
-                          List<PublicLine> lines, long subtotal, List<MethodTotal> methods, OffsetDateTime expiresAt,
+                          List<PublicLine> lines, long subtotal, List<MethodTotal> methods, List<String> momoNetworks, OffsetDateTime expiresAt,
                           OffsetDateTime paidAt, String supportReference) {}
 
     record RailPay(@NotBlank @Pattern(regexp = "momo|card|ghqr") String method, @Size(max = 40) String phone,
@@ -110,21 +117,21 @@ class PublicCheckouts {
     public PublicCheckout view(@PathVariable String reference) {
         var c = checkouts.load(reference, false);
         boolean walletEnabled = killSwitchService == null || killSwitchService.isConsumerWalletEnabled();
+        var availableNetworks = momoNetworks.stream().filter(n -> rails.available("charge", "momo", n)).toList();
         List<MethodTotal> methods = List.of("wallet", "momo", "card", "ghqr").stream()
                 .filter(m -> switch (m) {
                     case "wallet" -> walletEnabled;
                     case "card" -> rails.available("charge", "card", "card");
                     case "ghqr" -> rails.available("charge", "ghqr", null);
-                    default -> List.of("mtn", "telecel", "airteltigo").stream()
-                            .anyMatch(n -> rails.available("charge", "momo", n));
+                    default -> !availableNetworks.isEmpty();
                 })
                 .map(m -> {
             long fee = checkouts.customerFee(m, c.subtotal());
             return new MethodTotal(m, fee, c.subtotal() + fee);
         }).toList();
-        return new PublicCheckout(c.reference(), c.collectorName(), c.description(), c.status(), "GHS",
+        return new PublicCheckout(c.reference(), c.collectorName(), c.description(), c.status(), com.elepay.ledger.Ledger.GHS,
                 c.allocations().stream().map(a -> new PublicLine(a.merchantName(), a.kind(), a.description(), a.amount())).toList(),
-                c.subtotal(), methods, c.expiresAt(), c.paidAt(), c.reference());
+                c.subtotal(), methods, availableNetworks, c.expiresAt(), c.paidAt(), c.reference());
     }
 
     @GetMapping("/v1/public/checkouts/{reference}/status")
@@ -153,8 +160,8 @@ class PublicCheckouts {
         String msisdn = null;
         if (request.method().equals("momo")) {
             msisdn = References.msisdn(request.phone());
-            if (request.network() == null || !NETWORKS.contains(request.network())) {
-                throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+            if (request.network() == null || !momoNetworks.contains(request.network())) {
+                throw ApiException.badRequest("invalid_network", "Choose a network from " + String.join(", ", momoNetworks));
             }
         } else if (request.phone() != null && !request.phone().isBlank()) {
             msisdn = References.msisdn(request.phone());

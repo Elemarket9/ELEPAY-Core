@@ -1,5 +1,6 @@
 package com.elepay.wallet;
 
+import com.elepay.common.MomoNetworks;
 import com.elepay.common.ApiException;
 import com.elepay.common.Idempotency;
 import com.elepay.common.References;
@@ -29,7 +30,13 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/v1/wallet")
 class WalletFunding {
-    private static final Set<String> NETWORKS = Set.of("mtn", "telecel", "airteltigo");
+    private Set<String> momoNetworks = MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(MomoNetworks.COLLECTION)
+    void setMomoNetworks(String csv) {
+        momoNetworks = MomoNetworks.parse(csv);
+    }
+
     /** Rail purpose for returning a collected top-up that could not be credited to the wallet. */
     static final String TOPUP_REFUND_PURPOSE = "wallet_topup_refund";
 
@@ -59,20 +66,7 @@ class WalletFunding {
         return (liveSettings != null ? liveSettings : com.elepay.common.SettingValues.DEFAULTS).getLong(WalletSettings.MAX_TOPUP);
     }
 
-    private Set<String> momoNetworks = NETWORKS;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setMomoNetworks(@org.springframework.beans.factory.annotation.Value("${elepay.wallet.momo-networks:mtn,telecel,airteltigo}") String csv) {
-        if (csv != null && !csv.isBlank()) {
-            Set<String> parsed = java.util.Arrays.stream(csv.split(","))
-                    .map(s -> s.trim().toLowerCase(java.util.Locale.ROOT))
-                    .filter(s -> !s.isEmpty())
-                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
-            if (!parsed.isEmpty()) {
-                this.momoNetworks = parsed;
-            }
-        }
-    }
 
     WalletFunding(JdbcClient db, Wallets wallets, RailTransactions rails, Idempotency idempotency, Ledger ledger,
                   Outbox outbox, PlatformTransactionManager tm, TransferLimits limits,
@@ -106,7 +100,7 @@ class WalletFunding {
         String msisdn = null;
         if (request.method().equals("momo")) {
             msisdn = References.msisdn(request.phone());
-            if (request.network() == null || !momoNetworks.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose a network from " + String.join(", ", new java.util.TreeSet<>(momoNetworks)));
+            if (request.network() == null || !momoNetworks.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose a network from " + String.join(", ", momoNetworks));
         }
         String phone = msisdn;
         if (ownMsisdnOnly && msisdn != null) {

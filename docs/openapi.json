@@ -6673,6 +6673,12 @@
             },
             "type" : "array"
           },
+          "momoNetworks" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
           "paidAt" : {
             "format" : "date-time",
             "type" : "string"
@@ -23212,6 +23218,27 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/LookupResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "recipient-confirmations" ]
+      }
+    },
+    "/v1/wallet/recipients/networks" : {
+      "get" : {
+        "operationId" : "recipientNetworks",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "type" : "string"
+                  },
+                  "type" : "array"
                 }
               }
             },
