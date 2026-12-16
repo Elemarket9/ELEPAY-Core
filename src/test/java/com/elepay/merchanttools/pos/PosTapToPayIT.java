@@ -188,8 +188,11 @@ class PosTapToPayIT extends PostgresTestBase {
     void onlyTheCurrentBillIsShown() {
         String tag = issueTag();
         UUID first = order(1_000);
-        String firstRef = ok(show(first)).body().get("checkoutRef").asString();
-        assertThat(ok(show(first)).body().get("checkoutRef").asString()).isEqualTo(firstRef);
+        var shown = ok(show(first)).body();
+        String firstRef = shown.get("checkoutRef").asString();
+        var repeated = ok(show(first)).body();
+        assertThat(repeated.get("checkoutRef").asString()).isEqualTo(firstRef);
+        assertThat(repeated.get("expiresAt").asString()).isEqualTo(shown.get("expiresAt").asString());
 
         UUID second = order(2_000);
         String secondRef = ok(show(second)).body().get("checkoutRef").asString();

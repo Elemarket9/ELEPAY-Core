@@ -7,17 +7,14 @@ checkout and they approve it with MoMo, GhQR, card or ELEPAY wallet. They need n
 ## Set up a till
 
 1. Pair the terminal, then choose **Tap tag → Set up tap to pay** on the web till (managers only).
-2. On an Android phone in Chrome, choose **Write to NFC tag** and hold a blank NDEF tag (for example NTAG213) to the phone.
-   Keep **Lock the tag** ticked. On another device, copy the address into an NFC writer app and lock the tag there.
-3. Stick the tag on the till and tap it once. **Last tapped** updates when it works. Use an on-metal tag on a metal surface.
+2. Use a signed tag. Copy the address and the signing key. The key is shown once and stored encrypted.
+3. Fit the programmed tag and tap it once. **Last tapped** updates after a fresh valid tap.
 
-**Replace tag** issues a new address and the old tag stops working at once. **Switch off** stops the tag without a replacement.
+**Replace tag** revokes the earlier tag. **Switch off** stops the tag without a replacement. In production
+plain NFC tags cannot open a checkout or be newly issued. Standalone checkout QR remains available; use it while
+replacing a plain tag. Plain tags are supported only by test or sandbox builds.
 
-### Signed tags (recommended for busy or unattended tills)
-
-A plain tag's address can be copied. A signed tag adds its serial number, a tap counter and a signature on every tap, so
-ELEPAY accepts each tap once and refuses copies. Choose **Tap tag → Use a signed tag**, then copy the address and the
-signing key. The key is shown once and is stored encrypted.
+### Program the signed tag
 
 The tag must be an **NXP NTAG 424 DNA**. A phone browser cannot program one: ask the tag supplier to do it, or use a
 desktop NFC writer with NXP's tools. Send the key by a private channel and give these settings:
@@ -50,7 +47,7 @@ A phone without NFC can scan the code on the till, which opens the same checkout
 | Call | Who | What |
 |---|---|---|
 | `GET /v1/pos/terminals/{id}/tap-point` | till staff | The till's tag address and when it was last tapped |
-| `POST /v1/pos/terminals/{id}/tap-point` | manager | Issues a tag address and revokes the earlier one. `{"signed": true}` also returns the signing key, once |
+| `POST /v1/pos/terminals/{id}/tap-point` | manager | Issues a tag address and revokes the earlier one. Send `{"signed": true}` in production. The key is returned once. |
 | `DELETE /v1/pos/terminals/{id}/tap-point` | manager | Switches the tag off |
 | `POST /v1/pos/orders/{id}/tap` `{terminalId, splitKey?}` | till staff | Shows the bill on the tag. Safe to repeat |
 | `GET /v1/pos/orders/{id}/tap` | till staff | `{waiting, tapped, expiresAt}` |
@@ -75,3 +72,10 @@ A phone without NFC can scan the code on the till, which opens the same checkout
 
 - Programming signed tags from the ELEPAY screens.
 - Opening the bill in a native ELEPAY app. The bill opens in the phone's browser.
+
+## Deployment logging
+
+The reference nginx config logs tap requests without the tag token or signed proof. Configure the CDN and any
+other proxy used in deployment to redact query strings and tag paths too. The phone removes proof fields from the
+address after reading them; the server marks checkout lookup and issuance responses as non-cacheable. Signed
+tags prove the tag was read, not that the sticker is physically attached to the correct till: inspect the physical till.

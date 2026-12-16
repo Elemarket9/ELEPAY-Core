@@ -20,6 +20,10 @@ export function TapPay({ token }: { token: string }) {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = Date.now() + TAP_WAIT_MS;
+    // Keep the one-use proof in this component, not in the URL users copy or browser history.
+    if (proof.current && window.location.search) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
     setTimedOut(false);
     setError(null);
     const look = async () => {
