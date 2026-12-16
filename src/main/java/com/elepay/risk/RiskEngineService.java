@@ -9,11 +9,12 @@ import java.util.UUID;
 /**
  * Unified orchestration service for ELEPAY Fraud & Risk Engine.
  * Coordinates all component risk evaluations (velocity, rules, device fingerprinting,
- * SIM swap, geo-velocity, account takeover, behavioral biometrics, and GBDT ML scoring)
+ * SIM swap, geo-velocity, account takeover and behavioral biometrics; the fraud model is recorded only)
  * and conditionally issues bound step-up challenges.
  */
 @Service
 public class RiskEngineService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RiskEngineService.class);
 
     private final VelocityService velocityService;
     private final RuleEngineService ruleEngineService;
@@ -164,7 +165,7 @@ public class RiskEngineService {
             bioResult = biometricsService.evaluateTelemetry(req.telemetry());
         }
 
-        // 7. GBDT ML fraud model prediction
+        // 7. Fraud model: recorded for comparison, never part of the decision
         var fraudFeatures = new GradientBoostedFraudModel.FraudFeatures(
                 req.amountMinorUnits(),
                 (int) velResult.stats().count1h(),
@@ -177,7 +178,12 @@ public class RiskEngineService {
                 devResult != null && devResult.isNewDeviceForActor(),
                 0
         );
-        var mlResult = mlFraudModel.predict(req.referenceId() != null ? req.referenceId() : UUID.randomUUID().toString(), fraudFeatures);
+        GradientBoostedFraudModel.PredictionResult mlResult = null;
+        try {
+            mlResult = mlFraudModel.predict(req.referenceId() != null ? req.referenceId() : UUID.randomUUID().toString(), fraudFeatures);
+        } catch (RuntimeException e) {
+            log.warn("Fraud model skipped for {}; the decision does not depend on it: {}", req.referenceId(), e.toString());
+        }
 
         // 8. Rules engine composite evaluation
         var context = new RuleEngineService.RiskContext(

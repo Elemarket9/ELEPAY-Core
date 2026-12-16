@@ -12,9 +12,8 @@ import java.util.*;
 
 /**
  * Algorithm 035: Gradient-boosted fraud model.
- * LightGBM/XGBoost style decision tree ensemble scoring with feature extraction,
- * logistic sigmoid calibration, explainable feature attribution, and explicit
- * experimental tagging for synthetic-data-trained models.
+ * A small tree ensemble whose thresholds and weights were written by hand. It has not been trained on real payments
+ * and its accuracy is unknown, so it is advisory: {@link RuleEngineService} records the result and never acts on it.
  */
 @Service
 public class GradientBoostedFraudModel {
@@ -90,9 +89,9 @@ public class GradientBoostedFraudModel {
     }
 
     private static final double BASE_LOG_ODDS = -2.2; // ~10% prior baseline probability
-    private final List<TreeNode> ensemble = buildTrainedEnsemble();
+    private final List<TreeNode> ensemble = buildEnsemble();
 
-    private List<TreeNode> buildTrainedEnsemble() {
+    private List<TreeNode> buildEnsemble() {
         List<TreeNode> trees = new ArrayList<>();
         // Tree 1: High amount & high velocity
         trees.add(new TreeNode(0, 11.0, -0.3, 0.9, null, null)); // threshold ~60,000 minor units (600 GHS)
@@ -109,7 +108,8 @@ public class GradientBoostedFraudModel {
         return trees;
     }
 
-    @Transactional
+    /** Runs behind a savepoint, so a failure here is undone on its own and the payment being assessed carries on. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NESTED)
     public PredictionResult predict(String transactionId, FraudFeatures features) {
         OffsetDateTime now = OffsetDateTime.now();
         double[] x = features.toVector();

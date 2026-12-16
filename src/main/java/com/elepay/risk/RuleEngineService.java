@@ -275,21 +275,15 @@ public class RuleEngineService {
             worstDecision = elevate(worstDecision, RiskDecision.REJECT);
         }
 
-        // Rule 8: Gradient-Boosted Model Fraud Prediction
+        // The fraud model is recorded for comparison only. It adds no score and cannot change the decision: its weights
+        // were written by hand, not learned from real payments, so it must never stop anyone's money.
         boolean mlHighFraud = context.mlResult() != null && context.mlResult().fraudProbability() >= 0.70;
         treeTrace.add(new DecisionTreeNode(
-                "Check_ML_Fraud_Model",
+                "Observe_ML_Fraud_Model",
                 "mlResult.fraudProbability >= 0.70",
                 mlHighFraud,
-                mlHighFraud ? "Add score +40, apply ML decision" : "Pass"
+                "Recorded only; never affects the decision"
         ));
-        if (mlHighFraud) {
-            hits.add(new RuleHit("RULE_ML_008", "Gradient-Boosted Tree High Fraud Probability", ENGINE_VERSION, 40,
-                    context.mlResult().recommendation(),
-                    String.format("GBDT fraud model probability %.1f%%", context.mlResult().fraudProbability() * 100)));
-            totalScore += 40;
-            worstDecision = elevate(worstDecision, context.mlResult().recommendation());
-        }
 
         int finalScore = Math.min(100, Math.max(0, totalScore));
 
