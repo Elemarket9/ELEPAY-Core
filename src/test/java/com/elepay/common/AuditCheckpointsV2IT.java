@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** V117: existing v1 checkpoints keep verifying next to new composite v2 ones, and pinning decides trust. */
+/** V121: existing v1 checkpoints keep verifying next to new composite v2 ones, and pinning decides trust. */
 class AuditCheckpointsV2IT extends PostgresTestBase {
     @Autowired Audit audit;
     @Autowired AuditCheckpoints checkpoints;
