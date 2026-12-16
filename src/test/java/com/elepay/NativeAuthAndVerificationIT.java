@@ -2,18 +2,21 @@ package com.elepay;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.elepay.common.Idempotency;
 import com.elepay.common.VerificationDelivery;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 
 class NativeAuthAndVerificationIT extends PostgresTestBase {
     @LocalServerPort int port;
     @Autowired VerificationDelivery verificationDelivery;
+    @Autowired JdbcClient db;
 
     @Test
     void registerVerifyBothEmailAndSmsLoginAndResetPasswordWorkEndToEnd() {
@@ -180,5 +183,59 @@ class NativeAuthAndVerificationIT extends PostgresTestBase {
                 .retrieve().body(JsonNode.class);
         assertThat(promotedMe.get("isOps").asBoolean()).isTrue();
         assertThat(promotedMe.get("primaryRole").asString()).isEqualTo("finance_ops");
+    }
+
+    @Test
+    void signInCodesAreStoredAsKeyedChallengeBoundHashesAndLegacyRowsStillVerify() {
+        var http = RestClient.create("http://127.0.0.1:" + port);
+        String unique = UUID.randomUUID().toString().substring(0, 8);
+        String email = "keyed-" + unique + "@elepay.gh";
+        String phone = "+23320" + String.format("%07d", Math.abs(unique.hashCode()) % 10_000_000);
+        String registered = http.post().uri("/v1/auth/register")
+                .body(Map.of("fullName", "Kofi Boateng", "email", email, "phone", phone, "password", "StrongPass123!"))
+                .retrieve().body(JsonNode.class).get("challengeId").asString();
+        var regEmail = verificationDelivery.lastDispatchedForTest("email", email);
+        var regSms = verificationDelivery.lastDispatchedForTest("sms", phone);
+
+        // A database reader sees only keyed hashes: not the plain SHA-256 that a million guesses would reverse.
+        var stored = db.sql("SELECT email_code_hash, sms_code_hash FROM auth_verification_challenge WHERE id = :id")
+                .param("id", UUID.fromString(registered))
+                .query((rs, i) -> new String[]{rs.getString(1), rs.getString(2)}).single();
+        assertThat(stored[0]).startsWith("h2:").isNotEqualTo(Idempotency.sha256(regEmail.code()));
+        assertThat(stored[1]).startsWith("h2:").isNotEqualTo(Idempotency.sha256(regSms.code()));
+
+        JsonNode verified = http.post().uri("/v1/auth/verify")
+                .body(Map.of("challengeId", registered, "emailCode", regEmail.code(), "smsCode", regSms.code()))
+                .retrieve().body(JsonNode.class);
+        assertThat(verified.get("verified").asBoolean()).isTrue();
+
+        // Sign-in: the hashes are bound to their challenge, so another challenge's hashes do not open this one.
+        String first = http.post().uri("/v1/auth/login")
+                .body(Map.of("identifier", email, "password", "StrongPass123!"))
+                .retrieve().body(JsonNode.class).get("challengeId").asString();
+        var firstEmail = verificationDelivery.lastDispatchedForTest("email", email);
+        var firstSms = verificationDelivery.lastDispatchedForTest("sms", phone);
+        String second = http.post().uri("/v1/auth/login")
+                .body(Map.of("identifier", email, "password", "StrongPass123!"))
+                .retrieve().body(JsonNode.class).get("challengeId").asString();
+        db.sql("""
+                UPDATE auth_verification_challenge t
+                SET email_code_hash = s.email_code_hash, sms_code_hash = s.sms_code_hash
+                FROM auth_verification_challenge s WHERE s.id = :from AND t.id = :to""")
+                .param("from", UUID.fromString(first)).param("to", UUID.fromString(second)).update();
+        int crossChallenge = http.post().uri("/v1/auth/verify")
+                .body(Map.of("challengeId", second, "emailCode", firstEmail.code(), "smsCode", firstSms.code()))
+                .exchange((req, res) -> res.getStatusCode().value());
+        assertThat(crossChallenge).isEqualTo(403);
+
+        // A challenge written before keyed hashing (plain SHA-256) still verifies until it expires.
+        db.sql("UPDATE auth_verification_challenge SET email_code_hash = :e, sms_code_hash = :s WHERE id = :id")
+                .param("e", Idempotency.sha256("123456")).param("s", Idempotency.sha256("654321"))
+                .param("id", UUID.fromString(first)).update();
+        JsonNode legacy = http.post().uri("/v1/auth/verify")
+                .body(Map.of("challengeId", first, "emailCode", "123456", "smsCode", "654321"))
+                .retrieve().body(JsonNode.class);
+        assertThat(legacy.get("verified").asBoolean()).isTrue();
+        assertThat(legacy.get("accessToken").asString()).isNotBlank();
     }
 }

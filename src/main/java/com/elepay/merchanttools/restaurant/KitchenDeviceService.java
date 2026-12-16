@@ -2,6 +2,7 @@ package com.elepay.merchanttools.restaurant;
 
 import com.elepay.common.ApiException;
 import com.elepay.common.Idempotency;
+import com.elepay.common.SecretCodeHasher;
 import com.elepay.identity.ApiKeys;
 import com.elepay.merchant.MerchantAccess;
 import java.security.SecureRandom;
@@ -22,17 +23,20 @@ import org.springframework.transaction.annotation.Transactional;
 public class KitchenDeviceService {
     static final int CODE_MINUTES = 10;
     static final int MAX_FAILED = 5;
+    static final String PAIRING_PURPOSE = "kitchen-pairing-code";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final JdbcClient db;
     private final ApiKeys keys;
     private final MerchantAccess merchants;
     private final KitchenStationService stations;
+    private final SecretCodeHasher codeHasher;
     private final int codeMinutes;
     private final int maxFailed;
 
-    public KitchenDeviceService(JdbcClient db, ApiKeys keys, MerchantAccess merchants, KitchenStationService stations) {
-        this(db, keys, merchants, stations, CODE_MINUTES, MAX_FAILED);
+    public KitchenDeviceService(JdbcClient db, ApiKeys keys, MerchantAccess merchants, KitchenStationService stations,
+                                SecretCodeHasher codeHasher) {
+        this(db, keys, merchants, stations, codeHasher, CODE_MINUTES, MAX_FAILED);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -41,12 +45,14 @@ public class KitchenDeviceService {
             ApiKeys keys,
             MerchantAccess merchants,
             KitchenStationService stations,
+            SecretCodeHasher codeHasher,
             @org.springframework.beans.factory.annotation.Value("${elepay.kds.pairing.code-ttl-minutes:10}") int codeMinutes,
             @org.springframework.beans.factory.annotation.Value("${elepay.kds.pairing.max-failed-attempts:5}") int maxFailed) {
         this.db = db;
         this.keys = keys;
         this.merchants = merchants;
         this.stations = stations;
+        this.codeHasher = java.util.Objects.requireNonNull(codeHasher, "codeHasher");
         this.codeMinutes = codeMinutes > 0 ? codeMinutes : CODE_MINUTES;
         this.maxFailed = maxFailed > 0 ? maxFailed : MAX_FAILED;
     }
@@ -66,7 +72,7 @@ public class KitchenDeviceService {
             INSERT INTO restaurant_kitchen_pairing (id, merchant_id, station_id, code_hash, created_by, expires_at)
             VALUES (:id, :m, :s, :hash, :by, :exp)
             """).param("id", UUID.randomUUID()).param("m", merchantId).param("s", stationId)
-                .param("hash", hash(merchantId, code)).param("by", createdBy).param("exp", expires).update();
+                .param("hash", codeHasher.hash(PAIRING_PURPOSE, merchantId.toString(), code)).param("by", createdBy).param("exp", expires).update();
         return new PairingCode(code, merchantCode, stationId, expires);
     }
 
@@ -85,8 +91,12 @@ public class KitchenDeviceService {
         Optional<UUID> match = db.sql("""
             SELECT id FROM restaurant_kitchen_pairing
             WHERE merchant_id = :m AND used_at IS NULL AND expires_at > now() AND failed_attempts < :max
-              AND code_hash = :hash
-            """).param("m", merchantId).param("max", maxFailed).param("hash", hash(merchantId, code))
+              AND code_hash IN (:hashes)
+            """).param("m", merchantId).param("max", maxFailed)
+                // Rows are found by their code hash, so every form this code could be stored in is looked up:
+                // the current key, older keys, and the unkeyed hash of codes issued before keyed hashing.
+                .param("hashes", codeHasher.lookupHashes(PAIRING_PURPOSE, merchantId.toString(), code,
+                        legacyHash(merchantId, code)))
                 .query(UUID.class).optional();
         if (match.isEmpty()) {
             db.sql("""
@@ -121,7 +131,8 @@ public class KitchenDeviceService {
         if (!keys.revokeKitchenDevice(merchantId, deviceId)) throw ApiException.notFound("Device not found");
     }
 
-    private static String hash(UUID merchantId, String code) {
+    /** The merchant-salted SHA-256 used before keyed hashing; codes issued with it expire within minutes. */
+    private static String legacyHash(UUID merchantId, String code) {
         return Idempotency.sha256("kitchen-pairing:" + merchantId + ":" + code);
     }
 }

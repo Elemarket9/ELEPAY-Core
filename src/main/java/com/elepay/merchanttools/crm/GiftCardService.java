@@ -7,20 +7,45 @@ import java.time.OffsetDateTime;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
+import com.elepay.common.SecretCodeHasher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Domain 7: Gift Card Issuance and Redemption Engine with Cryptographic PIN Protection.
+ *
+ * <p>PINs are stored as keyed, card-bound hashes ({@link SecretCodeHasher}), so a copy of the database does not
+ * reveal them. {@value #MAX_PIN_FAILURES} wrong PINs in a row lock the card for {@value #PIN_LOCK_MINUTES} minutes;
+ * the count is kept on the card, so it holds across restarts and application nodes.
  */
 @Service
 public class GiftCardService {
+    static final String PIN_PURPOSE = "gift-card-pin";
+    static final int MAX_PIN_FAILURES = 5;
+    static final int PIN_LOCK_MINUTES = 15;
+
+    /** A wrong PIN. Its own type so the failed attempt it records is committed, not rolled back. */
+    public static class InvalidPinException extends IllegalArgumentException {
+        InvalidPinException(String message) { super(message); }
+    }
+
+    /** Too many wrong PINs; the card refuses every PIN until the lock ends. */
+    public static class PinLockedException extends IllegalStateException {
+        private final OffsetDateTime lockedUntil;
+        PinLockedException(OffsetDateTime lockedUntil) {
+            super("Gift card is locked after too many wrong PINs; try again later");
+            this.lockedUntil = lockedUntil;
+        }
+        public OffsetDateTime lockedUntil() { return lockedUntil; }
+    }
 
     private final JdbcClient db;
+    private final SecretCodeHasher codeHasher;
 
-    public GiftCardService(JdbcClient db) {
+    public GiftCardService(JdbcClient db, SecretCodeHasher codeHasher) {
         this.db = db;
+        this.codeHasher = java.util.Objects.requireNonNull(codeHasher, "codeHasher");
     }
 
     public record GiftCardSummary(
@@ -60,7 +85,7 @@ public class GiftCardService {
         }
 
         UUID id = UUID.randomUUID();
-        String pinHash = hashPin(cardCode, rawPin);
+        String pinHash = codeHasher.hash(PIN_PURPOSE, binding(merchantId, cardCode), rawPin);
         String curr = currency != null ? currency : "GHS";
 
         db.sql("""
@@ -77,13 +102,14 @@ public class GiftCardService {
     }
 
     /**
-     * Redeems a gift card balance towards an order, verifying PIN and expiry.
+     * Redeems a gift card balance towards an order, verifying PIN and expiry. A wrong PIN is counted even though the
+     * call fails, and the fifth in a row locks the card.
      */
-    @Transactional
+    @Transactional(noRollbackFor = {InvalidPinException.class, PinLockedException.class})
     public RedemptionResult redeemGiftCard(UUID merchantId, String cardCode, String rawPin,
                                           long amountToRedeemPesewas) {
         var card = db.sql("""
-            SELECT id, pin_hash, current_balance_pesewas, status, expires_at
+            SELECT id, pin_hash, current_balance_pesewas, status, expires_at, pin_failed_attempts, pin_locked_until
             FROM crm_gift_card
             WHERE merchant_id = ? AND card_code = ? FOR UPDATE
         """).params(merchantId, cardCode)
@@ -92,7 +118,9 @@ public class GiftCardService {
                 rs.getString("pin_hash"),
                 rs.getLong("current_balance_pesewas"),
                 rs.getString("status"),
-                rs.getObject("expires_at", OffsetDateTime.class)
+                rs.getObject("expires_at", OffsetDateTime.class),
+                rs.getInt("pin_failed_attempts"),
+                rs.getObject("pin_locked_until", OffsetDateTime.class)
         }).single();
 
         UUID cardId = (UUID) card[0];
@@ -100,19 +128,45 @@ public class GiftCardService {
         long currentBalance = (Long) card[2];
         String status = (String) card[3];
         OffsetDateTime expiresAt = (OffsetDateTime) card[4];
+        int failedAttempts = (Integer) card[5];
+        OffsetDateTime lockedUntil = (OffsetDateTime) card[6];
+        OffsetDateTime now = OffsetDateTime.now();
 
         if (!"ACTIVE".equals(status)) {
             throw new IllegalStateException("Gift card is not active (status: " + status + ")");
         }
-        if (expiresAt.isBefore(OffsetDateTime.now())) {
+        if (expiresAt.isBefore(now)) {
             db.sql("UPDATE crm_gift_card SET status = 'EXPIRED' WHERE id = ?").param(cardId).update();
             throw new IllegalStateException("Gift card has expired on " + expiresAt);
         }
 
-        String providedHash = hashPin(cardCode, rawPin);
-        if (!java.security.MessageDigest.isEqual(providedHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                expectedHash.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
-            throw new IllegalArgumentException("Invalid gift card PIN");
+        if (lockedUntil != null && lockedUntil.isAfter(now)) {
+            // Locked: the PIN is not even checked, so guesses during the lock reveal nothing.
+            throw new PinLockedException(lockedUntil);
+        }
+
+        String binding = binding(merchantId, cardCode);
+        String legacy = rawPin == null || SecretCodeHasher.isKeyedFormat(expectedHash) ? null : legacyHash(cardCode, rawPin);
+        SecretCodeHasher.Match match = codeHasher.check(expectedHash, PIN_PURPOSE, binding, rawPin, legacy);
+        if (!match.matched()) {
+            int failures = failedAttempts + 1;
+            if (failures >= MAX_PIN_FAILURES) {
+                OffsetDateTime until = now.plusMinutes(PIN_LOCK_MINUTES);
+                db.sql("UPDATE crm_gift_card SET pin_failed_attempts = 0, pin_locked_until = ? WHERE id = ?")
+                        .params(until, cardId).update();
+                throw new PinLockedException(until);
+            }
+            db.sql("UPDATE crm_gift_card SET pin_failed_attempts = ? WHERE id = ?").params(failures, cardId).update();
+            throw new InvalidPinException("Invalid gift card PIN");
+        }
+        if (failedAttempts != 0 || lockedUntil != null) {
+            db.sql("UPDATE crm_gift_card SET pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = ?")
+                    .param(cardId).update();
+        }
+        if (match == SecretCodeHasher.Match.STALE) {
+            // Gift card PINs live for months: move a legacy or old-key hash to the current keyed form now.
+            db.sql("UPDATE crm_gift_card SET pin_hash = ? WHERE id = ?")
+                    .params(codeHasher.hash(PIN_PURPOSE, binding, rawPin), cardId).update();
         }
 
         long actualDeduction = Math.min(amountToRedeemPesewas, currentBalance);
@@ -150,7 +204,12 @@ public class GiftCardService {
         )).optional();
     }
 
-    private static String hashPin(String cardCode, String pin) {
+    private static String binding(UUID merchantId, String cardCode) {
+        return merchantId + ":" + cardCode;
+    }
+
+    /** The constant-salt SHA-256 used before keyed hashing; only compared against cards issued before it. */
+    private static String legacyHash(String cardCode, String pin) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             String salted = cardCode + ":" + pin + ":elepay_gift_salt";
