@@ -282,14 +282,22 @@ class MarketplaceCheckoutIT extends PostgresTestBase {
         String slug = link.get("slug").asString();
         assertThat(api.call("GET", "/v1/public/links/" + slug, null, null, null).body().get("merchant").asString())
                 .startsWith("Seller A");
-        String ref = api.call("POST", "/v1/public/links/" + slug + "/checkouts", null, null, Map.of()).body()
-                .get("reference").asString();
+        String linkPath = "/v1/public/links/" + slug + "/checkouts";
+        String key = UUID.randomUUID().toString();
+        String ref = api.call("POST", linkPath, null, key, Map.of()).body().get("reference").asString();
+        assertThat(api.call("POST", linkPath, null, key, Map.of()).body().get("reference").asString()).isEqualTo(ref);
         assertThat(api.call("GET", "/v1/public/checkouts/" + ref, null, null, null).body().get("subtotal").asLong())
                 .isEqualTo(500);
         String code = api.call("GET", "/v1/merchants/" + merchantA + "/qr", aOwner, null, null).body()
                 .get("merchantCode").asString();
-        var byCode = api.call("POST", "/v1/public/merchant-codes/" + code + "/checkouts", null, null, Map.of("amount", 1000));
+        String codePath = "/v1/public/merchant-codes/" + code + "/checkouts";
+        var byCode = api.call("POST", codePath, null, key, Map.of("amount", 1000));
         assertThat(byCode.status()).isEqualTo(200);
+        assertThat(byCode.body().get("reference").asString()).isNotEqualTo(ref);
+        assertThat(api.call("POST", codePath, null, key, Map.of("amount", 1000)).body())
+                .isEqualTo(byCode.body());
+        assertThat(api.call("POST", codePath, null, key, Map.of("amount", 1001)).status()).isEqualTo(409);
+        assertThat(api.call("POST", codePath, null, null, Map.of("amount", 1000)).status()).isEqualTo(200);
         assertThat(api.call("GET", "/v1/public/fees/quote?amount=500&method=wallet", null, null, null)
                 .body().get("total").asLong()).isEqualTo(500);
         // Non-marketplaces cannot allocate to other merchants.

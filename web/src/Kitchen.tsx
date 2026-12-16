@@ -356,8 +356,9 @@ function KitchenScreen({ setup, client, paired, onUnpair, onChangeStation, cache
           update((s) => settle(s, action.actionId, result));
           if (!result.applied && result.reason === "STATUS_CHANGED") setNotice(`Order ${num(result.view)} was already updated on another screen.`);
         } catch (e) {
+          if (stopped) return;
           if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429) {
-            update((s) => settle(s, action.actionId, null));   // the server refused it; the next sync shows the truth
+            update((s) => settle(s, action.actionId, null));
             setNotice(`Could not update order: ${e.message}`);
           } else {
             throw e;   // network down: keep it queued

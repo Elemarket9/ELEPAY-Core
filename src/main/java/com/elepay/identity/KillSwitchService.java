@@ -519,10 +519,11 @@ public class KillSwitchService {
             }
         }
         // 6c. Restaurant ordering and kitchen screens (waiter orders also respect the POS kill switch)
-        if (path.startsWith("/v1/restaurant/waiter/") && (!isOptionalModuleLoaded("merchanttools") || !isModuleEnabled("pos"))) {
+        if ((path.startsWith("/v1/restaurant/waiter/") || path.startsWith("/v1/public/tables/")) && (!isOptionalModuleLoaded("merchanttools") || !isModuleEnabled("pos"))) {
             return "pos";
         }
-        if (path.startsWith("/v1/restaurant") || path.startsWith("/v1/public/kitchen")) {
+        if (path.startsWith("/v1/restaurant") || path.startsWith("/v1/public/kitchen")
+                || path.startsWith("/v1/public/tables/")) {
             return (isOptionalModuleLoaded("merchanttools") && isModuleEnabled(RESTAURANT)) ? null : RESTAURANT;
         }
         // 6d. MerchantTools sub-modules: Inventory, Invoicing, Accounting, Payroll, CRM Customers (excluding /v1/customers/mandates)

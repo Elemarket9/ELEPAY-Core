@@ -6,6 +6,13 @@ type Branch = { id: string; name: string; active: boolean };
 type Pending = {id: string; email: string; branchId: string; expiresAt: string};
 type Issued = {id: string; token: string; expiresAt: string};
 
+/** A typed percentage as hundredths of a percent, or null when it is not a rate from 0 to 50. */
+export function taxBpsFrom(percent: string): number | null {
+  if (!/^\d{1,2}(\.\d{1,2})?$/.test(percent.trim())) return null;
+  const bps = Math.round(Number(percent) * 100);
+  return bps <= 5000 ? bps : null;
+}
+
 export function RestaurantSetup({ merchantId, openFloor, openKitchen, openRegister }: {
   merchantId: string; openFloor: () => void; openKitchen: () => void; openRegister: () => void;
 }) {
@@ -20,6 +27,7 @@ export function RestaurantSetup({ merchantId, openFloor, openKitchen, openRegist
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [taxPercent, setTaxPercent] = useState("");
   const running = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -31,6 +39,8 @@ export function RestaurantSetup({ merchantId, openFloor, openKitchen, openRegist
       setBranches(open); setBranchId(open.length === 1 ? open[0].id : ""); setBranchesLoaded(true);
     }).catch(e => { if (live) setError(e.message); });
     api<Pending[]>(base).then(rows=>{if(live)setPending(rows);})
+      .catch(e=>{if(live)setError(e.message);});
+    api<{tableTaxBps:number}>(`/v1/pos/settings/${merchantId}`).then(s=>{if(live)setTaxPercent(String(s.tableTaxBps/100));})
       .catch(e=>{if(live)setError(e.message);});
     return () => {live = false; mounted.current = false;};
   }, [base, merchantId]);
@@ -113,6 +123,22 @@ export function RestaurantSetup({ merchantId, openFloor, openKitchen, openRegist
       <h3>3. Open the POS register</h3>
       <p className="muted">Use the register to configure the terminal, sign in as cashier and open a shift.</p>
       <button type="button" onClick={openRegister}>Open POS register</button>
+    </section>
+    <section className="panel">
+      <h3>4. Tax on table orders</h3>
+      <p className="muted">Added to orders that waiters take at the table. Leave it at 0 if your menu prices already include tax.</p>
+      <form onSubmit={e=>{
+        e.preventDefault();
+        const taxBps=taxBpsFrom(taxPercent);
+        if(taxBps===null){setError("Enter a tax rate from 0 to 50, with up to two decimals.");return;}
+        void run(async()=>{
+          await api(`/v1/pos/settings/${merchantId}/table-tax`,{method:"PUT",body:{taxBps}});
+          if(mounted.current)setNotice("Tax saved. It applies to new table orders.");
+        });
+      }}>
+        <label>Tax rate (%)<input inputMode="decimal" value={taxPercent} disabled={busy} onChange={e=>setTaxPercent(e.target.value)} /></label>
+        <button type="submit" disabled={busy||taxPercent===""}>Save tax rate</button>
+      </form>
     </section>
   </div>;
 }

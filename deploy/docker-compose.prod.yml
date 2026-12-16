@@ -32,7 +32,9 @@ services:
       # Runs once on an empty data volume; for an existing volume follow deploy/postgres/README.md.
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      # The image starts a socket-only PostgreSQL during initdb. Flyway needs
+      # the final TCP listener, which only starts after the init scripts finish.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 10s
       timeout: 5s
       retries: 20

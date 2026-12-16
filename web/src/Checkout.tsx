@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, newKey } from "./api";
 import { getToken, oidcEnabled, signIn } from "./auth";
@@ -515,6 +515,8 @@ export function StartFromLink({ slug, code }: { slug?: string; code?: string }) 
   const [amount, setAmount] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
+  const starting = useRef(false);
 
   useEffect(() => {
     if (slug) api<{ title: string; merchant: string; amount: number | string }>(`/v1/public/links/${slug}`, { anonymous: true })
@@ -523,19 +525,24 @@ export function StartFromLink({ slug, code }: { slug?: string; code?: string }) 
   }, [slug, code]);
 
   async function start() {
-    if (busy) return;
+    if (starting.current) return;
+    starting.current = true;
     const pesewas = parseMoney(amount);
     setBusy(true);
     setError(null);
     try {
       if (!(info?.amount && info.amount !== "open") && !pesewas) throw new Error("Enter an amount, e.g. 10 or 12.50");
       const body = info?.amount && info.amount !== "open" ? {} : { amount: pesewas };
-      const r = await api<{ reference: string }>(slug ? `/v1/public/links/${slug}/checkouts` : `/v1/public/merchant-codes/${code}/checkouts`,
-        { method: "POST", anonymous: true, body });
+      const path = slug ? `/v1/public/links/${slug}/checkouts` : `/v1/public/merchant-codes/${code}/checkouts`;
+      const signature = JSON.stringify([path, body]);
+      if (attempt.current?.signature !== signature) attempt.current = { signature, key: newKey() };
+      const r = await api<{ reference: string }>(path,
+        { method: "POST", anonymous: true, body, idempotencyKey: attempt.current.key });
       window.location.assign(`/pay/${r.reference}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      starting.current = false;
       setBusy(false);
     }
   }

@@ -67,7 +67,8 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
             String phone,
             List<String> roles,
             boolean emailVerified,
-            boolean phoneVerified
+            boolean phoneVerified,
+            String status
     ) {}
 
     public record VerifyResponse(
@@ -423,7 +424,8 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
                 token,
                 "Bearer",
                 jwtTtlSeconds,
-                new AuthUserView(account.id(), account.fullName(), account.email(), account.phone(), roles, true, true),
+                new AuthUserView(account.id(), account.fullName(), account.email(), account.phone(), roles, true, true,
+                        account.status()),
                 false,
                 null,
                 setupRequired
@@ -630,7 +632,7 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
         actor.requireOpsAdmin();
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         return db.sql("""
-                SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at
+                SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at, status
                 FROM auth_account
                 WHERE :q = '' OR position(:q in lower(full_name)) > 0 OR position(:q in lower(email)) > 0
                       OR position(:q in phone) > 0
@@ -644,7 +646,8 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
                         rs.getString("phone"),
                         parseRoles(rs.getString("roles")),
                         rs.getObject("email_verified_at", OffsetDateTime.class) != null,
-                        rs.getObject("phone_verified_at", OffsetDateTime.class) != null
+                        rs.getObject("phone_verified_at", OffsetDateTime.class) != null,
+                        rs.getString("status")
                 ))
                 .list();
     }
@@ -751,7 +754,7 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
         }
 
         return db.sql("""
-                SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at
+                SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at, status
                 FROM auth_account WHERE id = :id""")
                 .param("id", accountId)
                 .query((rs, i) -> new AuthUserView(
@@ -761,7 +764,8 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
                         rs.getString("phone"),
                         parseRoles(rs.getString("roles")),
                         rs.getObject("email_verified_at", OffsetDateTime.class) != null,
-                        rs.getObject("phone_verified_at", OffsetDateTime.class) != null
+                        rs.getObject("phone_verified_at", OffsetDateTime.class) != null,
+                        rs.getString("status")
                 ))
                 .single();
     }
