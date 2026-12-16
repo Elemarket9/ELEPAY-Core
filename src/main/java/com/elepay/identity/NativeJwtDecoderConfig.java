@@ -1,5 +1,6 @@
 package com.elepay.identity;
 
+import com.elepay.common.RuntimeMode;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jwt.SignedJWT;
 import java.nio.charset.StandardCharsets;
@@ -12,7 +13,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -161,8 +161,7 @@ class NativeJwtDecoderConfig {
     }
 
     private static boolean isProdProfile(Environment env) {
-        return env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
-                && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
+        return RuntimeMode.isProduction(env);
     }
 
     private static List<String> cleanList(List<String> raw) {

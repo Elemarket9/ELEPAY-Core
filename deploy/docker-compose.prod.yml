@@ -1,7 +1,7 @@
 # Production deployment stack for ELEPAY-Core.
 #
-# Unlike the repo-root docker-compose.yml (local sandbox, simulated rails, dev tokens, default DB
-# password), this file runs the real "prod" profile with NO default secrets. Every secret MUST be
+# Unlike the repo-root docker-compose.yml (PostgreSQL and Redis for local
+# development), this file runs the real "prod" profile with NO default secrets. Every secret MUST be
 # supplied via the environment (a secrets manager, Docker/Swarm/K8s secrets, or a CI-injected .env):
 # the ":?" syntax makes the stack refuse to start if a required value is missing.
 #

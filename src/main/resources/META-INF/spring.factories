@@ -1,3 +1,4 @@
 org.springframework.context.ApplicationContextInitializer=\
+com.elepay.common.RuntimeMode,\
 com.elepay.common.JsonParsingLimits,\
 com.elepay.common.DormantModules

@@ -53,22 +53,20 @@ public class DeveloperService {
 
     public DeveloperService(JdbcClient db, MerchantAccess access, Audit audit, ObjectMapper json,
                             com.elepay.identity.ApiKeys apiKeys, Webhooks webhooks) {
-        this(db, access, audit, json, apiKeys, webhooks, "https://api.elepay.com");
+        this(db, access, audit, json, apiKeys, webhooks, "");
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public DeveloperService(JdbcClient db, MerchantAccess access, Audit audit, ObjectMapper json,
                             com.elepay.identity.ApiKeys apiKeys, Webhooks webhooks,
-                            @org.springframework.beans.factory.annotation.Value("${elepay.developer.default-api-base-url:https://api.elepay.com}") String defaultApiBaseUrl) {
+                            @org.springframework.beans.factory.annotation.Value("${elepay.public-base-url}") String defaultApiBaseUrl) {
         this.db = db;
         this.access = access;
         this.audit = audit;
         this.json = json;
         this.apiKeys = apiKeys;
         this.webhooks = webhooks;
-        this.defaultApiBaseUrl = (defaultApiBaseUrl == null || defaultApiBaseUrl.isBlank())
-                ? "https://api.elepay.com"
-                : defaultApiBaseUrl.trim().replaceAll("/+$", "");
+        this.defaultApiBaseUrl = defaultApiBaseUrl == null ? "" : defaultApiBaseUrl.trim().replaceAll("/+$", "");
     }
 
     // --- Records / DTOs ---

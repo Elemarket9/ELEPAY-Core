@@ -352,7 +352,6 @@ public class Ledger {
         return "system:clearing:" + provider + ":" + GHS;
     }
 
-    public static final String CLEARING_MOMO = "system:clearing:sandbox:GHS";
     public static final String REVENUE = "system:revenue:GHS";
     public static final String DEFERRED_REVENUE = "system:deferred_revenue:GHS";
     public static final String REVENUE_EARNED = "system:revenue:earned:GHS";

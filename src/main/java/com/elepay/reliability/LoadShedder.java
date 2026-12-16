@@ -90,6 +90,7 @@ public class LoadShedder {
     }
 
     public void setInFlightForTesting(int count) {
+        com.elepay.common.RuntimeMode.requireTestClasspath("setInFlightForTesting");
         inFlightRequests.set(count);
     }
 

@@ -11,7 +11,6 @@ import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -42,8 +41,7 @@ public final class CallbackAuthenticity {
                 @Value("${elepay.callbacks.window-seconds:300}") long windowSeconds,
                 @Value("${elepay.callbacks.max-local-nonces:100000}") int maxLocalNonces) {
             CallbackAuthenticity.redis = redisTemplate;
-            boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
-                    && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
+            boolean isProd = RuntimeMode.isProduction(env);
             CallbackAuthenticity.failClosedOnRedisError = sharedRequired || isProd;
             CallbackAuthenticity.configuredWindowSeconds = Math.max(1L, windowSeconds);
             CallbackAuthenticity.configuredMaxLocalNonces = Math.max(1_000, maxLocalNonces);
@@ -57,6 +55,7 @@ public final class CallbackAuthenticity {
 
     /** Visible to tests to toggle fail-closed Redis replay protection. */
     public static void configureFailClosed(boolean failClosed) {
+        RuntimeMode.requireTestClasspath("configureFailClosed");
         CallbackAuthenticity.failClosedOnRedisError = failClosed;
     }
 
@@ -162,6 +161,7 @@ public final class CallbackAuthenticity {
 
     /** Visible to tests that need a fresh nonce space. */
     public static void resetForTesting() {
+        RuntimeMode.requireTestClasspath("resetForTesting");
         SEEN.clear();
         failClosedOnRedisError = false;
         configuredWindowSeconds = WINDOW_SECONDS;

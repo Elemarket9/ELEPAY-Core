@@ -41,13 +41,13 @@ class WC_Gateway_Elepay extends WC_Payment_Gateway {
         $this->title               = $this->get_option('title', __('Mobile Money, GhQR & Card (ELEPAY)', 'woocommerce-elepay'));
         $this->description         = $this->get_option('description', __('Pay securely with MTN MoMo, Telecel Cash, AT Money, GhIPSS GhQR, or Debit/Credit Card.', 'woocommerce-elepay'));
         $this->enabled             = $this->get_option('enabled', 'yes');
-        $this->testmode            = 'yes' === $this->get_option('testmode', 'yes');
+        $this->testmode            = 'yes' === $this->get_option('testmode', 'no');
         $this->test_api_key        = $this->get_option('test_api_key');
         $this->live_api_key        = $this->get_option('live_api_key');
         $this->test_signing_secret = $this->get_option('test_signing_secret');
         $this->live_signing_secret = $this->get_option('live_signing_secret');
         $this->webhook_secret      = $this->get_option('webhook_secret');
-        $this->api_base_url        = $this->get_option('api_base_url', 'https://api.elepay.com');
+        $this->api_base_url        = $this->get_option('api_base_url', '');
         $this->merchant_id         = $this->get_option('merchant_id');
 
         // Save admin options
@@ -87,11 +87,11 @@ class WC_Gateway_Elepay extends WC_Payment_Gateway {
                 'default'     => __('Pay securely via direct Ghanaian rails: MTN MoMo, Telecel Cash, AT Money, GhIPSS GhQR, or Debit/Credit Card.', 'woocommerce-elepay'),
             ),
             'testmode' => array(
-                'title'       => __('Sandbox / Test Mode', 'woocommerce-elepay'),
+                'title'       => __('Test Mode', 'woocommerce-elepay'),
                 'type'        => 'checkbox',
-                'label'       => __('Enable Test Mode (simulates transactions with sandbox rails)', 'woocommerce-elepay'),
-                'default'     => 'yes',
-                'description' => __('Use test API keys and signing secrets from the ELEPAY Developer Portal.', 'woocommerce-elepay'),
+                'label'       => __('Use test keys. No real money is collected', 'woocommerce-elepay'),
+                'default'     => 'no',
+                'description' => __('Works only with a separate ELEPAY test server. The live platform refuses test keys.', 'woocommerce-elepay'),
             ),
             'merchant_id' => array(
                 'title'       => __('Merchant UUID', 'woocommerce-elepay'),
@@ -132,8 +132,8 @@ class WC_Gateway_Elepay extends WC_Payment_Gateway {
             'api_base_url' => array(
                 'title'       => __('API Base URL', 'woocommerce-elepay'),
                 'type'        => 'text',
-                'description' => __('Base endpoint for ELEPAY Core API.', 'woocommerce-elepay'),
-                'default'     => 'https://api.elepay.com',
+                'description' => __('Required. The ELEPAY address shown in your Developer Portal, starting with https://', 'woocommerce-elepay'),
+                'default'     => '',
             ),
             'webhook_url_info' => array(
                 'title'       => __('Webhook Notification URL', 'woocommerce-elepay'),
@@ -142,6 +142,16 @@ class WC_Gateway_Elepay extends WC_Payment_Gateway {
                     __('Register this URL in your ELEPAY Developer Portal to receive real-time payment events.', 'woocommerce-elepay') . '</span>',
             ),
         );
+    }
+
+    /**
+     * Offer ELEPAY at checkout only when it can really take a payment: an https address and credentials are set.
+     */
+    public function is_available() {
+        return parent::is_available()
+            && 0 === strpos((string) $this->api_base_url, 'https://')
+            && '' !== (string) $this->get_api_key()
+            && '' !== (string) $this->merchant_id;
     }
 
     /**

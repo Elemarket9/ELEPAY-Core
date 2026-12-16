@@ -188,9 +188,11 @@ class FirebasePushServiceTest {
     @Test
     void disabledInNonProdCapturesMaskedDispatches() {
         JdbcClient db = mock(JdbcClient.class);
+        var testEnv = new MockEnvironment();
+        testEnv.setActiveProfiles("test");
         OutboundUrlGuard urlGuard = new OutboundUrlGuard(false, false);
         FirebasePushService service = new FirebasePushService(
-                db, JSON, urlGuard, new MockEnvironment(),
+                db, JSON, urlGuard, testEnv,
                 false, "", "", "",
                 "https://oauth2.googleapis.com/token",
                 "https://fcm.googleapis.com"

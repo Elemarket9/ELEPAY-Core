@@ -246,6 +246,7 @@ class AdversarialPosRegressionTest extends PostgresTestBase {
     void dukptUsesEphemeralBdkInSandboxAndFailsClosedInProduction() {
         var sandboxEnv = new MockEnvironment()
                 .withProperty("elepay.rails.sandbox.enabled", "true");
+        sandboxEnv.setActiveProfiles("test");
         var sandboxDukpt = new PosDukptKeyManagementService(db, kmsSecretProvider, "", sandboxEnv);
         var sandboxTerminal = terminalService.registerTerminal(
                 merchantId, null, "SN-DUKPT-" + UUID.randomUUID().toString().substring(0, 8), "PAX A920");

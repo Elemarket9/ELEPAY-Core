@@ -87,7 +87,7 @@ class LedgerStripingTest {
         assertThat(Ledger.isStripeCode(Ledger.REVENUE)).isFalse();
         assertThat(Ledger.isStripeCode(Ledger.REVENUE_EARNED)).isFalse();
         assertThat(Ledger.isStripeCode(Ledger.DEFERRED_REVENUE)).isFalse();
-        assertThat(Ledger.isStripeCode(Ledger.CLEARING_MOMO)).isFalse();
+        assertThat(Ledger.isStripeCode(Ledger.clearing("mtn"))).isFalse();
         assertThat(Ledger.isStripeCode("system:revenue:GHS:s0")).isFalse();
         assertThat(Ledger.isStripeCode("system:revenue:GHS:s0a")).isFalse();
         assertThat(Ledger.isStripeCode("system:revenue:GHS:s1234")).isFalse();

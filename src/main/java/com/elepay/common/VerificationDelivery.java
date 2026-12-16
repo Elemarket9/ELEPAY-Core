@@ -11,7 +11,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -93,7 +92,7 @@ public class VerificationDelivery {
             @Value("${elepay.notifications.email.provider:log}") String emailProvider,
             @Value("${elepay.notifications.email.api-url:}") String emailApiUrl,
             @Value("${elepay.notifications.email.api-key:}") String emailApiKey,
-            @Value("${elepay.notifications.email.from:no-reply@elepay.gh}") String emailFrom,
+            @Value("${elepay.notifications.email.from:}") String emailFrom,
             @Value("${elepay.notifications.http.connect-timeout-ms:5000}") long connectTimeoutMs,
             @Value("${elepay.notifications.http.read-timeout-ms:10000}") long readTimeoutMs) {
         // HTTP/1.1: provider APIs don't need HTTP/2, and the JDK's cleartext h2c upgrade on a POST is
@@ -115,7 +114,7 @@ public class VerificationDelivery {
         this.emailProvider = normalize(emailProvider, "log");
         this.emailApiUrl = emailApiUrl == null ? "" : emailApiUrl.trim();
         this.emailApiKey = emailApiKey == null ? "" : emailApiKey.trim();
-        this.emailFrom = emailFrom == null || emailFrom.isBlank() ? "no-reply@elepay.gh" : emailFrom.trim();
+        this.emailFrom = emailFrom == null ? "" : emailFrom.trim();
     }
 
     /**
@@ -188,6 +187,7 @@ public class VerificationDelivery {
             case "resend" -> {
                 String url = emailApiUrl.isBlank() ? "https://api.resend.com/emails" : emailApiUrl;
                 requireConfigured("elepay.notifications.email.api-key", emailApiKey);
+                requireConfigured("elepay.notifications.email.from", emailFrom);
                 http.post().uri(url)
                         .header("Authorization", "Bearer " + emailApiKey)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -202,6 +202,7 @@ public class VerificationDelivery {
             case "sendgrid" -> {
                 String url = emailApiUrl.isBlank() ? "https://api.sendgrid.com/v3/mail/send" : emailApiUrl;
                 requireConfigured("elepay.notifications.email.api-key", emailApiKey);
+                requireConfigured("elepay.notifications.email.from", emailFrom);
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("personalizations", new Object[]{Map.of("to", new Object[]{Map.of("email", email)})});
                 payload.put("from", Map.of("email", emailFrom));
@@ -215,6 +216,7 @@ public class VerificationDelivery {
             }
             case "webhook" -> {
                 requireConfigured("elepay.notifications.email.api-url", emailApiUrl);
+                requireConfigured("elepay.notifications.email.from", emailFrom);
                 var req = http.post().uri(emailApiUrl).contentType(MediaType.APPLICATION_JSON);
                 if (!emailApiKey.isBlank()) {
                     req = req.header("Authorization", "Bearer " + emailApiKey);
@@ -343,8 +345,7 @@ public class VerificationDelivery {
     }
 
     private boolean isProduction() {
-        return env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
-                && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
+        return RuntimeMode.isProduction(env);
     }
 
     private static void requireConfigured(String prop, String val) {

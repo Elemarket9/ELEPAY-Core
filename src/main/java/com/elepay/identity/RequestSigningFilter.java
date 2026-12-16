@@ -42,7 +42,7 @@ public class RequestSigningFilter extends OncePerRequestFilter {
 
     private static final Set<String> MUTATION_METHODS = Set.of("POST", "PUT", "DELETE", "PATCH");
     private static final List<String> PUBLIC_PATH_PREFIXES = List.of(
-            "/sandbox/", "/actuator/", "/v1/public/", "/v1/fx/partners/",
+            "/actuator/", "/v1/public/", "/v1/fx/partners/",
             "/v1/ussd/", "/dev/", "/developer/", "/v3/api-docs", "/index.html", "/pay/"
     );
 

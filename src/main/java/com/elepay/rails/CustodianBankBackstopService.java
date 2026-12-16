@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -15,7 +16,6 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -334,10 +334,19 @@ public class CustodianBankBackstopService {
         return getPrimaryConfig();
     }
 
-    /** Test-only reset helper; blocked fail-closed in production profiles. */
+    /** Simulated collections are never counted as money in the trust account. */
+    private List<String> trustAssetRails() {
+        List<String> live = List.of("mtn", "telecel", "airteltigo", "ghipss", "card", "custodian", "bank");
+        if (com.elepay.common.RuntimeMode.isProduction(env)) return live;
+        List<String> all = new java.util.ArrayList<>(live);
+        all.add("sandbox");
+        return all;
+    }
+
+    /** Test-only reset helper; refused outside the test classpath. */
     @Transactional
     public void resetForTesting() {
-        assertNotProduction("resetForTesting");
+        com.elepay.common.RuntimeMode.requireTestClasspath("resetForTesting");
         ensurePrimaryTrustAccount();
         db.sql("""
                 UPDATE custodian_trust_account
@@ -356,18 +365,12 @@ public class CustodianBankBackstopService {
         this.balanceMaxAgeSeconds = DEFAULT_BALANCE_MAX_AGE_SECONDS;
     }
 
-    /** Test-only daily outflow reset helper; blocked fail-closed in production profiles. */
+    /** Test-only daily outflow reset helper; refused outside the test classpath. */
     @Transactional
     public void resetDailyOutflowForTesting() {
-        assertNotProduction("resetDailyOutflowForTesting");
+        com.elepay.common.RuntimeMode.requireTestClasspath("resetDailyOutflowForTesting");
         db.sql("DELETE FROM custodian_daily_outflow WHERE trust_account_code = :code")
                 .param("code", PRIMARY_TRUST_CODE).update();
-    }
-
-    private void assertNotProduction(String method) {
-        if (env != null && env.acceptsProfiles(Profiles.of("prod", "production"))) {
-            throw new UnsupportedOperationException(method + " is forbidden in production profiles");
-        }
     }
 
     /**
@@ -708,7 +711,7 @@ public class CustodianBankBackstopService {
         // Clearing accounts represent net collected funds settled into the Custodian Bank trust account
         // (in double-entry ledger, collections debit system:clearing:<rail>:GHS, so net clearing inflow is -balance)
         long clearingReceivables = 0L;
-        for (String rail : java.util.List.of("sandbox", "mtn", "telecel", "airteltigo", "ghipss", "card", "custodian", "bank")) {
+        for (String rail : trustAssetRails()) {
             long bal = ledger.balance(Ledger.clearing(rail));
             if (bal < 0) {
                 clearingReceivables = Math.addExact(clearingReceivables, -bal);

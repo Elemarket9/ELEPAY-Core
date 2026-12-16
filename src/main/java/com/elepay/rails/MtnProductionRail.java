@@ -157,9 +157,9 @@ public class MtnProductionRail implements PaymentRail {
         if (!sandboxEnabled) {
             return (url == null || url.isBlank()) ? URI.create("https://proxy.momoapi.mtn.com") : productionBase(url);
         }
-        boolean isProd = env == null || env.acceptsProfiles(org.springframework.core.env.Profiles.of("prod", "production"));
+        boolean isProd = com.elepay.common.RuntimeMode.isProduction(env);
         if (isProd) {
-            throw new IllegalStateException("MTN sandbox mode is forbidden under prod/production profiles");
+            throw new IllegalStateException("MTN sandbox mode is forbidden in production");
         }
         if (url == null || url.isBlank()) {
             return URI.create("https://sandbox.momodeveloper.mtn.com");

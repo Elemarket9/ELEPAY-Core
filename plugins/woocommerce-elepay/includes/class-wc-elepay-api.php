@@ -16,7 +16,7 @@ class WC_Elepay_API {
     private $base_url;
     private $merchant_id;
 
-    public function __construct($api_key, $signing_secret = '', $base_url = 'https://api.elepay.com', $merchant_id = '') {
+    public function __construct($api_key, $signing_secret = '', $base_url = '', $merchant_id = '') {
         $this->api_key = trim($api_key);
         $this->signing_secret = trim($signing_secret);
         $this->base_url = rtrim($base_url, '/');

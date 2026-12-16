@@ -180,7 +180,7 @@ class RateLimitFilter extends OncePerRequestFilter {
      */
     private static boolean isEligibleForAuthIpBucket(HttpServletRequest request, String path) {
         if (path != null && (path.startsWith("/v1/public/") || path.startsWith("/v1/auth/")
-                || path.startsWith("/dev/") || path.startsWith("/sandbox/"))) {
+                || path.startsWith("/dev/"))) {
             return false;
         }
         String apiKey = request.getHeader("X-Elepay-Api-Key");

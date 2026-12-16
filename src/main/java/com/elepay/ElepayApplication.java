@@ -16,7 +16,7 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-/** The single ELEPAY application. The legacy class name is retained for build and test compatibility. */
+/** The ELEPAY application. */
 @SpringBootApplication
 @ComponentScan(
         basePackages = "com.elepay",
@@ -39,7 +39,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         AgentsModuleConfiguration.class
 })
 @EnableScheduling
-public class SandboxApplication {
+public class ElepayApplication {
     public static void main(String[] args) {
         if (com.elepay.common.FlywayMigrateOnly.requested(args)) {
             // Production one-shot migration as elepay_migrator; never starts the application context.
@@ -48,6 +48,6 @@ public class SandboxApplication {
                     + ", schema version " + result.targetSchemaVersion);
             return;
         }
-        SpringApplication.run(SandboxApplication.class, args);
+        SpringApplication.run(ElepayApplication.class, args);
     }
 }

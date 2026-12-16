@@ -115,7 +115,7 @@ public class KmsSecretProvider implements SecretProtector {
     public KmsSecretProvider(@Value("${elepay.vault.master-key:}") String masterKeyConfig,
                              Environment env,
                              @Autowired(required = false) JdbcClient db) {
-        this(new EnvVarKeyManagementBackend(masterKeyConfig, isNonProductionContext(env)), db);
+        this(new EnvVarKeyManagementBackend(masterKeyConfig, !com.elepay.common.RuntimeMode.isProduction(env)), db);
     }
 
     /** Constructs with an explicit key-management backend (e.g. a cloud KMS/HSM implementation). */
@@ -129,18 +129,6 @@ public class KmsSecretProvider implements SecretProtector {
         this.keyRotationService = db != null ? new KeyRotationService(db) : new KeyRotationService();
         SecretKey initialKek = backend.loadKek();
         this.keyRotationService.registerKey("kms-master-kek", 1, initialKek, true);
-    }
-
-    /** True only for an explicit non-production profile (test/sandbox/dev), where an ephemeral KEK is allowed. */
-    private static boolean isNonProductionContext(Environment env) {
-        if (env == null) return false;
-        for (String profile : env.getActiveProfiles()) {
-            if (profile.equalsIgnoreCase("test") || profile.equalsIgnoreCase("sandbox")
-                    || profile.equalsIgnoreCase("dev")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public KeyManagementBackend backend() {

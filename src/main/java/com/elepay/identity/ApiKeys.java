@@ -41,8 +41,14 @@ public class ApiKeys {
     private final BoundedTtlCache<UUID> revokedKeyIds;
     private final BoundedTtlCache<String> revokedKeyHashes;
 
-    @org.springframework.beans.factory.annotation.Value("${elepay.rails.sandbox.enabled:false}")
     private boolean testEnvironment;
+
+    /** Test credentials work only where the networks are simulated, which is never production. */
+    @Autowired(required = false)
+    void setEnvironment(org.springframework.core.env.Environment env) {
+        this.testEnvironment = !com.elepay.common.RuntimeMode.isProduction(env)
+                && env.getProperty("elepay.rails.sandbox.enabled", Boolean.class, false);
+    }
 
     public ApiKeys(JdbcClient db) {
         this(db, null, null, null);

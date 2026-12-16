@@ -1,10 +1,8 @@
 # syntax=docker/dockerfile:1
 # Multi-stage build: web assets, then the Spring Boot service with the assets embedded, then a JRE-only runtime.
 
-# TODO(supply-chain): pin base images by digest (e.g. node:22-alpine@sha256:...) once the intended
-# digests are verified. Do NOT guess a digest — a wrong digest breaks the build. Keep the current tags
-# until the digests are confirmed from the registry.
-FROM node:22-alpine AS web
+# Base images are pinned by digest so a rebuilt tag cannot change what ships. Update tag and digest together.
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -22,9 +20,7 @@ COPY src ./src
 COPY --from=web /web/dist ./src/main/resources/static
 RUN mvn -B -q -DskipTests package && cp target/elepay-core-*.jar /app.jar
 
-# TODO(supply-chain): pin this base image by digest (eclipse-temurin:25-jre@sha256:...) once verified.
-# Do NOT guess a digest; a wrong digest breaks the build. Keep the current tag until confirmed.
-FROM eclipse-temurin:25-jre
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 # curl is used only by the container HEALTHCHECK below.
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
