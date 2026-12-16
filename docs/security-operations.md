@@ -38,6 +38,10 @@ Browser-only fake recharge, bill payment, savings movement, card issuance, card 
 
 Official NIA, GRA, live bank, MoMo and card-network integrations are NOT YET VERIFIED/CONNECTED. Test fixtures in src/test are not live partners. GRA integration NOT IMPLEMENTED: manual submission required. E-Levy repealed April 2025: historical audit data only.
 
+## Staff access
+
+Production refuses to start unless administrators must use security keys (`ELEPAY_ADMIN_SECURITY_KEY_REQUIRED=true`, the default) and `ELEPAY_SECURITY_KEY_RP_ID` and `ELEPAY_SECURITY_KEY_ORIGINS` are set; it also refuses a relaxed step-up check or a staff-role cooling period under 24 hours. Staff tokens are checked against the stored account on every request, sensitive staff actions need a security-key sign-in from the last 5 minutes (403 `fresh_security_key_required`), and privileged role grants and admin key resets need a second administrator. The cache of stored roles is per server (at most 30 seconds), so on several servers a removed role can still work for up to that long; suspend the account as well when it matters. Details: `docs/staff-roles.md`.
+
 ## CI/CD operations and escalation
 
 The sole workflow is .github/workflows/sandbox.yml. Third-party GitHub Actions are pinned to inspected commit SHAs; update pins deliberately with a signed/reviewed dependency-change record. The backend runs clean Maven verification with PostgreSQL 18; frontend runs TypeScript, Vitest and Vite build; security runs OWASP Dependency-Check, npm audit and TruffleHog; container runs non-root and packages the verified code.

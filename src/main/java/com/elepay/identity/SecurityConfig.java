@@ -138,6 +138,7 @@ class SecurityConfig {
                             RateLimitFilter rateLimitFilter,
                             RequestSigningFilter requestSigningFilter,
                             @Autowired(required = false) DistributedSessionService sessionService,
+                            @Autowired(required = false) StaffAccountBinding staffBinding,
                             @Qualifier("cellRoutingFilter") @Autowired(required = false) OncePerRequestFilter cellRoutingFilter,
                             Environment env,
                             @Value("${management.server.port:0}") int managementPort,
@@ -205,7 +206,7 @@ class SecurityConfig {
                             .requestMatchers(SecurityConfig::isAuditorWrite).denyAll()
                             .anyRequest().authenticated();
                 })
-                .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(new RolesConverter(sessionService))))
+                .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(new RolesConverter(sessionService, staffBinding))))
                 .addFilterBefore(preAuthFilters, BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(requestSigningFilter, BearerTokenAuthenticationFilter.class);
         return http.build();
@@ -221,16 +222,26 @@ class SecurityConfig {
                 .anyMatch(a -> ("ROLE_" + Actor.AUDITOR).equals(a.getAuthority()));
     }
 
-    /** Maps the OIDC {@code roles} claim (and realm roles from Keycloak) to authorities, rejecting revoked JWTs. */
+    /**
+     * Maps the OIDC {@code roles} claim (and realm roles from Keycloak) to authorities, rejecting revoked JWTs.
+     * Staff roles are never trusted from the token alone: {@link StaffAccountBinding} cuts them down to the roles
+     * and status the server holds for the account, drops them for non-staff issuers and refuses suspended accounts.
+     */
     static final class RolesConverter implements Converter<Jwt, AbstractAuthenticationToken> {
         private final DistributedSessionService sessionService;
+        private final StaffAccountBinding staffBinding;
 
         RolesConverter() {
-            this(null);
+            this(null, null);
         }
 
         RolesConverter(DistributedSessionService sessionService) {
+            this(sessionService, null);
+        }
+
+        RolesConverter(DistributedSessionService sessionService, StaffAccountBinding staffBinding) {
             this.sessionService = sessionService;
+            this.staffBinding = staffBinding;
         }
 
         @Override
@@ -244,6 +255,12 @@ class SecurityConfig {
             if (roles == null && jwt.getClaim("realm_access") instanceof java.util.Map<?, ?> realm
                     && realm.get("roles") instanceof List<?> list) {
                 roles = list.stream().map(String::valueOf).toList();
+            }
+            if (roles != null && staffBinding != null) {
+                roles = staffBinding.effectiveRoles(jwt, roles);
+            } else if (roles != null) {
+                // Without the account binding nothing can vouch for a staff role: keep only the others.
+                roles = roles.stream().filter(r -> StaffRole.of(r).isEmpty()).toList();
             }
             if (roles != null) roles.forEach(r -> authorities.add(new SimpleGrantedAuthority("ROLE_" + r)));
             return new JwtAuthenticationToken(jwt, authorities, jwt.getSubject());

@@ -234,17 +234,37 @@ public class ProductionSafetyCheck {
     }
 
     /**
-     * Security keys are optional, but when configured they must be bound to the real console: every origin is
-     * https and on the relying-party domain, and mandatory mode needs the feature configured.
+     * Security keys are mandatory in production for privileged staff and must be bound to the real console: the
+     * relying-party ID and https origins are set, every origin is on the relying-party domain, and the step-up
+     * guard, the staff-role account binding and the grant cooling period cannot be relaxed.
      */
     public static List<String> securityKeyProblems(Environment env) {
         List<String> p = new ArrayList<>();
         String rpId = env.getProperty("elepay.auth.security-key.rp-id", "").trim().toLowerCase(java.util.Locale.ROOT);
         String origins = env.getProperty("elepay.auth.security-key.origins", "").trim();
         boolean required = Boolean.parseBoolean(env.getProperty("elepay.auth.security-key.required", "false").trim());
+        if (!required) {
+            p.add("elepay.auth.security-key.required must be true (ELEPAY_ADMIN_SECURITY_KEY_REQUIRED): privileged "
+                    + "staff sign in with a security key");
+        }
+        if (!Boolean.parseBoolean(env.getProperty("elepay.auth.step-up.enforced", "true").trim())) {
+            p.add("elepay.auth.step-up.enforced must not be false (fresh security-key sign-in for powerful switches)");
+        }
+        if (Boolean.parseBoolean(env.getProperty("elepay.auth.dev-tokens.trusted", "false").trim())) {
+            p.add("elepay.auth.dev-tokens.trusted must not be set (development tokens)");
+        }
+        String cooling = env.getProperty("elepay.security.staff-role-grant.cooling-period-hours", "72").trim();
+        try {
+            if (Long.parseLong(cooling) < 24) {
+                p.add("elepay.security.staff-role-grant.cooling-period-hours must be at least 24");
+            }
+        } catch (NumberFormatException e) {
+            p.add("elepay.security.staff-role-grant.cooling-period-hours must be a whole number of hours");
+        }
         if (rpId.isEmpty()) {
-            if (required) {
-                p.add("elepay.auth.security-key.required=true needs ELEPAY_SECURITY_KEY_RP_ID and ELEPAY_SECURITY_KEY_ORIGINS");
+            p.add("ELEPAY_SECURITY_KEY_RP_ID (elepay.auth.security-key.rp-id) must be the console domain");
+            if (origins.isEmpty()) {
+                p.add("ELEPAY_SECURITY_KEY_ORIGINS must list the https origin(s) of the ELEPAY console");
             }
             return p;
         }
