@@ -122,6 +122,94 @@ class WaiterKitchenBillIT extends PostgresTestBase {
         assertThat(api.call("POST", waiterPath("/orders/" + order + "/bill"), kofi, "b2-" + s, null).status()).isEqualTo(200);
     }
 
+    @Test
+    void aGuestAsksFromTheTableAndOnlyAWaiterSendsItToTheKitchen() {
+        String linkPath = "/v1/restaurant/tables/" + table + "/guest-link";
+        assertThat(api.call("POST", linkPath, ama, null, null).status()).as("only a manager makes table codes").isIn(403, 404);
+        String old = token(api.call("POST", linkPath, owner, null, null).body());
+        String code = token(api.call("POST", linkPath, owner, null, null).body());
+        assertThat(api.call("GET", "/v1/public/tables/" + old, null, null, null).status()).as("the old print stops working").isEqualTo(404);
+
+        var menu = api.call("GET", "/v1/public/tables/" + code, null, null, null).body();
+        assertThat(menu.get("tableNumber").asString()).isEqualTo("T1");
+        assertThat(menu.get("items").size()).isEqualTo(2);
+        assertThat(menu.toString()).as("no cost prices for guests").doesNotContain("cost");
+
+        String ask = "/v1/public/tables/" + code + "/requests";
+        var order = Map.of("items", List.of(Map.of("variantId", jollof, "quantity", 2, "notes", "no pepper")));
+        var asked = api.call("POST", ask, null, "guest-key-1", order);
+        assertThat(asked.status()).as(String.valueOf(asked.body())).isEqualTo(200);
+        String request = asked.body().get("id").asString();
+        assertThat(api.call("POST", ask, null, "guest-key-1", order).body().get("id").asString()).isEqualTo(request);
+        assertThat(api.call("POST", ask, null, "guest-key-9", Map.of("items", List.of(Map.of("variantId", UUID.randomUUID(), "quantity", 1))))
+                .status()).isEqualTo(409);
+        assertThat(db.sql("SELECT count(*) FROM pos_order WHERE merchant_id = :m").param("m", merchant).query(Long.class).single())
+                .as("a request is not an order").isZero();
+
+        String stranger = waiter("esi", id(api.call("POST", "/v1/merchants/" + merchant + "/branches", owner, null, Map.of("name", "Tema")).body()));
+        assertThat(api.call("GET", waiterPath("/guest-requests"), stranger, null, null).body().size()).isZero();
+        assertThat(api.call("POST", waiterPath("/guest-requests/" + request + "/accept"), stranger, null, null).status()).isEqualTo(404);
+
+        assertThat(api.call("GET", waiterPath("/guest-requests"), ama, null, null).body().get(0).get("totalPesewas").asLong()).isEqualTo(10000);
+        var accepted = api.call("POST", waiterPath("/guest-requests/" + request + "/accept"), ama, null, null);
+        assertThat(accepted.status()).as(String.valueOf(accepted.body())).isEqualTo(200);
+        assertThat(accepted.body().get("totalPesewas").asLong()).isEqualTo(10000);
+        var again = api.call("POST", waiterPath("/guest-requests/" + request + "/accept"), ama, null, null).body();
+        assertThat(again.get("orderId").asString()).isEqualTo(accepted.body().get("orderId").asString());
+        assertThat(api.call("GET", ask + "/" + request, null, null, null).body().get("status").asString()).isEqualTo("ACCEPTED");
+
+        // A second request joins the same bill, but only through the waiter serving the table.
+        String more = api.call("POST", ask, null, "guest-key-2", Map.of("items", List.of(Map.of("variantId", drink, "quantity", 1))))
+                .body().get("id").asString();
+        assertThat(api.call("POST", waiterPath("/guest-requests/" + more + "/accept"), kofi, null, null).body().get("code").asString())
+                .isEqualTo("table_of_colleague");
+        var joined = api.call("POST", waiterPath("/guest-requests/" + more + "/accept"), ama, null, null).body();
+        assertThat(joined.get("orderId").asString()).isEqualTo(accepted.body().get("orderId").asString());
+        assertThat(joined.get("totalPesewas").asLong()).isEqualTo(11000);
+    }
+
+    @Test
+    void guestRequestsAreLimitedDeclinableAndNeverUseAnOldPrice() {
+        String code = token(api.call("POST", "/v1/restaurant/tables/" + table + "/guest-link", owner, null, null).body());
+        String ask = "/v1/public/tables/" + code + "/requests";
+        var one = Map.of("items", List.of(Map.of("variantId", jollof, "quantity", 1)));
+        String first = api.call("POST", ask, null, "limit-key-1", one).body().get("id").asString();
+        api.call("POST", ask, null, "limit-key-2", one);
+        api.call("POST", ask, null, "limit-key-3", one);
+        assertThat(api.call("POST", ask, null, "limit-key-4", one).body().get("code").asString()).isEqualTo("too_many_requests");
+
+        db.sql("UPDATE inventory_variant SET retail_price_pesewas = 6000 WHERE id = :v").param("v", jollof).update();
+        assertThat(api.call("POST", waiterPath("/guest-requests/" + first + "/accept"), ama, null, null).body().get("code").asString())
+                .isEqualTo("menu_changed");
+        assertThat(api.call("POST", waiterPath("/guest-requests/" + first + "/decline"), ama, null, null).status()).isEqualTo(200);
+        assertThat(api.call("GET", ask + "/" + first, null, null, null).body().get("status").asString()).isEqualTo("DECLINED");
+        assertThat(api.call("POST", waiterPath("/guest-requests/" + first + "/accept"), ama, null, null).status()).isEqualTo(409);
+
+        assertThat(api.call("DELETE", "/v1/restaurant/tables/" + table + "/guest-link", owner, null, null).status()).isEqualTo(200);
+        assertThat(api.call("GET", "/v1/public/tables/" + code, null, null, null).status()).isEqualTo(404);
+    }
+
+    @Test
+    void aSharedReceiptShowsThePurchaseButNotHowItWasPaid() {
+        UUID order = UUID.fromString(send(jollof).get("orderId").asString());
+        String share = "/v1/pos/orders/" + order + "/receipt/share";
+        assertThat(api.call("POST", share, owner, null, null).status()).as("nothing paid yet").isEqualTo(409);
+        orders.initiateTender(order, new PosOrderService.TenderRequest(TenderType.CASH, 5000L, null, null, null, null, null), "till");
+        String code = token(api.call("POST", share, owner, null, null).body());
+        assertThat(token(api.call("POST", share, owner, null, null).body())).as("sharing twice gives the same link").isEqualTo(code);
+        var receipt = api.call("GET", "/v1/public/receipts/" + code, null, null, null);
+        assertThat(receipt.status()).isEqualTo(200);
+        assertThat(receipt.body().get("totalPesewas").asLong()).isEqualTo(5000);
+        assertThat(receipt.body().get("items").get(0).get("name").asString()).isEqualTo("Jollof");
+        assertThat(receipt.body().toString()).doesNotContain(order.toString(), "CASH", "ama");
+        assertThat(api.call("GET", "/v1/public/receipts/" + "A".repeat(32), null, null, null).status()).isEqualTo(404);
+    }
+
+    private static String token(tools.jackson.databind.JsonNode link) {
+        String url = link.get("url").asString();
+        return url.substring(url.lastIndexOf('/') + 1);
+    }
+
     private tools.jackson.databind.JsonNode send(UUID variant) {
         var sent = api.call("POST", waiterPath("/orders"), ama, "o-" + UUID.randomUUID(),
                 Map.of("tableId", table, "items", List.of(Map.of("variantId", variant, "quantity", 1))));

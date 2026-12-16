@@ -16,10 +16,26 @@ import static com.elepay.merchanttools.MerchantToolAccess.Resource.TABLE;
 public class RestaurantTableController {
     private final RestaurantTableService tableService;
     private final MerchantToolAccess access;
+    private final GuestTableService guests;
 
-    public RestaurantTableController(RestaurantTableService tableService, MerchantToolAccess access) {
+    public RestaurantTableController(RestaurantTableService tableService, MerchantToolAccess access,
+                                     GuestTableService guests) {
+        this.guests = guests;
         this.tableService = tableService;
         this.access = access;
+    }
+
+    /** A new QR code for the table. The code printed before stops working. */
+    @PostMapping("/{tableId}/guest-link")
+    public GuestTableService.TableLink newGuestLink(@PathVariable UUID tableId) {
+        UUID merchantId = access.manage(TABLE, tableId);
+        return guests.newLink(merchantId, tableId, com.elepay.identity.Actor.current().subject());
+    }
+
+    @org.springframework.web.bind.annotation.DeleteMapping("/{tableId}/guest-link")
+    public void removeGuestLink(@PathVariable UUID tableId) {
+        access.manage(TABLE, tableId);
+        guests.removeLink(tableId);
     }
 
     @PostMapping("/{from}/move")

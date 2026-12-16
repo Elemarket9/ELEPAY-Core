@@ -38,6 +38,14 @@ export type ColleagueOrder = {
   totalPesewas: number;
 };
 
+/** What a guest asked for with the QR code on their table. */
+export type GuestRequest = {
+  id: string;
+  tableNumber: string;
+  totalPesewas: number;
+  items: { variantId: string; name: string; quantity: number; notes: string | null }[];
+};
+
 /** Tables whose order left this waiter's list since the last look: cancelled, moved or taken over. */
 export function tablesNoLongerMine(
   known: ReadonlyMap<string, string>,
