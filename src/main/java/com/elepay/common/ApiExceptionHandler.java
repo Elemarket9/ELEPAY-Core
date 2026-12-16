@@ -52,6 +52,7 @@ class ApiExceptionHandler {
     ProblemDetail handle(ApiException error) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(error.status(), error.getMessage());
         problem.setProperty("code", error.code());
+        error.details().forEach(problem::setProperty);
         return problem;
     }
 

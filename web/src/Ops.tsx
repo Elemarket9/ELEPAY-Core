@@ -8,6 +8,7 @@ import { CustomerSupport } from "./CustomerSupport";
 import { StaffRoles } from "./StaffRoles";
 import { Complaints } from "./Complaints";
 import { HelpEditor } from "./HelpCentre";
+import { PaymentStops } from "./PaymentStops";
 import { formatMoney, parseMoney } from "./money";
 import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
 import {
@@ -266,7 +267,7 @@ export function OpsConsole() {
                   {tab === "Complaints" && <Complaints canDecide={can("COMPLAINTS")} ask={askPrompt} />}
                   {tab === "Help Centre" && <HelpEditor canEdit={can("EDIT_HELP")} />}
                   {tab === "Staff" && <StaffRoles isMainAdmin={me.roles.includes("main_admin") && me.roles.includes("ops_admin")} />}
-                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} isOpsAdmin={me.roles.includes("ops_admin")} isMainAdmin={me.roles.includes("main_admin") && me.roles.includes("ops_admin")} />}
+                  {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} canSeeMoney={can("VIEW_MERCHANT_MONEY")} isOpsAdmin={me.roles.includes("ops_admin")} isMainAdmin={me.roles.includes("main_admin") && me.roles.includes("ops_admin")} />}
                   {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} canApproveSupport={can("APPROVE_SUPPORT")} />}
                   {tab === "Kill Switches" && <KillSwitches />}
                   {tab === "Customer KYC" && <CustomerKyc />}
@@ -1989,7 +1990,7 @@ interface MerchantControlsData {
   terminals: { id: string; serial_number: string; model: string; status: string }[];
 }
 
-function MerchantControls({ perms, isOpsAdmin = false, isMainAdmin = false }: { perms: OpsPermissions | null; isOpsAdmin?: boolean; isMainAdmin?: boolean }) {
+function MerchantControls({ perms, canSeeMoney = false, isOpsAdmin = false, isMainAdmin = false }: { perms: OpsPermissions | null; canSeeMoney?: boolean; isOpsAdmin?: boolean; isMainAdmin?: boolean }) {
   const askPrompt = useOpsPrompt();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<MerchantSearchRow[]>([]);
@@ -2154,6 +2155,7 @@ function MerchantControls({ perms, isOpsAdmin = false, isMainAdmin = false }: { 
             </div>
           </div>
 
+          {canSeeMoney && <PaymentStops query={`merchantId=${selected.merchant.id}`} />}
           <MerchantCustodyPanel merchantId={selected.merchant.id} canEdit={isOpsAdmin} canEnable={isMainAdmin} askReason={askPrompt} />
 
           <div className="kpi-grid" style={{ marginTop: "1rem" }}>

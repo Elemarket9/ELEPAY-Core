@@ -10,7 +10,8 @@ import org.springframework.stereotype.Service;
 
 /** Read access to customer wallets for other modules. Never exposes profile data. */
 @Service
-public class CustomerDirectory {
+@org.springframework.core.annotation.Order(1)
+public class CustomerDirectory implements com.elepay.common.VerifiedPhone {
     private final JdbcClient db;
 
     public CustomerDirectory(JdbcClient db) {
@@ -41,6 +42,14 @@ public class CustomerDirectory {
         if (operationId == null) return Optional.empty();
         return db.sql("SELECT customer_id FROM wallet_operation WHERE id = :id").param("id", operationId)
                 .query(UUID.class).optional();
+    }
+
+    /** Money leaving a wallet is confirmed on the wallet's own number, which support can move to a new SIM. */
+    @Override
+    public Optional<String> verifiedPhone(String subject, boolean walletPayment) {
+        if (!walletPayment) return Optional.empty();
+        return db.sql("SELECT phone FROM customer WHERE subject = :s AND status = 'active'").param("s", subject)
+                .query(String.class).optional();
     }
 
     public Optional<String> phoneOf(UUID customer) {

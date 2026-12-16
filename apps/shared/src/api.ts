@@ -9,9 +9,47 @@ import type {
 } from "./types";
 
 export class ApiError extends Error {
+  /** Set when the payer must enter a code to finish a payment. */
+  check?: { token: string; phone: string };
+
   constructor(public status: number, public code: string, message: string) {
     super(message);
     this.name = "ApiError";
+  }
+}
+
+/** Shows the code prompt. Resolves to null when the payer cancels. */
+export type CodePrompt = (request: { phone: string; error: string | null }) => Promise<string | null>;
+let codePrompt: CodePrompt | null = null;
+export function setCodePrompt(prompt: CodePrompt | null): void {
+  codePrompt = prompt;
+}
+
+/**
+ * Runs a payment. When the server wants the payer to confirm it, asks for the code and then repeats the same payment
+ * with the same idempotency key, so it can only happen once.
+ */
+export async function withPaymentCheck<T>(
+  pay: (check?: string) => Promise<T>,
+  confirm: (check: string, code: string) => Promise<unknown>,
+): Promise<T> {
+  try {
+    return await pay();
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.code !== "verification_required" || !e.check || !codePrompt) throw e;
+    let error: string | null = null;
+    for (;;) {
+      const code = await codePrompt({ phone: e.check.phone, error });
+      if (!code) throw new ApiError(403, "verification_cancelled", "Payment not made: the code was not entered.");
+      try {
+        await confirm(e.check.token, code);
+        break;
+      } catch (wrong) {
+        if (!(wrong instanceof ApiError) || wrong.code !== "wrong_code" || !wrong.message.includes("Tries left")) throw wrong;
+        error = wrong.message;
+      }
+    }
+    return pay(e.check.token);
   }
 }
 
@@ -53,6 +91,8 @@ interface ErrorBody {
   detail?: string;
   message?: string;
   errors?: unknown[];
+  check?: string;
+  phone?: string;
 }
 
 function formatErrorMessage(data: ErrorBody | null, response: Response): string {
@@ -145,10 +185,18 @@ export class ElepayClient {
     return Date.now() + this.clockOffsetMs;
   }
 
-  async call<T>(path: string, options: CallOptions = {}): Promise<T> {
+  call<T>(path: string, options: CallOptions = {}): Promise<T> {
+    return withPaymentCheck(
+      (check) => this.send<T>(path, options, check),
+      (check, code) => this.send(`/v1/payment-checks/${encodeURIComponent(check)}/confirm`, { body: { code } }),
+    );
+  }
+
+  private async send<T>(path: string, options: CallOptions, check?: string): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (options.body !== undefined) headers["Content-Type"] = "application/json";
     if (options.idempotencyKey) headers["Idempotency-Key"] = options.idempotencyKey;
+    if (check) headers["X-Elepay-Check"] = check;
     if (!options.anonymous && this.token) {
       headers.Authorization = `Bearer ${this.token}`;
     }
@@ -175,7 +223,9 @@ export class ElepayClient {
       }
     }
     if (!response.ok) {
-      throw new ApiError(response.status, data?.code ?? "error", formatErrorMessage(data, response));
+      const error = new ApiError(response.status, data?.code ?? "error", formatErrorMessage(data, response));
+      if (data?.check) error.check = { token: data.check, phone: data.phone ?? "your phone" };
+      throw error;
     }
     return data as T;
   }

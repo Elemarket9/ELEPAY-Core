@@ -1137,6 +1137,17 @@
         },
         "type" : "object"
       },
+      "CodeRequest" : {
+        "properties" : {
+          "code" : {
+            "maxLength" : 10,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "code" ],
+        "type" : "object"
+      },
       "Complaint" : {
         "properties" : {
           "id" : {
@@ -7310,6 +7321,38 @@
           "tolerancePesewas" : {
             "format" : "int64",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "RecordedDecision" : {
+        "properties" : {
+          "action" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "at" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "extraCheck" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "reference" : {
+            "type" : "string"
+          },
+          "stopped" : {
+            "type" : "boolean"
           }
         },
         "type" : "object"
@@ -18738,6 +18781,51 @@
         "tags" : [ "payment-route-controller" ]
       }
     },
+    "/v1/ops/payment-stops" : {
+      "get" : {
+        "operationId" : "paymentStops",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "customerId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "phone",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "merchantId",
+          "required" : false,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/RecordedDecision"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "payment-check-controller" ]
+      }
+    },
     "/v1/ops/payouts/automatic/run" : {
       "post" : {
         "operationId" : "run",
@@ -19534,6 +19622,45 @@
           }
         },
         "tags" : [ "pos-launch-controller" ]
+      }
+    },
+    "/v1/payment-checks/{token}/confirm" : {
+      "post" : {
+        "operationId" : "confirmPaymentCheck",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "token",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CodeRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : {
+                    "type" : "boolean"
+                  },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "payment-check-controller" ]
       }
     },
     "/v1/payroll/employees" : {

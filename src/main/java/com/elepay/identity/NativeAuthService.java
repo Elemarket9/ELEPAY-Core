@@ -37,7 +37,8 @@ import org.springframework.transaction.annotation.Transactional;
  * for account registration, sign-in (2FA), and password reset.
  */
 @Service
-public class NativeAuthService {
+@org.springframework.core.annotation.Order(2)
+public class NativeAuthService implements com.elepay.common.VerifiedPhone {
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]{2,}$");
     private static final Pattern E164_PATTERN = Pattern.compile("^\\+[1-9]\\d{7,14}$");
     private static final int MAX_LOGIN_FAILURES = 5;
@@ -568,6 +569,12 @@ public class NativeAuthService {
             String email,
             String phone
     ) {}
+
+    @Override
+    public java.util.Optional<String> verifiedPhone(String subject, boolean walletPayment) {
+        return db.sql("SELECT phone FROM auth_account WHERE lower(email) = lower(:s) AND phone_verified_at IS NOT NULL")
+                .param("s", subject).query(String.class).optional();
+    }
 
     public CallerProfile currentProfile(Actor actor) {
         actor.requireUser();

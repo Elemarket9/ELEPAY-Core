@@ -39,7 +39,7 @@ class CheckoutCompletionService {
     private final CheckoutStore store;
     private ApplicationEventPublisher events;
     private com.elepay.wallet.TransferLimits transferLimits;
-    private com.elepay.risk.RiskEngineService riskEngine;
+    private com.elepay.risk.PaymentGate riskEngine;
 
     @Autowired(required = false)
     void setEvents(ApplicationEventPublisher events) {
@@ -52,7 +52,7 @@ class CheckoutCompletionService {
     }
 
     @Autowired(required = false)
-    void setRiskEngine(com.elepay.risk.RiskEngineService riskEngine) {
+    void setRiskEngine(com.elepay.risk.PaymentGate riskEngine) {
         this.riskEngine = riskEngine;
     }
 
@@ -104,12 +104,9 @@ class CheckoutCompletionService {
             transferLimits.check(customer, total);
         }
         if (riskEngine != null) {
-            var assessment = riskEngine.assessTransaction(new com.elepay.risk.RiskEngineService.AssessmentRequest(
+            riskEngine.admit(new com.elepay.risk.RiskEngineService.AssessmentRequest(
                     customer.toString(), c.reference(), "CHECKOUT_WALLET", total, Ledger.GHS,
-                    c.collectorId().toString(), null, null, null, null, null, false, false, false, false, false, null));
-            if (assessment.decision() == com.elepay.risk.RiskDecision.REJECT) {
-                throw ApiException.conflict("risk_blocked", "Checkout blocked by risk engine: " + assessment.explanation());
-            }
+                    c.collectorId().toString(), null, null, null, null, null, false, false, false, false, false, null), com.elepay.identity.Actor.optional().map(com.elepay.identity.Actor::subject).orElse(null), c.reference(), false);
         }
         UUID attempt = UUID.randomUUID();
         db.sql("INSERT INTO payment_attempt (id, checkout_id, method, status) VALUES (:id, :c, 'wallet', 'succeeded')")
@@ -141,12 +138,9 @@ class CheckoutCompletionService {
         long total = Math.addExact(c.subtotal(), fee);
         if (riskEngine != null) {
             String actorId = msisdn != null ? msisdn : (email != null ? email : c.reference());
-            var assessment = riskEngine.assessTransaction(new com.elepay.risk.RiskEngineService.AssessmentRequest(
+            riskEngine.admit(new com.elepay.risk.RiskEngineService.AssessmentRequest(
                     actorId, c.reference(), "CHECKOUT_" + method.toUpperCase(Locale.ROOT), total, Ledger.GHS,
-                    c.collectorId().toString(), null, null, msisdn, network, null, false, false, false, false, false, null));
-            if (assessment.decision() == com.elepay.risk.RiskDecision.REJECT) {
-                throw ApiException.conflict("risk_blocked", "Checkout blocked by risk engine: " + assessment.explanation());
-            }
+                    c.collectorId().toString(), null, null, msisdn, network, null, false, false, false, false, false, null), null, c.reference(), false);
         }
         UUID attempt = UUID.randomUUID();
         var tx = rails.create(rails.defaultRail(), "charge", "checkout", attempt, total,

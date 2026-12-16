@@ -22,6 +22,7 @@ const Wallet = lazy(() => import("./Wallet").then((m) => ({ default: m.Wallet })
 const Kitchen = lazy(() => import("./Kitchen").then((m) => ({ default: m.Kitchen })));
 const DeveloperPortal = lazy(() => import("./Developer").then((m) => ({ default: m.DeveloperPortal })));
 import "./styles.css";
+import { PaymentCheckDialog } from "./paymentCheck";
 
 interface CallerProfile {
   subject: string;
@@ -253,4 +254,4 @@ function App() {
   return <>{header}<PublicPortal /></>;
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><App /><PaymentCheckDialog /></StrictMode>);

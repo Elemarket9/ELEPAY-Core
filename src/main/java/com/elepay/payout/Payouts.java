@@ -52,7 +52,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
     private final com.elepay.identity.KillSwitchService killSwitchService;
     private final PayoutVelocityService velocityService;
     private com.elepay.common.SanctionsScreener sanctionsScreening;
-    private com.elepay.risk.RiskEngineService riskEngine;
+    private com.elepay.risk.PaymentGate riskEngine;
     private com.elepay.merchant.MerchantAccess merchantAccess;
 
     private final org.springframework.context.ApplicationEventPublisher events;
@@ -63,7 +63,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setRiskEngine(com.elepay.risk.RiskEngineService riskEngine) {
+    void setRiskEngine(com.elepay.risk.PaymentGate riskEngine) {
         this.riskEngine = riskEngine;
     }
 
@@ -130,7 +130,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
     public java.util.List<String> missingMoneyControls() {
         java.util.List<String> missing = new java.util.ArrayList<>();
         if (killSwitchService == null) missing.add("KillSwitchService");
-        if (riskEngine == null) missing.add("RiskEngineService");
+        if (riskEngine == null) missing.add("PaymentGate");
         if (sanctionsScreening == null) missing.add("SanctionsScreener");
         return missing;
     }
@@ -210,12 +210,10 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
             String riskActor = "merchant".equalsIgnoreCase(ownerType)
                     ? "merchant:" + owner
                     : (actor != null ? actor : ownerType + ":" + owner);
-            var assessment = riskEngine.assessTransaction(new com.elepay.risk.RiskEngineService.AssessmentRequest(
+            riskEngine.admit(new com.elepay.risk.RiskEngineService.AssessmentRequest(
                     riskActor, batchId.toString(), "PAYOUT", total, Ledger.GHS,
-                    owner.toString(), null, null, null, null, null, false, false, false, false, false, null));
-            if (!makerCheckerApproved && assessment.decision() == com.elepay.risk.RiskDecision.REJECT) {
-                throw ApiException.conflict("risk_blocked", "Payout blocked by risk engine: " + assessment.explanation());
-            }
+                    owner.toString(), null, null, null, null, null, false, false, false, false, false, null), actor,
+                    com.elepay.common.Idempotency.sha256(json.writeValueAsString(items)), makerCheckerApproved);
         }
         db.sql("""
                 INSERT INTO payout_batch (id, reference, owner_type, owner_id, item_count, total, description, created_by)

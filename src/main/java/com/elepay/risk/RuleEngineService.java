@@ -341,6 +341,38 @@ public class RuleEngineService {
         );
     }
 
+    /** Saves the record of a payment that was stopped, again if the payment's own rollback removed it. */
+    void saveStopped(RiskEvaluationResult r, RiskEngineService.AssessmentRequest q, String reason) {
+        db.sql("""
+                INSERT INTO risk_evaluations (id, actor_id, reference_id, action_type, amount_minor_units, risk_score, decision,
+                    rule_version, triggered_rules_json, explanation_json, created_at, stopped, reason)
+                VALUES (:id, :actor, :ref, :action, :amount, :score, :decision, :version, :hits, :trace, :at, true, :reason)
+                ON CONFLICT (id) DO UPDATE SET stopped = true, reason = EXCLUDED.reason""")
+                .param("id", r.evaluationId()).param("actor", r.actorId()).param("ref", q.referenceId())
+                .param("action", q.actionType()).param("amount", q.amountMinorUnits()).param("score", r.overallRiskScore())
+                .param("decision", r.decision().name()).param("version", r.engineVersion())
+                .param("hits", objectMapper.writeValueAsString(r.triggeredRules()))
+                .param("trace", objectMapper.writeValueAsString(r.decisionTreeTrace()))
+                .param("at", r.evaluatedAt()).param("reason", reason).update();
+    }
+
+    void noteExtraCheck(UUID evaluation, String how) {
+        db.sql("UPDATE risk_evaluations SET extra_check = :how WHERE id = :id").param("how", how).param("id", evaluation).update();
+    }
+
+    record RecordedDecision(UUID id, String action, long amount, boolean stopped, String reason, String extraCheck,
+                            String reference, OffsetDateTime at) {}
+
+    List<RecordedDecision> recentConcerns(List<String> actors) {
+        return db.sql("""
+                SELECT id, action_type, amount_minor_units, stopped, reason, extra_check, reference_id, created_at
+                FROM risk_evaluations WHERE actor_id IN (:actors) AND (stopped OR extra_check IS NOT NULL)
+                ORDER BY created_at DESC LIMIT 20""").param("actors", actors)
+                .query((rs, n) -> new RecordedDecision(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3),
+                        rs.getBoolean(4), rs.getString(5), rs.getString(6), rs.getString(7),
+                        rs.getObject(8, OffsetDateTime.class))).list();
+    }
+
     private RiskDecision elevate(RiskDecision current, RiskDecision incoming) {
         if (current == RiskDecision.REJECT || incoming == RiskDecision.REJECT) return RiskDecision.REJECT;
         if (current == RiskDecision.STEP_UP || incoming == RiskDecision.STEP_UP) return RiskDecision.STEP_UP;
