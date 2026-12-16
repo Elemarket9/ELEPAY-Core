@@ -78,3 +78,19 @@ describe("Ops.tsx permissions and labels", () => {
     });
   });
 });
+
+describe("merchant onboarding description", () => {
+  it("explains marketplace auto-onboarding, ops review and waiting states", async () => {
+    const { describeOnboarding, screeningLabel } = await import("./Ops");
+    expect(describeOnboarding({ status: "active", reviewed_by: "partner-attestation:abc", reviewed_at: null, managed_by_marketplace: "Jumia" }))
+      .toBe("Auto-onboarded by marketplace Jumia");
+    expect(describeOnboarding({ status: "active", reviewed_by: "kofi@elepay.gh", reviewed_at: null, managed_by_marketplace: null }))
+      .toBe("Reviewed by kofi@elepay.gh");
+    expect(describeOnboarding({ status: "pending_review", reviewed_by: null, reviewed_at: null, managed_by_marketplace: "Jumia" }))
+      .toBe("Waiting for Jumia to attest, or for ops review");
+    expect(describeOnboarding({ status: "pending_review", reviewed_by: null, reviewed_at: null, managed_by_marketplace: null }))
+      .toBe("Waiting for ops review");
+    expect(screeningLabel({ kind: "pep_screening_failed", status: "open", detail: "high", created_at: "" }))
+      .toBe("Onboarding screening could not complete");
+  });
+});

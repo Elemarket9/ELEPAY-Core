@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
 
 export interface RoleView { code: string; title: string; department: string; assignable: boolean; duties: string[] }
-interface Account { id: string; fullName: string; email: string; phone: string; roles: string[] }
+interface Account { id: string; fullName: string; email: string; phone: string; roles: string[]; status?: string }
 
 /** Roles by department, in the order the server lists them. */
 export function byDepartment(roles: RoleView[]): [string, RoleView[]][] {
@@ -16,6 +16,12 @@ export function rolesToSave(chosen: string[]): string[] {
   return chosen.length ? chosen : ["user"];
 }
 
+/** The main administrator may hand the role to another working administrator, and to nobody else. */
+export function canReceiveMainAdmin(account: Pick<Account, "roles" | "status">, callerIsMainAdmin: boolean): boolean {
+  return callerIsMainAdmin && account.status === "active"
+    && account.roles.includes("ops_admin") && !account.roles.includes("main_admin");
+}
+
 /** Administrators give each member of staff the role for their job, and see exactly what each role may do. */
 export function StaffRoles({ isMainAdmin }: { isMainAdmin: boolean }) {
   const [roles, setRoles] = useState<RoleView[]>([]);
@@ -26,10 +32,13 @@ export function StaffRoles({ isMainAdmin }: { isMainAdmin: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [noMainAdmin, setNoMainAdmin] = useState(false);
 
   async function load(q = "") {
     try {
       const rows = await api<Account[]>(`/v1/auth/admin/accounts${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+      // Only the full staff list can show that nobody holds the role; the server checks again on claiming.
+      if (!q) setNoMainAdmin(!rows.some((a) => a.roles.includes("main_admin")));
       setAccounts(q ? rows : rows.filter((a) => a.roles.some((r) => r !== "user")));
       setError(null);
     } catch (e) {
@@ -62,8 +71,42 @@ export function StaffRoles({ isMainAdmin }: { isMainAdmin: boolean }) {
     }
   }
 
+  async function mainAdmin(action: () => Promise<unknown>, done: string) {
+    setBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      await action();
+      setNoMainAdmin(false);
+      setMsg(done);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function claim() {
+    if (!window.confirm("Become the main administrator? Only you will then be able to add or remove administrators.")) return;
+    void mainAdmin(() => api("/v1/auth/admin/main-admin/claim", { method: "POST" }),
+      "You are now the main administrator. Sign in again to use it.");
+  }
+
+  function handOver(a: Account) {
+    if (!window.confirm(`Make ${a.fullName} the main administrator? You stay an administrator, but only they can hand the role back.`)) return;
+    const next = [...a.roles.filter((r) => r !== "user"), "main_admin"];
+    void mainAdmin(() => api(`/v1/auth/admin/accounts/${a.id}/roles`, { method: "PATCH", body: { roles: next } }),
+      `${a.fullName} is now the main administrator. You both need to sign in again.`);
+  }
+
   return (
     <div>
+      {noMainAdmin && (
+        <div className="notice warn">
+          There is no main administrator yet. Until someone takes the role, any administrator can add or remove administrators.{" "}
+          <button type="button" className="small" disabled={busy} onClick={claim}>Become main administrator</button>
+        </div>
+      )}
       <form className="panel" style={{ marginBottom: "0.85rem" }} onSubmit={(e) => { e.preventDefault(); void load(query.trim()); }}>
         <h3 style={{ marginTop: 0 }}>Staff accounts</h3>
         <label>Find someone by name, email or phone
@@ -112,6 +155,9 @@ export function StaffRoles({ isMainAdmin }: { isMainAdmin: boolean }) {
                 <td className="small">{a.email}<div className="muted">{a.phone}</div></td>
                 <td className="small">{a.roles.filter((r) => r !== "user").map(title).join(", ") || "Customer"}</td>
                 <td className="num">
+                  {canReceiveMainAdmin(a, isMainAdmin) && (
+                    <button type="button" className="small secondary" disabled={busy} onClick={() => handOver(a)}>Make main administrator</button>
+                  )}{" "}
                   <button type="button" className="small" onClick={() => { setMsg(null); setError(null); setEditing(a); setChosen(a.roles.filter((r) => r !== "user")); }}>Change</button>
                 </td>
               </tr>

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: ELEPAY Payment Gateway for WooCommerce
  * Description: Offer ELEPAY checkout in your WooCommerce store.
- * Version: 1.2.0
+ * Version: 1.3.0
  * Author: ELEPAY Technologies Ltd
  * Text Domain: woocommerce-elepay
  * Domain Path: /languages
@@ -18,7 +18,7 @@ if (!defined('ABSPATH')) {
     exit; // Exit if accessed directly
 }
 
-define('WC_ELEPAY_VERSION', '1.2.0');
+define('WC_ELEPAY_VERSION', '1.3.0');
 define('WC_ELEPAY_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('WC_ELEPAY_PLUGIN_URL', plugin_dir_url(__FILE__));
 

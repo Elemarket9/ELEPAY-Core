@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { config } from "../config";
+import { useApiQuery } from "../useApiQuery";
 import { formatMoney, parseMoney } from "../money";
 import { IconAlertTriangle, IconCheckCircle, IconDownload, IconRefresh, IconShieldCheck } from "../ui/Icons";
 import { formatTenderLabel, todayInAccra, type BranchView, type DailyReport } from "./reportingHelpers";
@@ -431,26 +432,13 @@ function tractionCsv(r: TractionReport): string {
 export function TractionReportView({ merchantId, platform = false }: { merchantId?: string; platform?: boolean }) {
   const [from, setFrom] = useState(() => daysAgoInAccra(29));
   const [to, setTo] = useState(() => todayInAccra());
-  const [report, setReport] = useState<TractionReport | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    const params = new URLSearchParams({ from, to });
-    if (!platform && merchantId) params.set("merchantId", merchantId);
-    try {
-      setReport(await api<TractionReport>(`${platform ? "/v1/ops/traction" : "/v1/pos/reports/traction"}?${params.toString()}`));
-    } catch (e) {
-      setReport(null);
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [from, to, merchantId, platform]);
-
-  useEffect(() => { void load(); }, [load]);
+  const params = new URLSearchParams({ from, to });
+  if (!platform && merchantId) params.set("merchantId", merchantId);
+  const validDates = !!from && !!to && from <= to;
+  const path = validDates && (platform || merchantId)
+    ? `${platform ? "/v1/ops/traction" : "/v1/pos/reports/traction"}?${params}`
+    : null;
+  const { data: report, error, loading, reload } = useApiQuery<TractionReport>(path);
 
   function exportCsv() {
     if (!report) return;
@@ -477,7 +465,7 @@ export function TractionReportView({ merchantId, platform = false }: { merchantI
           <div className="flex-row" style={{ flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
             <input type="date" aria-label="From" value={from} max={to} onChange={(e) => setFrom(e.target.value)} style={{ width: "auto", margin: 0 }} />
             <input type="date" aria-label="To" value={to} min={from} max={todayInAccra()} onChange={(e) => setTo(e.target.value)} style={{ width: "auto", margin: 0 }} />
-            <button type="button" className="small secondary" disabled={loading} onClick={() => void load()}>
+            <button type="button" className="small secondary" disabled={loading || !path} onClick={reload}>
               <IconRefresh size={13} /> {loading ? "Loading…" : "Refresh"}
             </button>
             <button type="button" className="small" disabled={!report} onClick={exportCsv}>
@@ -487,6 +475,7 @@ export function TractionReportView({ merchantId, platform = false }: { merchantI
         </div>
       </div>
 
+      {!validDates && <p className="notice error" role="alert">Choose a valid start and end date.</p>}
       {error && <p className="notice error" role="alert">Could not load the report: {error}</p>}
 
       {report && s && (

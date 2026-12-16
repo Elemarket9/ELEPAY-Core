@@ -506,7 +506,7 @@ class RestaurantTablePhase4Test extends PostgresTestBase {
             String firstLine = m.group(2).strip().split("\\n")[0];
             if (!firstLine.contains("access.")) unguarded.add(firstLine);
         }
-        assertThat(endpoints).isEqualTo(3);
+        assertThat(endpoints).isEqualTo(5);
         assertThat(unguarded).as("Endpoints whose first statement is not an access check").isEmpty();
     }
 

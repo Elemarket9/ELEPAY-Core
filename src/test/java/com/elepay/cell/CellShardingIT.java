@@ -248,20 +248,20 @@ class CellShardingIT extends PostgresTestBase {
         var verifying = api.call("POST", "/v1/ops/cells/migrations/" + jobId + "/advance", ops, null, null);
         assertThat(verifying.status()).isEqualTo(200);
         assertThat(verifying.body().get("state").asString()).isEqualTo("VERIFYING");
-        assertThat(verifying.body().get("verificationHash").asString()).isNotBlank();
+        assertThat(verifying.body().get("verificationHash").isNull()).as("nothing was compared, so nothing is claimed").isTrue();
 
         // Still on source cell before cutover
         assertThat(api.call("GET", "/v1/ops/cells/resolve/" + merchantId, ops, null, null)
                 .body().get("cellId").asString()).isEqualTo("cell-0");
 
         var cutover = api.call("POST", "/v1/ops/cells/migrations/" + jobId + "/advance", ops, null, null);
-        assertThat(cutover.status()).isEqualTo(200);
-        assertThat(cutover.body().get("state").asString()).isEqualTo("CUTOVER");
-
-        // Atomically cut over to target cell
+        assertThat(cutover.status()).as("records were never copied, so the switch is refused").isEqualTo(409);
+        assertThat(cutover.body().get("code").asString()).isEqualTo("migration_data_unverified");
         assertThat(api.call("GET", "/v1/ops/cells/resolve/" + merchantId, ops, null, null)
-                .body().get("cellId").asString()).isEqualTo("cell-1");
+                .body().get("cellId").asString()).isEqualTo("cell-0");
 
+        // A job that cut over before this rule can still be finished.
+        db.sql("UPDATE cell_migration_job SET state = 'CUTOVER' WHERE id = :id").param("id", jobId).update();
         var completed = api.call("POST", "/v1/ops/cells/migrations/" + jobId + "/advance", ops, null, null);
         assertThat(completed.status()).isEqualTo(200);
         assertThat(completed.body().get("state").asString()).isEqualTo("COMPLETED");
@@ -317,10 +317,8 @@ class CellShardingIT extends PostgresTestBase {
                 "reason", "test rollback from cutover"
         ));
         UUID cutoverRbJobId = UUID.fromString(cutoverPlan.body().get("id").asString());
-        for (int i = 0; i < 4; i++) {
-            assertThat(api.call("POST", "/v1/ops/cells/migrations/" + cutoverRbJobId + "/advance", ops, null, null)
-                    .status()).isEqualTo(200);
-        }
+        db.sql("UPDATE cell_migration_job SET state = 'CUTOVER' WHERE id = :id").param("id", cutoverRbJobId).update();
+        assignMerchantCell(cutoverRbMerchant, "cell-1");
         assertThat(api.call("GET", "/v1/ops/cells/resolve/" + cutoverRbMerchant, ops, null, null)
                 .body().get("cellId").asString()).isEqualTo("cell-1");
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { kitchenPairingLink, readKitchenPairing, waiterInviteLink, waiterInviteToken } from "./restaurantSetupLinks";
+import { taxBpsFrom } from "./RestaurantSetup";
 
 const origin = "https://elepay.example";
 describe("restaurant setup links", () => {
@@ -19,4 +20,11 @@ describe("restaurant setup links", () => {
     expect(() => waiterInviteLink(origin, "../secret")).toThrow();
     expect(() => kitchenPairingLink(origin, "xyz", "123456")).toThrow();
   });
+});
+
+it("reads a typed tax rate exactly and refuses anything unclear", () => {
+  expect(taxBpsFrom("15")).toBe(1500);
+  expect(taxBpsFrom("21.9")).toBe(2190);
+  expect(taxBpsFrom("0.07")).toBe(7);
+  for (const bad of ["", "51", "12,5", "-1", "1e1", "5.123"]) expect(taxBpsFrom(bad)).toBeNull();
 });
