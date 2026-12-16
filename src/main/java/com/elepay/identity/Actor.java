@@ -27,35 +27,46 @@ public record Actor(String subject, Set<String> roles, UUID apiKeyMerchant, Set<
     public static final String ONBOARDING_OFFICER = "onboarding_officer";
     public static final String FINANCE_OPS = "finance_ops";
     public static final String RISK_COMPLIANCE = "risk_compliance";
+    public static final String SUPPORT_SUPERVISOR = "support_supervisor";
+    public static final String DISPUTES_OFFICER = "disputes_officer";
+    public static final String TECHNICAL_OPS = "technical_ops";
+    public static final String HELP_EDITOR = "help_editor";
+    public static final String AUDITOR = "auditor";
 
+    /** Any staff role. Says only that the caller works here; what they may do is a {@link Duty}. */
     public boolean isOps() {
-        return roles.contains(OPS)
-                || roles.contains(OPS_ADMIN)
-                || roles.contains(SUPPORT_AGENT)
-                || roles.contains(ONBOARDING_OFFICER)
-                || roles.contains(FINANCE_OPS)
-                || roles.contains(RISK_COMPLIANCE);
+        return roles.stream().anyMatch(r -> !MAIN_ADMIN.equals(r) && StaffRole.of(r).isPresent());
     }
-    /** Privileged operational roles (excludes frontline support_agent and onboarding_officer). */
-    public boolean isPrivilegedOps() {
-        return roles.contains(OPS)
-                || roles.contains(OPS_ADMIN)
-                || roles.contains(FINANCE_OPS)
-                || roles.contains(RISK_COMPLIANCE);
+
+    public boolean can(Duty duty) {
+        return roles.stream().filter(r -> !MAIN_ADMIN.equals(r)).map(StaffRole::of)
+                .anyMatch(r -> r.isPresent() && duty.heldBy(r.get()));
     }
+
+    /** The caller needs at least one of these duties. */
+    public void require(Duty... anyOf) {
+        for (Duty duty : anyOf) if (can(duty)) return;
+        throw ApiException.forbidden("Your role does not cover this. It needs: " + anyOf[0].label());
+    }
+
     public boolean isOpsAdmin() { return roles.contains(OPS_ADMIN); }
     public boolean isMainAdmin() { return roles.contains(MAIN_ADMIN) && roles.contains(OPS_ADMIN); }
-    public boolean canManageSupport() { return roles.contains(SUPPORT_AGENT) || roles.contains(RISK_COMPLIANCE) || roles.contains(OPS) || isOpsAdmin(); }
-    public boolean canOnboardMerchants() { return roles.contains(ONBOARDING_OFFICER) || roles.contains(RISK_COMPLIANCE) || roles.contains(OPS) || isOpsAdmin(); }
-    public boolean canManageFinance() { return roles.contains(FINANCE_OPS) || roles.contains(OPS) || isOpsAdmin(); }
-    public boolean canFreezeRisk() { return roles.contains(RISK_COMPLIANCE) || roles.contains(OPS) || isOpsAdmin(); }
+    public boolean canManageSupport() { return can(Duty.SUPPORT); }
+    public boolean canOnboardMerchants() { return can(Duty.ONBOARD); }
+    public boolean canManageFinance() { return can(Duty.FINANCE); }
+    public boolean canFreezeRisk() { return can(Duty.RISK); }
     public String primaryRole() {
         if (isMainAdmin()) return MAIN_ADMIN;
         if (isOpsAdmin()) return OPS_ADMIN;
         if (roles.contains(RISK_COMPLIANCE)) return RISK_COMPLIANCE;
         if (roles.contains(FINANCE_OPS)) return FINANCE_OPS;
+        if (roles.contains(TECHNICAL_OPS)) return TECHNICAL_OPS;
+        if (roles.contains(DISPUTES_OFFICER)) return DISPUTES_OFFICER;
+        if (roles.contains(SUPPORT_SUPERVISOR)) return SUPPORT_SUPERVISOR;
         if (roles.contains(ONBOARDING_OFFICER)) return ONBOARDING_OFFICER;
         if (roles.contains(SUPPORT_AGENT)) return SUPPORT_AGENT;
+        if (roles.contains(HELP_EDITOR)) return HELP_EDITOR;
+        if (roles.contains(AUDITOR)) return AUDITOR;
         if (roles.contains(OPS)) return OPS;
         return "customer";
     }
@@ -112,10 +123,6 @@ public record Actor(String subject, Set<String> roles, UUID apiKeyMerchant, Set<
 
     public void requireOps() {
         if (!isOps()) throw ApiException.forbidden("Operations role required");
-    }
-
-    public void requirePrivilegedOps() {
-        if (!isPrivilegedOps()) throw ApiException.forbidden("Privileged operations role required");
     }
 
     public void requireOpsAdmin() {

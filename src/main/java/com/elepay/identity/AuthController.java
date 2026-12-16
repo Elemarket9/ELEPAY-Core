@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -82,8 +83,21 @@ public class AuthController {
     }
 
     @GetMapping("/admin/accounts")
-    public List<NativeAuthService.AuthUserView> listAccounts() {
-        return auth.listAccounts(Actor.current());
+    public List<NativeAuthService.AuthUserView> listAccounts(@RequestParam(required = false) String q) {
+        return auth.listAccounts(Actor.current(), q);
+    }
+
+    public record RoleView(String code, String title, String department, boolean assignable, List<String> duties) {}
+
+    /** Every staff role with what it may do, straight from the rules the server enforces. */
+    @GetMapping("/admin/roles")
+    public List<RoleView> staffRoles() {
+        Actor.current().requireOps();
+        return java.util.Arrays.stream(StaffRole.values())
+                .map(r -> new RoleView(r.code(), r.title(), r.department(),
+                        r != StaffRole.OPS && r != StaffRole.MAIN_ADMIN,
+                        java.util.Arrays.stream(Duty.values()).filter(d -> d.heldBy(r)).map(Duty::label).toList()))
+                .toList();
     }
 
     @PatchMapping("/admin/accounts/{id}/roles")

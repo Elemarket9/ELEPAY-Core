@@ -28,7 +28,7 @@ class PlatformRoutes {
 
     @GetMapping("/v1/ops/platform-payout-routes")
     List<Map<String, Object>> routes() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         return routes;
     }
 }

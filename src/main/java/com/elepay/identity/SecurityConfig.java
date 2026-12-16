@@ -189,7 +189,7 @@ class SecurityConfig {
                                 return path != null && path.startsWith("/actuator/")
                                         && managementPort > 0 && request.getLocalPort() == managementPort;
                             }).permitAll()
-                            .requestMatchers("/actuator/**").hasAnyRole("ops", "ops_admin")
+                            .requestMatchers("/actuator/**").hasAnyRole("ops", "ops_admin", "technical_ops")
                             .requestMatchers("/v1/public/**").permitAll()
                             .requestMatchers(HttpMethod.POST,
                                     "/v1/auth/register", "/v1/auth/login", "/v1/auth/verify", "/v1/auth/verify-security-key",
@@ -199,14 +199,26 @@ class SecurityConfig {
                             .requestMatchers(HttpMethod.POST, "/v1/fx/partners/*/callbacks", "/v1/fx/partners/*/inbound").permitAll()
                             .requestMatchers(HttpMethod.POST, "/v1/ussd/**").permitAll()
                             .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/pay/**", "/favicon.svg",
-                                    "/merchant", "/merchant/**", "/ops", "/ops/**", "/app", "/app/**", "/developer", "/developer/**",
+                                    "/merchant", "/merchant/**", "/ops", "/ops/**", "/help", "/app", "/app/**", "/developer", "/developer/**",
                                     "/kitchen", "/kitchen/**", "/kitchen-sw.js", "/kitchen.webmanifest").permitAll()
+                            // Auditors look and never change: refused here so no endpoint has to remember it.
+                            .requestMatchers(SecurityConfig::isAuditorWrite).denyAll()
                             .anyRequest().authenticated();
                 })
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(new RolesConverter(sessionService))))
                 .addFilterBefore(preAuthFilters, BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(requestSigningFilter, BearerTokenAuthenticationFilter.class);
         return http.build();
+    }
+
+    /** A change attempted by an auditor, other than to their own sign-in. Holding another role does not lift this. */
+    private static boolean isAuditorWrite(jakarta.servlet.http.HttpServletRequest request) {
+        if (java.util.Set.of("GET", "HEAD", "OPTIONS").contains(request.getMethod())) return false;
+        String path = RequestPaths.normalized(request);
+        if (path != null && path.startsWith("/v1/auth/") && !path.startsWith("/v1/auth/admin/")) return false;
+        var caller = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return caller != null && caller.getAuthorities().stream()
+                .anyMatch(a -> ("ROLE_" + Actor.AUDITOR).equals(a.getAuthority()));
     }
 
     /** Maps the OIDC {@code roles} claim (and realm roles from Keycloak) to authorities, rejecting revoked JWTs. */

@@ -4,6 +4,10 @@ import { config as appConfig } from "./config";
 import { SecurityKeysPanel } from "./SecurityKeysPanel";
 import { PlatformSettings } from "./PlatformSettings";
 import { PaymentRoutes, describeRoute } from "./PaymentRoutes";
+import { CustomerSupport } from "./CustomerSupport";
+import { StaffRoles } from "./StaffRoles";
+import { Complaints } from "./Complaints";
+import { HelpEditor } from "./HelpCentre";
 import { formatMoney, parseMoney } from "./money";
 import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
 import {
@@ -40,7 +44,15 @@ interface OpsMe {
   roles: string[];
   primaryRole: string;
   permissions: OpsPermissions;
+  /** What the server lets this person do (identity/Duty.java). Screens and buttons follow it. */
+  duties: Duty[];
 }
+
+export type Duty =
+  | "COMPLAINTS" | "EDIT_HELP" | "VIEW_MERCHANT_MONEY"
+  | "SUPPORT" | "APPROVE_SUPPORT" | "OPEN_DISPUTES" | "RESOLVE_DISPUTES" | "ONBOARD" | "FINANCE" | "RISK"
+  | "CHANGE_ROUTES" | "RUN_PLATFORM" | "CHANGE_FINANCE_SETTINGS" | "CHANGE_RISK_SETTINGS" | "VIEW_MERCHANTS"
+  | "VIEW_FINANCE" | "VIEW_RISK" | "VIEW_BUSINESS" | "VIEW_TECHNICAL" | "ADMINISTER";
 
 interface PromptRequest {
   title: string;
@@ -55,13 +67,14 @@ function useOpsPrompt() {
 }
 
 const ALL_TABS = [
-  "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Customer KYC", "Custodian Trust",
-  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings", "Security"
+  "Overview", "Customer Support", "Complaints", "Merchant Controls", "Maker-Checker", "Kill Switches", "Customer KYC", "Custodian Trust",
+  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings", "Help Centre", "Staff", "Security"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
 
 const TAB_ICONS: Record<OpsTab, ReactNode> = {
   Overview: <IconLayoutGrid size={15} />,
+  "Customer Support": <IconUsers size={15} />,
   "Merchant Controls": <IconSliders size={15} />,
   "Maker-Checker": <IconShieldCheck size={15} />,
   "Kill Switches": <IconPower size={15} />,
@@ -74,24 +87,35 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   "System Health": <IconActivity size={15} />,
   "Payment Routes": <IconArrowLeftRight size={15} />,
   Settings: <IconSliders size={15} />,
+  Complaints: <IconShieldAlert size={15} />,
+  "Help Centre": <IconSearch size={15} />,
+  Staff: <IconUserCheck size={15} />,
   Security: <IconKey size={15} />,
 };
 
-export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
-  if (!perms) return [];
-  return ALL_TABS.filter((t) => {
-    if (t === "Overview" || t === "Merchant Controls" || t === "Exceptions" || t === "Disputes" || t === "System Health") return true;
-    if (t === "Maker-Checker") return perms.canApproveMakerChecker || perms.canFreezeRisk || perms.canManageFinance;
-    if (t === "Kill Switches") return perms.canFreezeRisk;
-    if (t === "Customer KYC") return perms.canFreezeRisk;
-    if (t === "Custodian Trust" || t === "Reconciliation") return perms.canManageFinance || perms.canApproveMakerChecker;
-    if (t === "Onboarding") return perms.canOnboardMerchants;
-    // Routes and business settings: visible to the roles that run money and risk; only ops_admin proposes and approves.
-    if (t === "Settings" || t === "Payment Routes") return perms.canApproveMakerChecker || perms.canManageFinance || perms.canFreezeRisk;
-    // Security keys are offered to ops_admin and finance_ops (the roles that move money or grant roles).
-    if (t === "Security") return perms.canManageFinance || perms.canApproveMakerChecker;
-    return true;
-  });
+/** The duties that open each screen; any one is enough. A screen not listed here is open to all staff. */
+const TAB_DUTIES: Partial<Record<OpsTab, Duty[]>> = {
+  "Customer Support": ["SUPPORT", "RISK"],
+  Complaints: ["COMPLAINTS", "SUPPORT", "VIEW_RISK"],
+  "Merchant Controls": ["VIEW_MERCHANTS"],
+  "Maker-Checker": ["VIEW_BUSINESS", "APPROVE_SUPPORT", "SUPPORT", "RESOLVE_DISPUTES", "CHANGE_ROUTES", "ONBOARD"],
+  "Kill Switches": ["RISK"],
+  "Customer KYC": ["RISK"],
+  "Custodian Trust": ["VIEW_FINANCE"],
+  Onboarding: ["ONBOARD"],
+  Disputes: ["VIEW_MERCHANTS"],
+  Reconciliation: ["VIEW_FINANCE"],
+  "Payment Routes": ["VIEW_TECHNICAL"],
+  Settings: ["VIEW_BUSINESS"],
+  "Help Centre": ["EDIT_HELP"],
+  Staff: ["ADMINISTER"],
+  // Offered to the roles that move money or grant access.
+  Security: ["CHANGE_FINANCE_SETTINGS", "ADMINISTER"],
+};
+
+export function visibleTabsFor(duties: Duty[] | null): OpsTab[] {
+  if (!duties) return [];
+  return ALL_TABS.filter((t) => TAB_DUTIES[t]?.some((d) => duties.includes(d)) ?? true);
 }
 
 /** Operations console: role-scoped controls, merchant overrides, maker-checker, kill switches, custodian trust, and reconciliation. */
@@ -126,7 +150,8 @@ export function OpsConsole() {
       .catch((e) => setKillSwitchError(e instanceof Error ? e.message : String(e)));
   }, []);
 
-  const tabs = visibleTabsFor(me?.permissions ?? null);
+  const tabs = visibleTabsFor(me?.duties ?? null);
+  const can = (duty: Duty) => me?.duties?.includes(duty) ?? false;
 
   async function quickEmergencyFreeze() {
     const rawReason = await askPrompt("Reason for emergency global payout freeze:");
@@ -229,14 +254,20 @@ export function OpsConsole() {
                 <>
                   {tab === "Overview" && (
                     <>
-                      <Overview canManageFinance={me.permissions.canManageFinance ?? false} />
-                      <div style={{ marginTop: "1.25rem" }}>
-                        <TractionReportView platform />
-                      </div>
+                      <Overview canManageFinance={can("FINANCE")} canViewTechnical={can("VIEW_TECHNICAL")} />
+                      {can("VIEW_BUSINESS") && (
+                        <div style={{ marginTop: "1.25rem" }}>
+                          <TractionReportView platform />
+                        </div>
+                      )}
                     </>
                   )}
+                  {tab === "Customer Support" && <CustomerSupport canSupport={can("SUPPORT")} canFreeze={can("RISK")} describeOutcome={formatDualControlOutcome} />}
+                  {tab === "Complaints" && <Complaints canDecide={can("COMPLAINTS")} ask={askPrompt} />}
+                  {tab === "Help Centre" && <HelpEditor canEdit={can("EDIT_HELP")} />}
+                  {tab === "Staff" && <StaffRoles isMainAdmin={me.roles.includes("main_admin") && me.roles.includes("ops_admin")} />}
                   {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} isOpsAdmin={me.roles.includes("ops_admin")} isMainAdmin={me.roles.includes("main_admin") && me.roles.includes("ops_admin")} />}
-                  {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} />}
+                  {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} canApproveSupport={can("APPROVE_SUPPORT")} />}
                   {tab === "Kill Switches" && <KillSwitches />}
                   {tab === "Customer KYC" && <CustomerKyc />}
                   {tab === "Custodian Trust" && <CustodianTrust canManageFinance={me.permissions.canManageFinance ?? false} />}
@@ -245,21 +276,20 @@ export function OpsConsole() {
                   {tab === "Onboarding" && <Onboarding />}
                   {tab === "Disputes" && (
                     <Disputes
-                      canOpen={me.permissions.canManageSupport ?? false}
-                      canResolve={me.permissions.canManageFinance ?? false}
+                      canOpen={can("OPEN_DISPUTES")}
+                      canResolve={can("RESOLVE_DISPUTES")}
                     />
                   )}
                   {tab === "Reconciliation" && <Reconciliation />}
                   {tab === "Payment Routes" && (
                     <PaymentRoutes
-                      canPropose={me.roles.includes("ops_admin")}
+                      canPropose={can("CHANGE_ROUTES")}
                       canApprove={me.permissions.canApproveMakerChecker ?? false}
                       me={me.subject}
                     />
                   )}
                   {tab === "Settings" && (
                     <PlatformSettings
-                      canPropose={me.roles.includes("ops_admin")}
                       canApprove={me.permissions.canApproveMakerChecker ?? false}
                       me={me.subject}
                     />
@@ -407,7 +437,7 @@ interface OpenRailTx {
   createdAt: string;
 }
 
-function Overview({ canManageFinance }: { canManageFinance: boolean }) {
+function Overview({ canManageFinance, canViewTechnical }: { canManageFinance: boolean; canViewTechnical: boolean }) {
   const [o, setO] = useState<Record<string, number> | null>(null);
   const [integrity, setIntegrity] = useState<Integrity | null>(null);
   const [openRails, setOpenRails] = useState<OpenRailTx[]>([]);
@@ -421,8 +451,8 @@ function Overview({ canManageFinance }: { canManageFinance: boolean }) {
     try {
       const [overviewData, integrityData, openRailData] = await Promise.all([
         api<Record<string, number>>("/v1/ops/overview"),
-        api<Integrity>("/v1/ops/ledger/integrity"),
-        api<OpenRailTx[]>("/v1/ops/rails/open").catch(() => [] as OpenRailTx[]),
+        canViewTechnical ? api<Integrity>("/v1/ops/ledger/integrity") : null,
+        canViewTechnical ? api<OpenRailTx[]>("/v1/ops/rails/open").catch(() => [] as OpenRailTx[]) : [],
       ]);
       setO(overviewData);
       setIntegrity(integrityData);
@@ -466,11 +496,11 @@ function Overview({ canManageFinance }: { canManageFinance: boolean }) {
       {loading && !o && <p className="muted">Loading overview…</p>}
       {o && (
         <div className="kpi-grid">
-          <div className="kpi-card primary">
+          {o.paid_24h !== undefined && <div className="kpi-card primary">
             <div className="kpi-label">Paid Last 24h</div>
             <div className="kpi-value">{formatMoney(Number(o.paid_24h))}</div>
             <div className="kpi-meta">{o.checkouts_24h} completed checkouts</div>
-          </div>
+          </div>}
           <div className="kpi-card">
             <div className="kpi-label">Open Exceptions</div>
             <div className="kpi-value">{o.open_items}</div>
@@ -518,7 +548,7 @@ function Overview({ canManageFinance }: { canManageFinance: boolean }) {
         </div>
       )}
 
-      <div className="panel" style={{ marginTop: "1rem" }}>
+      {canViewTechnical && <div className="panel" style={{ marginTop: "1rem" }}>
         <div className="flex-between" style={{ marginBottom: "0.65rem" }}>
           <h3 style={{ margin: 0 }}>Open / Stuck Rail Transactions ({openRails.length})</h3>
           <button type="button" className="secondary small" disabled={loading} onClick={() => void load()}>
@@ -556,7 +586,7 @@ function Overview({ canManageFinance }: { canManageFinance: boolean }) {
             </tbody>
           </table>
         </div>
-      </div>
+      </div>}
     </>
   );
 }
@@ -1047,7 +1077,7 @@ export const ACTION_LABELS: Record<string, string> = {
   SETTLEMENT_RULE_CHANGE: "Settlement Rule Change",
   DESTINATION_OPS_VERIFY: "Destination Ops Verification",
   VELOCITY_CEILING_CHANGE: "Velocity Ceiling Change",
-  PHONE_CHANGE: "Phone Number Change",
+  PHONE_CHANGE: "Phone Number Change or PIN Reset",
   REVENUE_SWEEP: "Platform Earned-Revenue Sweep",
   OPERATING_ACCOUNT_REGISTER: "Operating Bank Account Registration",
   KYC_TIER_CHANGE: "Customer KYC Tier Change",
@@ -1055,7 +1085,7 @@ export const ACTION_LABELS: Record<string, string> = {
   PAYMENT_ROUTE_CHANGE: "Payment Route Change",
 };
 
-function MakerChecker({ canApprove }: { canApprove: boolean }) {
+function MakerChecker({ canApprove, canApproveSupport }: { canApprove: boolean; canApproveSupport: boolean }) {
   const askPrompt = useOpsPrompt();
   const [proposals, setProposals] = useState<MakerCheckerProposal[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("PENDING");
@@ -1121,7 +1151,13 @@ function MakerChecker({ canApprove }: { canApprove: boolean }) {
         </div>
       </div>
 
-      {!canApprove && <p className="notice warn">View-only: Only an Operations Administrator (ops_admin) can approve dual-control proposals.</p>}
+      {!canApprove && (
+        <p className="notice">
+          {canApproveSupport
+            ? "You approve phone changes and PIN resets asked for by someone else. Other requests go to an administrator."
+            : "You can follow requests here. An administrator approves them."}
+        </p>
+      )}
       {error && <p className="notice error" role="alert">{error}</p>}
       {msg && <p className="notice ok">{msg}</p>}
       {loading && proposals.length === 0 && <p className="muted">Loading proposals…</p>}
@@ -1137,6 +1173,9 @@ function MakerChecker({ canApprove }: { canApprove: boolean }) {
                 <td className="small"><strong>{ACTION_LABELS[p.actionType] ?? p.actionType}</strong></td>
                 <td className="mono small">
                   {p.resourceType}:{p.resourceId}
+                  {p.actionType === "PHONE_CHANGE" && p.payload && (
+                    <div><strong>{p.payload.resetUssdPin ? "Reset USSD PIN" : `New number ${String(p.payload.phone)}`}</strong></div>
+                  )}
                   {p.actionType === "PAYMENT_ROUTE_CHANGE" && p.payload && <div><strong>{describeRoute(p.payload)}</strong></div>}
                 </td>
                 <td className="small">{p.reason ?? "—"}</td>
@@ -1144,7 +1183,7 @@ function MakerChecker({ canApprove }: { canApprove: boolean }) {
                 <td><span className={`tag ${p.status === "APPROVED" ? "active" : p.status === "PENDING" ? "pending" : "failed"}`}>{p.status}</span></td>
                 <td className="num" style={{ whiteSpace: "nowrap" }}>
                   {p.status === "PENDING" ? (
-                    canApprove ? (
+                    canApprove || (canApproveSupport && p.actionType === "PHONE_CHANGE") ? (
                       <>
                         <button className="small" disabled={busyId === p.id} onClick={() => void review(p.id, "approve")}>Approve</button>
                         <button className="small secondary" disabled={busyId === p.id} onClick={() => void review(p.id, "reject")}>Reject</button>

@@ -59,7 +59,7 @@ public class LoanOriginationEngine {
             UUID applicationId,
             AmortizationScheduleEngine.AmortizationMethod method
     ) {
-        com.elepay.identity.Actor.current().requireOps();
+        com.elepay.identity.Actor.current().require(com.elepay.identity.Duty.FINANCE);
         configService.assertPermitted(false);
 
         // 1. Generate contract (validates approved application)

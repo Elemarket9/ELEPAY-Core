@@ -27,14 +27,14 @@ class IntegrityApi {
 
     @PostMapping("/ops/audit/checkpoints")
     public AuditCheckpoints.Checkpoint checkpoint() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.RISK);
         return checkpoints.create().orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.CONFLICT, "No new audit entries since the last checkpoint"));
     }
 
     @GetMapping("/ops/audit/verify")
     public AuditCheckpoints.Report verify() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_RISK);
         return checkpoints.verify();
     }
 }

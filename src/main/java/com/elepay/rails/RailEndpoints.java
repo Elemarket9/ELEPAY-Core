@@ -178,13 +178,13 @@ public class RailEndpoints {
     public CustodianBankBackstopService.CustodianSafeguardReport safeguardReport(
             @RequestParam(defaultValue = "GHS") String currency
     ) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         return custodianBackstop.verifyTrustSafeguarding(currency);
     }
 
     @GetMapping("/v1/ops/custodian/config")
     public CustodianBankBackstopService.TrustAccountConfig getCustodianConfig() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         return custodianBackstop.getPrimaryConfig();
     }
 

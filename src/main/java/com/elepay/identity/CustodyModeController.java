@@ -60,7 +60,7 @@ public class CustodyModeController {
 
     @GetMapping("/v1/ops/merchants/{merchantId}/custody-mode")
     public PaymentCustody.MerchantCustody merchant(@PathVariable UUID merchantId) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_MERCHANTS);
         return custody.merchantCustody(merchantId);
     }
 

@@ -42,7 +42,7 @@ class ComplianceOperations {
     @GetMapping("/cases")
     public List<Map<String, Object>> cases(@RequestParam(required = false) String status,
                                            @RequestParam(defaultValue = "100") int limit) {
-        Actor.current().requireFreezeRisk();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_RISK);
         return aml.listCases(status, Math.max(1, Math.min(limit, 500)));
     }
 
@@ -59,7 +59,7 @@ class ComplianceOperations {
 
     @GetMapping("/pep/pending")
     public List<PepScreeningService.PepScreeningCase> pendingPep() {
-        Actor.current().requireFreezeRisk();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_RISK);
         return pep.getPendingSeniorReviews();
     }
 
@@ -76,7 +76,7 @@ class ComplianceOperations {
 
     @GetMapping("/legal-holds")
     public List<Retention.LegalHold> holds(@RequestParam(required = false) UUID customerId) {
-        Actor.current().requireFreezeRisk();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_RISK);
         return retention.listLegalHolds(customerId);
     }
 

@@ -16,6 +16,7 @@ const WaiterWorkspace = lazy(() => import("./WaiterWorkspace").then(m=>({default
 
 // Dashboards load on demand so the checkout page stays small on slow connections.
 const MerchantDashboard = lazy(() => import("./Merchant").then((m) => ({ default: m.MerchantDashboard })));
+const HelpCentre = lazy(() => import("./HelpCentre").then((m) => ({ default: m.HelpCentre })));
 const OpsConsole = lazy(() => import("./Ops").then((m) => ({ default: m.OpsConsole })));
 const Wallet = lazy(() => import("./Wallet").then((m) => ({ default: m.Wallet })));
 const Kitchen = lazy(() => import("./Kitchen").then((m) => ({ default: m.Kitchen })));
@@ -37,6 +38,11 @@ const OPS_ROLES = new Set([
   "onboarding_officer",
   "finance_ops",
   "risk_compliance",
+  "support_supervisor",
+  "help_editor",
+  "disputes_officer",
+  "technical_ops",
+  "auditor",
 ]);
 
 function tokenHasAnyRole(token: string, required: string[], profile?: CallerProfile | null): boolean {
@@ -218,6 +224,7 @@ function App() {
         <a href="/kitchen" className={navItemClass("/kitchen")}>Kitchen</a>
         <a href="/developer" className={navItemClass("/developer")}>Developer</a>
         <a href="/ops" className={navItemClass("/ops")}>Operations</a>
+        <a href="/help" className={navItemClass("/help")}>Help</a>
         {sessionProfile && (
           <span className="small" style={{ opacity: 0.85, padding: "0 0.4rem" }}>
             {sessionProfile.subject} ({sessionProfile.primaryRole})
@@ -242,6 +249,7 @@ function App() {
   if (path.startsWith("/developer")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><DeveloperPortal /></SignedIn></>;
   if (path.startsWith("/ops")) return <>{header}<SignedIn roles={["ops"]} onAuthChange={setSessionProfile}><OpsConsole /></SignedIn></>;
   if (path.startsWith("/app")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><Wallet /></SignedIn></>;
+  if (path === "/help") return <>{header}<HelpCentre /></>;
   return <>{header}<PublicPortal /></>;
 }
 

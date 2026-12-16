@@ -82,7 +82,8 @@ public class MerchantAccess {
                 if (!ROLES.get(access.role()).contains(permission)) {
                     throw ApiException.forbidden("Your " + access.role() + " role cannot perform this action");
                 }
-            } else if (actor.isOps() && OPS_READ.contains(permission)) {
+            } else if (actor.can(permission == Permission.FINANCE_VIEW ? com.elepay.identity.Duty.VIEW_MERCHANT_MONEY
+                    : com.elepay.identity.Duty.VIEW_MERCHANTS) && OPS_READ.contains(permission)) {
                 access = new Access(merchantId, "ops", null, actor);
             } else {
                 throw ApiException.notFound("Merchant not found");

@@ -554,16 +554,9 @@ public class NativeAuthService {
         }
     }
 
-    public static final java.util.Set<String> ALLOWED_ROLES = java.util.Set.of(
-            "user",
-            Actor.OPS,
-            Actor.OPS_ADMIN,
-            Actor.MAIN_ADMIN,
-            Actor.SUPPORT_AGENT,
-            Actor.ONBOARDING_OFFICER,
-            Actor.FINANCE_OPS,
-            Actor.RISK_COMPLIANCE
-    );
+    public static final java.util.Set<String> ALLOWED_ROLES = java.util.stream.Stream.concat(
+            java.util.stream.Stream.of("user"), StaffRole.codes().stream())
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     public record CallerProfile(
             String subject,
@@ -619,13 +612,18 @@ public class NativeAuthService {
         return currentProfile(actor);
     }
 
-    public List<AuthUserView> listAccounts(Actor actor) {
+    /** Staff first, then the newest accounts; or the accounts matching a name, email or phone. */
+    public List<AuthUserView> listAccounts(Actor actor, String query) {
         actor.requireOpsAdmin();
+        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         return db.sql("""
                 SELECT id, full_name, email, phone, roles, email_verified_at, phone_verified_at
                 FROM auth_account
-                ORDER BY created_at DESC
+                WHERE :q = '' OR position(:q in lower(full_name)) > 0 OR position(:q in lower(email)) > 0
+                      OR position(:q in phone) > 0
+                ORDER BY (trim(roles) IN ('', 'user')), created_at DESC
                 LIMIT 200""")
+                .param("q", q)
                 .query((rs, i) -> new AuthUserView(
                         rs.getObject("id", UUID.class),
                         rs.getString("full_name"),
@@ -659,6 +657,7 @@ public class NativeAuthService {
         if (cleanRoles.isEmpty() || !ALLOWED_ROLES.containsAll(cleanRoles)) {
             throw ApiException.badRequest("invalid_roles", "Roles must be from: " + ALLOWED_ROLES);
         }
+        requireSensibleRoles(actor, parseRoles(target.roles()), cleanRoles);
         boolean wasMain = parseRoles(target.roles()).contains(Actor.MAIN_ADMIN);
         if (wasMain && !actor.isMainAdmin()) {
             throw ApiException.forbidden("Only the main administrator can change the main administrator's account");
@@ -752,6 +751,25 @@ public class NativeAuthService {
                         rs.getObject("phone_verified_at", OffsetDateTime.class) != null
                 ))
                 .single();
+    }
+
+    /** Keeps duties apart: who may hold what together, and who may create another administrator. */
+    private void requireSensibleRoles(Actor actor, List<String> before, List<String> after) {
+        if (after.contains(Actor.OPS) && !before.contains(Actor.OPS)) {
+            throw ApiException.badRequest("invalid_roles",
+                    "General Operations mixes every department and is no longer given out; choose a department role");
+        }
+        if (after.contains(Actor.AUDITOR) && after.stream().anyMatch(r -> !r.equals(Actor.AUDITOR) && !r.equals("user"))) {
+            throw ApiException.badRequest("invalid_roles", "An auditor cannot also hold a role whose work they check");
+        }
+        // An administrator who could create another one could approve their own requests through it.
+        if (before.contains(Actor.OPS_ADMIN) != after.contains(Actor.OPS_ADMIN) && !actor.isMainAdmin()
+                && db.sql("""
+                        SELECT EXISTS (SELECT 1 FROM auth_account
+                        WHERE 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*')))""")
+                        .query(Boolean.class).single()) {
+            throw ApiException.forbidden("Only the main administrator can add or remove an operations administrator");
+        }
     }
 
     private ChallengeResponse createAndDispatchChallenge(

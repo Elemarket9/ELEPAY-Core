@@ -57,7 +57,7 @@ public class PosLaunchController {
     public PosTractionService.TractionReport platformTraction(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_BUSINESS);
         return traction.platform(from, to);
     }
 

@@ -192,7 +192,7 @@ export function PaymentRoutes({ canPropose, canApprove, me }: { canPropose: bool
             <div className="small muted">
               New payments use the main connection, or the backup while the main one is down. A payment already sent is
               never sent again on the backup. Without a route, a payment uses the connection named after its network.
-              One administrator proposes a change and a different one approves it.
+              Technical operations propose a change and an administrator, someone else, approves it.
             </div>
           </div>
           {canPropose && !draft && (view?.connections.length ?? 0) > 0 && (
@@ -201,7 +201,7 @@ export function PaymentRoutes({ canPropose, canApprove, me }: { canPropose: bool
         </div>
       </div>
 
-      {!canPropose && <p className="notice warn">View-only: only an Operations Administrator (ops_admin) can propose changes.</p>}
+      {!canPropose && <p className="notice warn">You can view routes. Technical operations propose changes.</p>}
       {error && <p className="notice error" role="alert">{error}</p>}
       {msg && <p className="notice ok">{msg}</p>}
       {!view && !error && <p className="muted">Loading routes…</p>}

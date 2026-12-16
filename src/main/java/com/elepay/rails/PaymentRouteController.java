@@ -15,7 +15,7 @@ import java.util.TreeSet;
 import org.springframework.web.bind.annotation.*;
 
 /**
- * Console view and change requests for payment routes. Any operations user can read them; an operations administrator
+ * Console view and change requests for payment routes. Any operations user with a view of it can read them; technical operations
  * proposes a change and a different one approves it in the maker-checker queue.
  */
 @RestController
@@ -53,7 +53,7 @@ class PaymentRouteController {
 
     @GetMapping
     RoutesView paymentRoutes() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_TECHNICAL);
         var connections = new TreeSet<>(rails.names()).stream().filter(name -> !"sandbox".equals(name))
                 .map(name -> new Connection(name, health.isRailHealthyForRouting(name))).toList();
         return new RoutesView(routes.list(), pending(), connections, List.copyOf(changes.momoNetworks()));
@@ -61,7 +61,7 @@ class PaymentRouteController {
 
     @GetMapping("/{channel}/{network}/history")
     List<PaymentRoutes.HistoryEntry> paymentRouteHistory(@PathVariable String channel, @PathVariable String network) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_TECHNICAL);
         return routes.history(channel, network);
     }
 
@@ -69,7 +69,7 @@ class PaymentRouteController {
     @PostMapping("/changes")
     Map<String, Object> proposeRouteChange(@Valid @RequestBody RouteChangeRequest r) {
         Actor actor = Actor.current();
-        actor.requireOpsAdmin();
+        actor.require(com.elepay.identity.Duty.CHANGE_ROUTES);
         var change = changes.validate(new PaymentRoutes.Change(r.channel(), r.network(), r.mainRail(), r.backupRail(),
                 r.costBps(), r.costFixed(), r.enabled(), r.expectedVersion()));
         String id = PaymentRouteChangeHandler.resourceId(change);

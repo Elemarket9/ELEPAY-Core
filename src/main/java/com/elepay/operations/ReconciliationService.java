@@ -1119,7 +1119,7 @@ public class ReconciliationService {
     public List<SuspenseItem> listSuspense(
             @RequestParam(defaultValue = "OPEN") String status,
             @RequestParam(defaultValue = "500") int limit) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         int boundedLimit = Math.max(1, Math.min(limit, 500));
         return db.sql("""
                 SELECT id, source, amount_pesewas, currency, reason, status, proposed_by,
@@ -1140,7 +1140,7 @@ public class ReconciliationService {
 
     @GetMapping("/suspense/aging")
     public List<AgingSummary> suspenseAgingSummary() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         return db.sql("""
                 SELECT
                     CASE

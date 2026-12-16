@@ -99,7 +99,7 @@ class RailCallbacks {
 
     @GetMapping("/v1/ops/rails/open")
     public List<RailTransactions.RailTx> open() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_TECHNICAL);
         return rails.open();
     }
 }

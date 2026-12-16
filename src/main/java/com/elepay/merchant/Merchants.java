@@ -232,7 +232,7 @@ class Merchants {
 
     @GetMapping("/ops/merchants")
     public List<MerchantView> queue(@RequestParam(required = false) String status) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_MERCHANTS);
         if (status == null || status.isBlank() || "all".equalsIgnoreCase(status)) {
             return db.sql("""
                     SELECT id, legal_name, trading_name, kind, status, merchant_code, fee_bps, fee_fixed, settlement_delay_hours

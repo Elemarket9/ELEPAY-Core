@@ -346,6 +346,30 @@
         },
         "type" : "object"
       },
+      "ArticleRequest" : {
+        "properties" : {
+          "answer" : {
+            "maxLength" : 4000,
+            "minLength" : 5,
+            "type" : "string"
+          },
+          "audience" : {
+            "minLength" : 1,
+            "pattern" : "payer|merchant|developer",
+            "type" : "string"
+          },
+          "published" : {
+            "type" : "boolean"
+          },
+          "question" : {
+            "maxLength" : 200,
+            "minLength" : 5,
+            "type" : "string"
+          }
+        },
+        "required" : [ "answer", "audience", "question" ],
+        "type" : "object"
+      },
       "AssignMerchantRequest" : {
         "properties" : {
           "affinityGroupId" : {
@@ -1130,6 +1154,48 @@
             "type" : "string"
           },
           "userId" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "ComplaintRow" : {
+        "properties" : {
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "customerId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "customerName" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "fromDispute" : {
+            "type" : "boolean"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "openedBy" : {
+            "type" : "string"
+          },
+          "resolution" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "statusAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "type" : {
             "type" : "string"
           }
         },
@@ -3237,6 +3303,28 @@
         },
         "type" : "object"
       },
+      "FoundCustomer" : {
+        "properties" : {
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "kycTier" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "phone" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "GlobalKillSwitchRequest" : {
         "properties" : {
           "active" : {
@@ -3346,6 +3434,51 @@
           "totalPesewas" : {
             "format" : "int64",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "Help" : {
+        "properties" : {
+          "articles" : {
+            "items" : {
+              "$ref" : "#/components/schemas/PublicArticle"
+            },
+            "type" : "array"
+          },
+          "services" : {
+            "items" : {
+              "$ref" : "#/components/schemas/ServiceStatus"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
+      "HelpArticle" : {
+        "properties" : {
+          "answer" : {
+            "type" : "string"
+          },
+          "audience" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "published" : {
+            "type" : "boolean"
+          },
+          "question" : {
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "updatedBy" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -6658,6 +6791,20 @@
         },
         "type" : "object"
       },
+      "PublicArticle" : {
+        "properties" : {
+          "answer" : {
+            "type" : "string"
+          },
+          "audience" : {
+            "type" : "string"
+          },
+          "question" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "PublicCheckout" : {
         "properties" : {
           "collector" : {
@@ -7910,6 +8057,29 @@
         },
         "type" : "object"
       },
+      "RoleView" : {
+        "properties" : {
+          "assignable" : {
+            "type" : "boolean"
+          },
+          "code" : {
+            "type" : "string"
+          },
+          "department" : {
+            "type" : "string"
+          },
+          "duties" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "title" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "RollbackMigrationRequest" : {
         "properties" : {
           "reason" : {
@@ -8379,6 +8549,20 @@
         },
         "type" : "object"
       },
+      "ServiceStatus" : {
+        "properties" : {
+          "kind" : {
+            "type" : "string"
+          },
+          "network" : {
+            "type" : "string"
+          },
+          "state" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "SetMerchantCustodyRequest" : {
         "properties" : {
           "mode" : {
@@ -8403,6 +8587,9 @@
       },
       "SettingView" : {
         "properties" : {
+          "canPropose" : {
+            "type" : "boolean"
+          },
           "pending" : {
             "$ref" : "#/components/schemas/PendingChange"
           },
@@ -10943,6 +11130,14 @@
     "/v1/auth/admin/accounts" : {
       "get" : {
         "operationId" : "listAccounts",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "q",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
         "responses" : {
           "200" : {
             "content" : {
@@ -11044,6 +11239,27 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CallerProfile"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "auth-controller" ]
+      }
+    },
+    "/v1/auth/admin/roles" : {
+      "get" : {
+        "operationId" : "staffRoles",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/RoleView"
+                  },
+                  "type" : "array"
                 }
               }
             },
@@ -16586,6 +16802,36 @@
         "tags" : [ "cell-admin-controller" ]
       }
     },
+    "/v1/ops/complaints" : {
+      "get" : {
+        "operationId" : "complaintQueue",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "openOnly",
+          "required" : false,
+          "schema" : {
+            "default" : true,
+            "type" : "boolean"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/ComplaintRow"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "complaint-api" ]
+      }
+    },
     "/v1/ops/compliance/cases" : {
       "get" : {
         "operationId" : "cases",
@@ -17010,6 +17256,35 @@
           }
         },
         "tags" : [ "wallets" ]
+      }
+    },
+    "/v1/ops/customers/find" : {
+      "get" : {
+        "operationId" : "findCustomer",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "q",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/FoundCustomer"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "customer-lookup" ]
       }
     },
     "/v1/ops/customers/kyc-limits" : {
@@ -17580,6 +17855,90 @@
           }
         },
         "tags" : [ "fx-api" ]
+      }
+    },
+    "/v1/ops/help-articles" : {
+      "get" : {
+        "operationId" : "helpArticles",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/HelpArticle"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "help-centre" ]
+      },
+      "post" : {
+        "operationId" : "addHelpArticle",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ArticleRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/HelpArticle"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "help-centre" ]
+      }
+    },
+    "/v1/ops/help-articles/{id}" : {
+      "put" : {
+        "operationId" : "changeHelpArticle",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ArticleRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/HelpArticle"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "help-centre" ]
       }
     },
     "/v1/ops/ingestions/dead" : {
@@ -21451,6 +21810,24 @@
           }
         },
         "tags" : [ "public-checkouts" ]
+      }
+    },
+    "/v1/public/help" : {
+      "get" : {
+        "operationId" : "publicHelp",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Help"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "help-centre" ]
       }
     },
     "/v1/public/integrity/keys" : {
