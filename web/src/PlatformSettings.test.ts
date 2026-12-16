@@ -7,6 +7,7 @@ const row = (key: string, area: string): SettingRow => ({
     version: 0, updatedBy: null, updatedAt: null,
   },
   pending: null,
+  canPropose: true,
 });
 
 describe("PlatformSettings helpers", () => {

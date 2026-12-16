@@ -172,7 +172,7 @@ public class LoanContractService {
     @Transactional
     public LoanContract disburse(UUID contractId, boolean isSimulation) {
         configService.assertPermitted(isSimulation);
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.FINANCE);
         db.sql("SELECT id FROM loan_contract WHERE id = ? FOR UPDATE").param(contractId).query(UUID.class)
                 .optional()
                 .orElseThrow(() -> new IllegalArgumentException("Contract not found: " + contractId));

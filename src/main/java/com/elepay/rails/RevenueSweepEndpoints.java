@@ -58,7 +58,7 @@ public class RevenueSweepEndpoints {
     public PlatformRevenueSweepService.SweepPreview preview(
             @RequestParam(defaultValue = "GHS") String currency
     ) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         return sweepService.previewSweepable(currency);
     }
 
@@ -66,7 +66,7 @@ public class RevenueSweepEndpoints {
     public List<PlatformRevenueSweepService.RevenueSweep> list(
             @RequestParam(defaultValue = "50") int limit
     ) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         return sweepService.listSweeps(limit);
     }
 
@@ -74,7 +74,7 @@ public class RevenueSweepEndpoints {
     public List<PlatformRevenueSweepService.OperatingAccount> listOperatingAccounts(
             @RequestParam(defaultValue = "GHS") String currency
     ) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         return sweepService.listOperatingAccounts(currency);
     }
 

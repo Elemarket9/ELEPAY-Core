@@ -129,7 +129,7 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
 
     @GetMapping("/ops/customers/kyc-limits")
     public List<TransferLimits.TierLimit> walletTierLimits() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_RISK, com.elepay.identity.Duty.ONBOARD);
         return limits.effectiveTiers();
     }
 
@@ -171,7 +171,7 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
     @PutMapping("/ops/customers/{id}/mno-locality")
     @Transactional
     public Map<String, String> saveMnoLocality(@PathVariable UUID id, @Valid @RequestBody MnoLocality request) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.SUPPORT);
         int updated = db.sql("UPDATE customer SET mno_city = :city, mno_region = :region WHERE id = :id")
                 .param("city", request.city()).param("region", request.region()).param("id", id).update();
         if (updated == 0) throw ApiException.notFound("Customer not found");

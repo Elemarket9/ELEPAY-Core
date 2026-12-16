@@ -110,7 +110,7 @@ class FxApi {
 
     @GetMapping("/v1/ops/fx/corridors")
     public List<FxService.Corridor> allCorridors() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         return fx.corridors(false);
     }
 
@@ -175,7 +175,7 @@ class FxApi {
 
     @GetMapping("/v1/ops/fx/exposure/{currency}")
     public FxExposureService.ExposureStatus exposure(@PathVariable String currency) {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_FINANCE);
         return fx.checkExposure(currency);
     }
 

@@ -146,6 +146,17 @@ public class RailTransactions {
         catch (ApiException unavailable) { return false; }
     }
 
+    /** For the public status page: working, disrupted, unavailable (switched off) or not_set_up. Names no connection. */
+    public String serviceState(String channel, String network) {
+        try {
+            String rail = rails.select("charge", channel, network);
+            if (!switchedOn("charge", channel, rail)) return "unavailable";
+            return health == null || health.isRailHealthyForRouting(rail) ? "working" : "disrupted";
+        } catch (ApiException none) {
+            return "momo".equals(channel) ? "unavailable" : "not_set_up";
+        }
+    }
+
     /**
      * True when {@link #create} would accept a refund of {@code original} over its own rail right now. Callers
      * inside a transaction they must not lose (for example a rail event listener) check this first, because a

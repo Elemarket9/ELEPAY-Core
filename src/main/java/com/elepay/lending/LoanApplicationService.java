@@ -220,7 +220,7 @@ public class LoanApplicationService {
 
     @Transactional
     public LoanApplication approveReviewed(UUID id, String evidenceReference) {
-        Actor actor = Actor.current(); actor.requireOps();
+        Actor actor = Actor.current(); actor.require(com.elepay.identity.Duty.RISK);
         if (evidenceReference == null || evidenceReference.isBlank() || evidenceReference.length() > 256) throw new IllegalArgumentException("Verified credit evidence reference required");
         int changed = db.sql("UPDATE loan_application SET status = 'APPROVED', reviewed_by = ?, review_evidence = ?, decided_at = now() WHERE id = ? AND status = 'REVIEW_REQUIRED' AND max_approved_pesewas > 0")
                 .params(actor.subject(), evidenceReference, id).update();

@@ -1,49 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { ACTION_LABELS, visibleTabsFor, type OpsPermissions } from "./Ops";
+import { ACTION_LABELS, visibleTabsFor, type Duty } from "./Ops";
 
-const ROLE_PERMISSIONS: Record<string, OpsPermissions> = {
-  support_agent: {
-    canApproveMakerChecker: false,
-    canFreezeRisk: false,
-    canManageFinance: false,
-    canOnboardMerchants: false,
-    canManageSupport: true,
-  },
-  onboarding_officer: {
-    canApproveMakerChecker: false,
-    canFreezeRisk: false,
-    canManageFinance: false,
-    canOnboardMerchants: true,
-    canManageSupport: false,
-  },
-  finance_ops: {
-    canApproveMakerChecker: false,
-    canFreezeRisk: false,
-    canManageFinance: true,
-    canOnboardMerchants: false,
-    canManageSupport: false,
-  },
-  risk_compliance: {
-    canApproveMakerChecker: false,
-    canFreezeRisk: true,
-    canManageFinance: false,
-    canOnboardMerchants: true,
-    canManageSupport: true,
-  },
-  ops_admin: {
-    canApproveMakerChecker: true,
-    canFreezeRisk: true,
-    canManageFinance: true,
-    canOnboardMerchants: true,
-    canManageSupport: true,
-  },
-  ops: {
-    canApproveMakerChecker: false,
-    canFreezeRisk: true,
-    canManageFinance: true,
-    canOnboardMerchants: true,
-    canManageSupport: true,
-  },
+// As identity/Duty.java gives them out.
+const MERCHANT: Duty[] = ["VIEW_MERCHANTS", "VIEW_MERCHANT_MONEY"];
+const VIEWS: Duty[] = [...MERCHANT, "VIEW_FINANCE", "VIEW_RISK", "VIEW_BUSINESS", "VIEW_TECHNICAL"];
+const DUTIES: Record<string, Duty[]> = {
+  onboarding_officer: ["ONBOARD", "OPEN_DISPUTES", ...MERCHANT],
+  support_agent: ["SUPPORT", "OPEN_DISPUTES", ...MERCHANT],
+  support_supervisor: ["SUPPORT", "APPROVE_SUPPORT", "COMPLAINTS", "EDIT_HELP", "OPEN_DISPUTES", ...MERCHANT],
+  technical_ops: ["CHANGE_ROUTES", "RUN_PLATFORM", "VIEW_MERCHANTS", "VIEW_TECHNICAL"],
+  finance_ops: ["RESOLVE_DISPUTES", "FINANCE", "CHANGE_FINANCE_SETTINGS", ...MERCHANT, "VIEW_FINANCE", "VIEW_BUSINESS", "VIEW_TECHNICAL"],
+  risk_compliance: ["SUPPORT", "COMPLAINTS", "OPEN_DISPUTES", "ONBOARD", "RISK", "CHANGE_RISK_SETTINGS", ...MERCHANT, "VIEW_RISK", "VIEW_BUSINESS", "VIEW_TECHNICAL"],
+  disputes_officer: ["COMPLAINTS", "OPEN_DISPUTES", "RESOLVE_DISPUTES", ...MERCHANT],
+  help_editor: ["EDIT_HELP"],
+  auditor: VIEWS,
+  ops_admin: ["SUPPORT", "APPROVE_SUPPORT", "COMPLAINTS", "EDIT_HELP", "OPEN_DISPUTES", "RESOLVE_DISPUTES", "ONBOARD", "FINANCE",
+    "RISK", "CHANGE_ROUTES", "RUN_PLATFORM", "CHANGE_FINANCE_SETTINGS", "CHANGE_RISK_SETTINGS", "ADMINISTER", ...VIEWS],
 };
 
 const MAKER_CHECKER_ACTION_TYPES = [
@@ -73,88 +45,23 @@ describe("Ops.tsx permissions and labels", () => {
       expect(visibleTabsFor(null)).toEqual([]);
     });
 
-    it("restricts support_agent to support-scoped tabs", () => {
-      expect(visibleTabsFor(ROLE_PERMISSIONS.support_agent)).toEqual([
-        "Overview",
-        "Merchant Controls",
-        "Disputes",
-        "Exceptions",
-        "System Health",
-      ]);
+    const tabs = (role: string) => visibleTabsFor(DUTIES[role]);
+
+    it("gives each department only its own screens", () => {
+      expect(tabs("onboarding_officer")).toEqual(["Overview", "Merchant Controls", "Maker-Checker", "Onboarding", "Disputes", "Exceptions", "System Health"]);
+      expect(tabs("support_agent")).toEqual(["Overview", "Customer Support", "Complaints", "Merchant Controls", "Maker-Checker", "Disputes", "Exceptions", "System Health"]);
+      expect(tabs("support_supervisor")).toEqual([...tabs("support_agent"), "Help Centre"]);
+      expect(tabs("technical_ops")).toEqual(["Overview", "Merchant Controls", "Maker-Checker", "Disputes", "Exceptions", "System Health", "Payment Routes"]);
+      expect(tabs("finance_ops")).toEqual(["Overview", "Merchant Controls", "Maker-Checker", "Custodian Trust", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings", "Security"]);
+      expect(tabs("risk_compliance")).toEqual(["Overview", "Customer Support", "Complaints", "Merchant Controls", "Maker-Checker", "Kill Switches", "Customer KYC", "Onboarding", "Disputes", "Exceptions", "System Health", "Payment Routes", "Settings"]);
+      expect(tabs("disputes_officer")).toEqual(["Overview", "Complaints", "Merchant Controls", "Maker-Checker", "Disputes", "Exceptions", "System Health"]);
+      expect(tabs("help_editor")).toEqual(["Overview", "Exceptions", "System Health", "Help Centre"]);
+      expect(tabs("auditor")).toEqual(["Overview", "Complaints", "Merchant Controls", "Maker-Checker", "Custodian Trust", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings"]);
     });
 
-    it("grants Onboarding tab to onboarding_officer without finance or kill switches", () => {
-      const tabs = visibleTabsFor(ROLE_PERMISSIONS.onboarding_officer);
-      expect(tabs).toEqual([
-        "Overview",
-        "Merchant Controls",
-        "Onboarding",
-        "Disputes",
-        "Exceptions",
-        "System Health",
-      ]);
-      expect(tabs).not.toContain("Kill Switches");
-      expect(tabs).not.toContain("Custodian Trust");
-      expect(tabs).not.toContain("Maker-Checker");
-    });
-
-    it("grants Maker-Checker, Custodian Trust, and Reconciliation to finance_ops", () => {
-      const tabs = visibleTabsFor(ROLE_PERMISSIONS.finance_ops);
-      expect(tabs).toEqual([
-        "Overview",
-        "Merchant Controls",
-        "Maker-Checker",
-        "Custodian Trust",
-        "Disputes",
-        "Reconciliation",
-        "Exceptions",
-        "System Health",
-        "Payment Routes",
-        "Settings",
-        "Security",
-      ]);
-      expect(tabs).not.toContain("Kill Switches");
-      expect(tabs).not.toContain("Onboarding");
-    });
-
-    it("grants Maker-Checker, Kill Switches, Customer KYC, and Onboarding to risk_compliance without Custodian Trust or Reconciliation", () => {
-      const tabs = visibleTabsFor(ROLE_PERMISSIONS.risk_compliance);
-      expect(tabs).toEqual([
-        "Overview",
-        "Merchant Controls",
-        "Maker-Checker",
-        "Kill Switches",
-        "Customer KYC",
-        "Onboarding",
-        "Disputes",
-        "Exceptions",
-        "System Health",
-        "Payment Routes",
-        "Settings",
-      ]);
-      expect(tabs).not.toContain("Custodian Trust");
-      expect(tabs).not.toContain("Reconciliation");
-    });
-
-    it("grants all 14 tabs to ops_admin and ops", () => {
-      const expectedAll = [
-        "Overview",
-        "Merchant Controls",
-        "Maker-Checker",
-        "Kill Switches",
-        "Customer KYC",
-        "Custodian Trust",
-        "Onboarding",
-        "Disputes",
-        "Reconciliation",
-        "Exceptions",
-        "System Health",
-        "Payment Routes",
-        "Settings",
-        "Security",
-      ];
-      expect(visibleTabsFor(ROLE_PERMISSIONS.ops_admin)).toEqual(expectedAll);
-      expect(visibleTabsFor(ROLE_PERMISSIONS.ops)).toEqual(expectedAll);
+    it("shows every screen to an administrator, and Staff to nobody else", () => {
+      expect(tabs("ops_admin")).toHaveLength(18);
+      for (const role of Object.keys(DUTIES)) expect(tabs(role).includes("Staff")).toBe(role === "ops_admin");
     });
   });
 

@@ -4,7 +4,7 @@
 | --- | --- |
 | `SPRING_PROFILES_ACTIVE` | `prod` in production. The packaged application refuses `sandbox`, `dev` and `test`: simulated networks and development tokens exist only on the test classpath (see [sandbox](sandbox.md)). |
 | `ELEPAY_DB_URL`, `ELEPAY_DB_USER`, `ELEPAY_DB_PASSWORD` | PostgreSQL 18. Flyway migrates on start (`ELEPAY_FLYWAY_MODE=migrate`). In production the app connects as the least-privilege `elepay_app` role and only validates; migrations run in the one-shot `elepay-migrate` service as `elepay_migrator` (`ELEPAY_FLYWAY_PASSWORD`). See `deploy/postgres/README.md`. |
-| `ELEPAY_OIDC_ISSUER` | OIDC issuer for user tokens (prod). Tokens carry `sub` and a `roles` claim (`ops`, `ops_admin`); Keycloak `realm_access.roles` is also read. |
+| `ELEPAY_OIDC_ISSUER` | OIDC issuer for user tokens (prod). Tokens carry `sub` and a `roles` claim (see [staff roles](staff-roles.md)); Keycloak `realm_access.roles` is also read. |
 | `ELEPAY_BIND_ADDRESS` | Listen address (prod profile listens on 0.0.0.0 behind a TLS ingress). |
 | `ELEPAY_MANAGEMENT_PORT` | Internal port for `/actuator/health` and `/actuator/prometheus` (prod, default 9090). Do not expose it publicly. |
 | `ELEPAY_PUBLIC_BASE_URL` | Required, with no default. The public https address, used in payment links, receipts, QR codes, tap to pay tags and developer samples. |
@@ -32,9 +32,9 @@ These stay in the deployment's settings, not the ops console, so a console accou
 
 ## Business settings (ops console, not the environment)
 
-Tax bands, KYC limits, loyalty rates, risk thresholds and batch limits are business decisions, so they are **not** environment variables. Operations administrators manage them in the console under **Settings**:
+Tax bands, KYC limits, loyalty rates, risk thresholds and batch limits are business decisions, so they are **not** environment variables. Departments manage them in the console under **Settings**:
 
-1. An `ops_admin` proposes a new value with a reason. It is checked at once (format, ranges and rules that span settings, such as loyalty thresholds rising from Silver to Platinum), so a bad value never reaches the approver.
+1. The department that owns the setting, or an `ops_admin`, proposes a new value with a reason (see [staff roles](staff-roles.md)). It is checked at once (format, ranges and rules that span settings, such as loyalty thresholds rising from Silver to Platinum), so a bad value never reaches the approver.
 2. A **different** `ops_admin` approves it, under Settings or in the Maker-Checker queue. Only then does it take effect. If the setting changed in the meantime, the approval is refused and the change must be proposed again.
 3. Every change is versioned and kept in an append-only history (old value, new value, maker, checker, reason) and in the audit log. All replicas use the new value within `elepay.platform-settings.refresh-ms` (default 10 seconds).
 
@@ -65,7 +65,7 @@ Production deployment: build with `docker build --build-arg VITE_OIDC_ISSUER=…
 
 ## Payment routes (ops console)
 
-**Payment Routes** in the ops console decides which installed connection carries each mobile money network, and cards, bank transfers and GhQR. One `ops_admin` proposes a route, a different one approves it, and every version is kept.
+**Payment Routes** in the ops console decides which installed connection carries each mobile money network, and cards, bank transfers and GhQR. `technical_ops` (or an administrator) proposes a route, a different person who is an `ops_admin` approves it, and every version is kept.
 
 - A new payment uses the main connection. It uses the backup when the main one is down, not installed, or cannot do that operation (for example payouts).
 - "Down" is measured per replica from recent calls (`elepay.rails.health.*`). If both are down, the main one is tried.

@@ -2,6 +2,7 @@ package com.elepay.operations;
 
 import com.elepay.common.OpsQueue;
 import com.elepay.identity.Actor;
+import com.elepay.identity.Duty;
 import com.elepay.ledger.Ledger;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -32,8 +33,19 @@ class Operations {
     @GetMapping("/queue")
     @Transactional(readOnly = true)
     public List<OpsQueue.Item> list(@RequestParam(defaultValue = "open") String status) {
-        Actor.current().requireOps();
-        return queue.list(status);
+        Actor actor = Actor.current();
+        actor.requireOps();
+        // Money, fraud and security exceptions go to the departments that handle them.
+        boolean backOffice = actor.can(Duty.VIEW_TECHNICAL);
+        return queue.list(status).stream().filter(item -> backOffice || !sensitive(item)).toList();
+    }
+
+    private static boolean sensitive(OpsQueue.Item item) {
+        String kind = item.kind() == null ? "" : item.kind().toLowerCase(java.util.Locale.ROOT);
+        return "high".equalsIgnoreCase(item.severity())
+                || kind.contains("recon") || kind.contains("rail") || kind.contains("payout")
+                || kind.contains("custodian") || kind.contains("security") || kind.contains("fraud")
+                || kind.contains("ledger") || kind.contains("audit");
     }
 
     @PostMapping("/queue/{id}/resolve")
@@ -41,12 +53,7 @@ class Operations {
         Actor actor = Actor.current();
         actor.requireOps();
         var item = queue.find(id).orElseThrow(() -> com.elepay.common.ApiException.notFound("Ops item not found"));
-        String kind = item.kind() == null ? "" : item.kind().toLowerCase(java.util.Locale.ROOT);
-        boolean sensitive = "high".equalsIgnoreCase(item.severity())
-                || kind.contains("recon") || kind.contains("rail") || kind.contains("payout")
-                || kind.contains("custodian") || kind.contains("security") || kind.contains("fraud")
-                || kind.contains("ledger") || kind.contains("audit");
-        if (sensitive && !actor.canManageFinance() && !actor.canFreezeRisk()) {
+        if (sensitive(item) && !actor.canManageFinance() && !actor.canFreezeRisk()) {
             throw com.elepay.common.ApiException.forbidden("Finance or Risk/Compliance role required to resolve this exception");
         }
         queue.resolve(id, actor.subject(), request.resolution());
@@ -57,15 +64,16 @@ class Operations {
     @GetMapping("/ledger/integrity")
     @Transactional(readOnly = true)
     public Ledger.Integrity integrity() {
-        Actor.current().requireOps();
+        Actor.current().require(Duty.VIEW_TECHNICAL);
         return ledger.integrity();
     }
 
     @GetMapping("/overview")
     @Transactional(readOnly = true)
     public Map<String, Object> overview() {
-        Actor.current().requireOps();
-        return db.sql("""
+        Actor actor = Actor.current();
+        actor.requireOps();
+        Map<String, Object> totals = new java.util.LinkedHashMap<>(db.sql("""
                 SELECT (SELECT count(*) FROM ops_item WHERE status = 'open') AS open_items,
                        (SELECT count(*) FROM merchant WHERE status = 'pending_review') AS merchants_pending_review,
                        (SELECT count(*) FROM rail_transaction WHERE status IN ('created', 'pending', 'unknown')) AS rail_open,
@@ -74,13 +82,15 @@ class Operations {
                        (SELECT count(*) FROM webhook_delivery WHERE status = 'dead') AS webhooks_dead,
                        (SELECT coalesce(sum(total_paid), 0) FROM checkout WHERE paid_at > now() - interval '1 day') AS paid_24h,
                        (SELECT count(*) FROM checkout WHERE paid_at > now() - interval '1 day') AS checkouts_24h""")
-                .query().singleRow();
+                .query().singleRow());
+        if (!actor.can(Duty.VIEW_BUSINESS)) totals.keySet().removeAll(List.of("paid_24h", "checkouts_24h"));
+        return totals;
     }
 
     @GetMapping("/disputes")
     @Transactional(readOnly = true)
     public List<Map<String, Object>> disputes(@RequestParam(defaultValue = "open") String status) {
-        Actor.current().requireOps();
+        Actor.current().require(Duty.VIEW_MERCHANTS);
         return db.sql("""
                 SELECT d.id, c.reference AS checkout, d.line, d.amount, d.reason, d.status, d.created_at, m.trading_name AS merchant
                 FROM dispute d JOIN checkout c ON c.id = d.checkout_id
@@ -93,7 +103,7 @@ class Operations {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> audit(@RequestParam String subject) {
         Actor actor = Actor.current();
-        if (!actor.canFreezeRisk()) {
+        if (!actor.can(Duty.VIEW_RISK)) {
             throw com.elepay.common.ApiException.forbidden("Risk/Compliance or Operations Administrator role required for audit log");
         }
         if (subject == null || subject.isBlank()) {
@@ -112,7 +122,7 @@ class Operations {
     @GetMapping("/reconciliation/runs")
     @Transactional(readOnly = true)
     public List<Map<String, Object>> runs() {
-        Actor.current().requireOps();
+        Actor.current().require(Duty.VIEW_FINANCE);
         return db.sql("SELECT id, rail, period, imported_by, summary::text AS summary, created_at FROM reconciliation_run ORDER BY created_at DESC LIMIT 100")
                 .query().listOfRows();
     }
@@ -131,14 +141,15 @@ class Operations {
                         "canManageFinance", actor.canManageFinance(),
                         "canOnboardMerchants", actor.canOnboardMerchants(),
                         "canManageSupport", actor.canManageSupport()
-                )
+                ),
+                "duties", java.util.Arrays.stream(Duty.values()).filter(actor::can).map(Enum::name).toList()
         );
     }
 
     @GetMapping("/merchants/search")
     @Transactional(readOnly = true)
     public List<Map<String, Object>> searchMerchants(@RequestParam(defaultValue = "") String q) {
-        Actor.current().requireOps();
+        Actor.current().require(Duty.VIEW_MERCHANTS);
         String trimmed = q == null ? "" : q.trim();
         String escaped = trimmed.toLowerCase(java.util.Locale.ROOT)
                 .replace("\\", "\\\\")
@@ -168,7 +179,8 @@ class Operations {
     @GetMapping("/merchants/{id}/controls")
     @Transactional(readOnly = true)
     public Map<String, Object> merchantControls(@PathVariable UUID id) {
-        Actor.current().requireOps();
+        Actor actor = Actor.current();
+        actor.require(Duty.VIEW_MERCHANTS);
         var merchant = db.sql("""
                 SELECT m.id, m.merchant_code, m.legal_name, m.trading_name, m.status, m.contact_phone,
                        m.fee_bps, m.settlement_delay_hours, m.created_at,
@@ -208,7 +220,7 @@ class Operations {
                 .query().listOfRows();
         return Map.of(
                 "merchant", merchant.get(0),
-                "balances", balances,
+                "balances", actor.can(Duty.VIEW_MERCHANT_MONEY) ? balances : List.of(),
                 "apiKeys", apiKeys,
                 "terminals", terminals
         );
@@ -226,7 +238,7 @@ class Operations {
             @RequestParam(defaultValue = "30") int days,
             @RequestParam(defaultValue = "500") int limit) {
         Actor actor = Actor.current();
-        if (!actor.canFreezeRisk() && !actor.canManageFinance() && !actor.isOpsAdmin()) {
+        if (!actor.can(Duty.VIEW_RISK) && !actor.can(Duty.VIEW_FINANCE)) {
             throw com.elepay.common.ApiException.forbidden("Risk/Compliance, Finance, or Ops Admin role required");
         }
         int safeDays = Math.max(1, Math.min(days, 365));

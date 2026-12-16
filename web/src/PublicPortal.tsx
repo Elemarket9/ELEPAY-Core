@@ -48,6 +48,7 @@ export function PublicPortal() {
           </ul>
         </section>
       </div>
+      <p className="portal-staff"><a href="/help">Help centre and service status</a></p>
       <p className="portal-staff">ELEPAY staff: <a href="/ops">Open Operations</a></p>
     </main>
   );

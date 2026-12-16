@@ -21,7 +21,7 @@ public class ObservabilityController {
 
     @GetMapping("/financial")
     public Map<String, Object> financialMetrics() {
-        Actor.current().requireOps();
+        Actor.current().require(com.elepay.identity.Duty.VIEW_TECHNICAL);
         return observability.getFinancialMetricsSummary();
     }
 }

@@ -26,6 +26,8 @@ export interface PendingChange {
 export interface SettingRow {
   setting: SettingView;
   pending: PendingChange | null;
+  /** True when the signed-in person's department owns this setting. */
+  canPropose: boolean;
 }
 
 interface HistoryEntry {
@@ -59,7 +61,7 @@ export function groupByArea(rows: SettingRow[]): [string, SettingRow[]][] {
   return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
 }
 
-export function PlatformSettings({ canPropose, canApprove, me }: { canPropose: boolean; canApprove: boolean; me: string }) {
+export function PlatformSettings({ canApprove, me }: { canApprove: boolean; me: string }) {
   const [rows, setRows] = useState<SettingRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -155,12 +157,12 @@ export function PlatformSettings({ canPropose, canApprove, me }: { canPropose: b
       <div className="panel" style={{ padding: "0.85rem 1rem", marginBottom: "0.85rem" }}>
         <strong style={{ fontSize: "0.92rem" }}>Business settings</strong>
         <div className="small muted">
-          Tax bands, KYC limits, loyalty, risk thresholds and batch limits. One operations administrator proposes a change;
-          a different one approves it before it takes effect. Every change is kept in the history.
+          Tax bands, KYC limits, loyalty, risk thresholds and batch limits. The department that owns a setting proposes a change;
+          a different person, an administrator, approves it before it takes effect. Every change is kept in the history.
         </div>
       </div>
 
-      {!canPropose && <p className="notice warn">View-only: only an Operations Administrator (ops_admin) can propose changes.</p>}
+      {rows.length > 0 && !rows.some((x) => x.canPropose) && <p className="notice">You can view these settings. Their departments propose changes.</p>}
       {error && <p className="notice error" role="alert">{error}</p>}
       {msg && <p className="notice ok">{msg}</p>}
       {loading && rows.length === 0 && <p className="muted">Loading settings…</p>}
@@ -174,7 +176,7 @@ export function PlatformSettings({ canPropose, canApprove, me }: { canPropose: b
                 <tr><th>Setting</th><th>Current value</th><th>Last change</th><th>Actions</th></tr>
               </thead>
               <tbody>
-                {list.map(({ setting: s, pending }) => (
+                {list.map(({ setting: s, pending, canPropose }) => (
                   <SettingRowView
                     key={s.key}
                     s={s}

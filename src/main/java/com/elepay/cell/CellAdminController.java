@@ -27,7 +27,8 @@ public class CellAdminController {
 
     private static final Set<String> OPS_AUTHORITIES = Set.of(
             "ROLE_ops",
-            "ROLE_ops_admin"
+            "ROLE_ops_admin",
+            "ROLE_technical_ops"
     );
 
     private final CellRegistryService cellRegistryService;

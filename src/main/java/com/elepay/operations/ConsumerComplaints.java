@@ -8,12 +8,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Consumer complaints beyond checkout disputes: fraud, service error, downtime and misconduct.
+ * Consumer complaints beyond checkout disputes: fraud, service error, downtime, hardship and misconduct.
  */
 @Service
 public class ConsumerComplaints {
     public static final Set<String> TYPES = Set.of(
-            "FRAUD", "DISPUTE", "SERVICE_ERROR", "SYSTEM_DOWNTIME", "MISCONDUCT OTHER");
+            "FRAUD", "DISPUTE", "SERVICE_ERROR", "SYSTEM_DOWNTIME", "MISCONDUCT OTHER", "HARDSHIP");
     public static final Set<String> STATUSES = Set.of(
             "OPENED", "CLOSED", "REOPENED", "PENDING_RESOLUTION", "RESOLVED");
 
@@ -118,7 +118,7 @@ public class ConsumerComplaints {
     public static void requireType(String type) {
         if (!TYPES.contains(type)) {
             throw com.elepay.common.ApiException.badRequest("invalid_complaint_type",
-                    "complaintType must be FRAUD, DISPUTE, SERVICE_ERROR, SYSTEM_DOWNTIME or MISCONDUCT OTHER");
+                    "complaintType must be FRAUD, DISPUTE, SERVICE_ERROR, SYSTEM_DOWNTIME, HARDSHIP or MISCONDUCT OTHER");
         }
     }
 

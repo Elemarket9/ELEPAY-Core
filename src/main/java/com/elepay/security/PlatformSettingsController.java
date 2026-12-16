@@ -3,6 +3,7 @@ package com.elepay.security;
 import com.elepay.common.ApiException;
 import com.elepay.common.PlatformSettings;
 import com.elepay.identity.Actor;
+import com.elepay.identity.Duty;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -12,8 +13,8 @@ import java.util.Map;
 import org.springframework.web.bind.annotation.*;
 
 /**
- * Console view and change requests for business settings. Any operations user can read them; an operations
- * administrator proposes a change and a different one approves it in the maker-checker queue.
+ * Console view and change requests for business settings. The department that owns a setting (or an administrator)
+ * proposes a change, and a different person who is an administrator approves it in the maker-checker queue.
  */
 @RestController
 @RequestMapping("/v1/ops/settings")
@@ -28,7 +29,18 @@ class PlatformSettingsController {
         this.dualControl = dualControl;
     }
 
-    record SettingView(PlatformSettings.View setting, PendingChange pending) {}
+    record SettingView(PlatformSettings.View setting, PendingChange pending, boolean canPropose) {}
+
+    /** The department that may ask for a change. An area not listed here stays with the administrators. */
+    static Duty owner(String area) {
+        for (String risk : List.of("Risk", "AML", "KYC", "Name screening", "Record retention", "Compliance", "Wallets", "Agents")) {
+            if (area.startsWith(risk)) return Duty.CHANGE_RISK_SETTINGS;
+        }
+        for (String finance : List.of("Customer fees", "Checkout", "Treasury", "Payouts", "Credit", "Lending", "FX", "Payroll", "Rail routing")) {
+            if (area.startsWith(finance)) return Duty.CHANGE_FINANCE_SETTINGS;
+        }
+        return Duty.ADMINISTER;
+    }
 
     record PendingChange(String proposalId, String value, String proposedBy, String reason, String proposedAt) {}
 
@@ -36,14 +48,16 @@ class PlatformSettingsController {
 
     @GetMapping
     List<SettingView> listSettings() {
-        Actor.current().requireOps();
+        Actor actor = Actor.current();
+        actor.require(Duty.VIEW_BUSINESS);
         Map<String, PendingChange> pending = pending();
-        return settings.list().stream().map(v -> new SettingView(v, pending.get(v.key()))).toList();
+        return settings.list().stream()
+                .map(v -> new SettingView(v, pending.get(v.key()), actor.can(owner(v.area())))).toList();
     }
 
     @GetMapping("/{key}/history")
     List<PlatformSettings.HistoryEntry> settingHistory(@PathVariable String key) {
-        Actor.current().requireOps();
+        Actor.current().require(Duty.VIEW_BUSINESS);
         return settings.history(key);
     }
 
@@ -51,8 +65,9 @@ class PlatformSettingsController {
     @PostMapping("/{key}/changes")
     Map<String, Object> proposeSettingChange(@PathVariable String key, @Valid @RequestBody ChangeRequest request) {
         Actor actor = Actor.current();
-        actor.requireOpsAdmin();
+        actor.requireOps();
         var definition = settings.definition(key);
+        actor.require(owner(definition.area()));
         String value = settings.validate(key, request.value());
         if (value.equals(settings.get(definition))) {
             throw ApiException.badRequest("setting_unchanged", "That is already the current value");
