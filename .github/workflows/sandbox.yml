@@ -208,12 +208,40 @@ jobs:
           ELEPAY_INTEGRITY_MAC_KEY: unused-ci-only
           ELEPAY_INTEGRITY_ED25519_KEY: unused-ci-only
           ELEPAY_INTEGRITY_MLDSA65_KEY: unused-ci-only
+          # Only the migrator runs. These non-secret app settings are parsed by Compose but not used.
+          ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS: '0000000000000000000000000000000000000000000000000000000000000000'
+          ELEPAY_AUTH_TOKEN_SIGNING_KEY: unused-ci-only
+          ELEPAY_SECURITY_KEY_RP_ID: elepay.example.invalid
+          ELEPAY_SECURITY_KEY_ORIGINS: https://elepay.example.invalid
           ELEPAY_TRUSTED_PROXIES: 172.30.240.1/32
         run: |
+          # Use an ephemeral CI CA; the migration still verifies the PostgreSQL server's certificate and name.
+          export ELEPAY_TLS_DIR="$(mktemp -d)"
+          chmod 755 "$ELEPAY_TLS_DIR"
+          install -d -m 755 "$ELEPAY_TLS_DIR/postgres"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=ELEPAY CI CA' \
+            -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+            -keyout "$ELEPAY_TLS_DIR/ca.key" -out "$ELEPAY_TLS_DIR/ca.crt"
+          openssl req -new -newkey rsa:2048 -nodes -subj '/CN=postgres' \
+            -keyout "$ELEPAY_TLS_DIR/postgres/server.key" -out "$ELEPAY_TLS_DIR/postgres/server.csr"
+          printf '%s\n' 'subjectAltName=DNS:postgres' 'extendedKeyUsage=serverAuth' \
+            > "$ELEPAY_TLS_DIR/postgres/server.ext"
+          openssl x509 -req -days 1 -in "$ELEPAY_TLS_DIR/postgres/server.csr" \
+            -CA "$ELEPAY_TLS_DIR/ca.crt" -CAkey "$ELEPAY_TLS_DIR/ca.key" -CAcreateserial \
+            -extfile "$ELEPAY_TLS_DIR/postgres/server.ext" -out "$ELEPAY_TLS_DIR/postgres/server.crt"
+          # Keep only the certificate files and the private key PostgreSQL needs in the mounted directory.
+          rm -f "$ELEPAY_TLS_DIR/ca.key" "$ELEPAY_TLS_DIR/ca.srl" \
+            "$ELEPAY_TLS_DIR/postgres/server.csr" "$ELEPAY_TLS_DIR/postgres/server.ext"
+          chmod 644 "$ELEPAY_TLS_DIR/ca.crt" "$ELEPAY_TLS_DIR/postgres/server.crt"
+          chmod 600 "$ELEPAY_TLS_DIR/postgres/server.key"
+          sudo chown 999:999 "$ELEPAY_TLS_DIR/postgres/server.key"
+
           compose=(docker compose --project-name "elepay-prod-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f deploy/docker-compose.prod.yml)
           cleanup() {
             "${compose[@]}" logs --no-color postgres elepay-migrate
             "${compose[@]}" down --volumes
+            sudo rm -f "$ELEPAY_TLS_DIR/postgres/server.key"
+            rm -rf "$ELEPAY_TLS_DIR"
           }
           trap cleanup EXIT
           # Start only Postgres and the one-shot migration; no app, credentials, or external payment rails.
