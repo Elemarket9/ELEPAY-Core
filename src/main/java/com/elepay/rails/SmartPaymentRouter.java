@@ -134,17 +134,16 @@ public class SmartPaymentRouter {
     public List<RouteConfig> loadConfigs(String channel, String network) {
         try {
             var list = db.sql("""
-                    SELECT id, channel, network, primary_rail, secondary_rail, cost_bps, cost_fixed, priority, enabled
-                    FROM rail_route_config
-                    WHERE enabled = true AND channel = :ch AND network = :net
-                    ORDER BY priority ASC""")
+                    SELECT channel, network, main_rail, backup_rail, cost_bps, cost_fixed, enabled
+                    FROM payment_route
+                    WHERE enabled AND channel = :ch AND network = :net""")
                     .param("ch", channel)
-                    .param("net", network)
+                    .param("net", PaymentRoutes.networkKey(channel, network))
                     .query(this::mapConfig)
                     .list();
             if (list != null && !list.isEmpty() && list.get(0) != null) return list;
         } catch (Exception e) {
-            log.warn("Could not query rail_route_config: {}", e.getMessage());
+            log.warn("Could not query payment_route: {}", e.getMessage());
         }
         return defaultConfigsFor(channel, network);
     }
@@ -166,14 +165,14 @@ public class SmartPaymentRouter {
 
     private RouteConfig mapConfig(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
         return new RouteConfig(
-                rs.getObject("id", UUID.class),
+                UUID.randomUUID(),
                 rs.getString("channel"),
                 rs.getString("network"),
-                rs.getString("primary_rail"),
-                rs.getString("secondary_rail"),
+                rs.getString("main_rail"),
+                rs.getString("backup_rail"),
                 rs.getInt("cost_bps"),
                 rs.getLong("cost_fixed"),
-                rs.getInt("priority"),
+                1,
                 rs.getBoolean("enabled")
         );
     }

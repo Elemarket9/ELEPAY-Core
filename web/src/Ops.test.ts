@@ -64,6 +64,7 @@ const MAKER_CHECKER_ACTION_TYPES = [
   "OPERATING_ACCOUNT_REGISTER",
   "KYC_TIER_CHANGE",
   "PLATFORM_SETTING_CHANGE",
+  "PAYMENT_ROUTE_CHANGE",
 ] as const;
 
 describe("Ops.tsx permissions and labels", () => {
@@ -108,6 +109,7 @@ describe("Ops.tsx permissions and labels", () => {
         "Reconciliation",
         "Exceptions",
         "System Health",
+        "Payment Routes",
         "Settings",
         "Security",
       ]);
@@ -127,13 +129,14 @@ describe("Ops.tsx permissions and labels", () => {
         "Disputes",
         "Exceptions",
         "System Health",
+        "Payment Routes",
         "Settings",
       ]);
       expect(tabs).not.toContain("Custodian Trust");
       expect(tabs).not.toContain("Reconciliation");
     });
 
-    it("grants all 13 tabs to ops_admin and ops", () => {
+    it("grants all 14 tabs to ops_admin and ops", () => {
       const expectedAll = [
         "Overview",
         "Merchant Controls",
@@ -146,6 +149,7 @@ describe("Ops.tsx permissions and labels", () => {
         "Reconciliation",
         "Exceptions",
         "System Health",
+        "Payment Routes",
         "Settings",
         "Security",
       ];

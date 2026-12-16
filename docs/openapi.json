@@ -1195,6 +1195,17 @@
         "required" : [ "confirmationId" ],
         "type" : "object"
       },
+      "Connection" : {
+        "properties" : {
+          "healthy" : {
+            "type" : "boolean"
+          },
+          "name" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "ConvertRequest" : {
         "properties" : {
           "dueDate" : {
@@ -5912,6 +5923,28 @@
         },
         "type" : "object"
       },
+      "PendingRoute" : {
+        "properties" : {
+          "change" : {
+            "additionalProperties" : { },
+            "type" : "object"
+          },
+          "proposalId" : {
+            "type" : "string"
+          },
+          "proposedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "proposedBy" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "PepDecision" : {
         "properties" : {
           "decision" : {
@@ -7895,6 +7928,90 @@
         },
         "type" : "object"
       },
+      "Route" : {
+        "properties" : {
+          "backupRail" : {
+            "type" : "string"
+          },
+          "channel" : {
+            "type" : "string"
+          },
+          "costBps" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "costFixed" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "mainRail" : {
+            "type" : "string"
+          },
+          "network" : {
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "updatedBy" : {
+            "type" : "string"
+          },
+          "version" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "RouteChangeRequest" : {
+        "properties" : {
+          "backupRail" : {
+            "maxLength" : 64,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "channel" : {
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "costBps" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "costFixed" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "expectedVersion" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "mainRail" : {
+            "maxLength" : 64,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "network" : {
+            "maxLength" : 32,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "reason" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "channel", "costBps", "costFixed", "enabled", "expectedVersion", "mainRail", "reason" ],
+        "type" : "object"
+      },
       "RouteRequest" : {
         "properties" : {
           "autoReady" : {
@@ -7907,6 +8024,35 @@
           "variantId" : {
             "format" : "uuid",
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "RoutesView" : {
+        "properties" : {
+          "connections" : {
+            "items" : {
+              "$ref" : "#/components/schemas/Connection"
+            },
+            "type" : "array"
+          },
+          "momoNetworks" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
+          },
+          "pending" : {
+            "items" : {
+              "$ref" : "#/components/schemas/PendingRoute"
+            },
+            "type" : "array"
+          },
+          "routes" : {
+            "items" : {
+              "$ref" : "#/components/schemas/Route"
+            },
+            "type" : "array"
           }
         },
         "type" : "object"
@@ -16599,52 +16745,6 @@
         "tags" : [ "compliance-operations" ]
       }
     },
-    "/v1/ops/compliance/rail-transactions" : {
-      "get" : {
-        "operationId" : "railTransactions",
-        "parameters" : [ {
-          "in" : "query",
-          "name" : "rail",
-          "required" : true,
-          "schema" : { "type" : "string" }
-        }, {
-          "in" : "query",
-          "name" : "days",
-          "required" : false,
-          "schema" : {
-            "default" : 30,
-            "format" : "int32",
-            "type" : "integer"
-          }
-        }, {
-          "in" : "query",
-          "name" : "limit",
-          "required" : false,
-          "schema" : {
-            "default" : 500,
-            "format" : "int32",
-            "type" : "integer"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "items" : {
-                    "additionalProperties" : { },
-                    "type" : "object"
-                  },
-                  "type" : "array"
-                }
-              }
-            },
-            "description" : "OK"
-          }
-        },
-        "tags" : [ "operations" ]
-      }
-    },
     "/v1/ops/compliance/pep/pending" : {
       "get" : {
         "operationId" : "pendingPep",
@@ -16701,6 +16801,54 @@
           }
         },
         "tags" : [ "compliance-operations" ]
+      }
+    },
+    "/v1/ops/compliance/rail-transactions" : {
+      "get" : {
+        "operationId" : "railTransactions",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "rail",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "days",
+          "required" : false,
+          "schema" : {
+            "default" : 30,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        }, {
+          "in" : "query",
+          "name" : "limit",
+          "required" : false,
+          "schema" : {
+            "default" : 500,
+            "format" : "int32",
+            "type" : "integer"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "additionalProperties" : { },
+                    "type" : "object"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "operations" ]
       }
     },
     "/v1/ops/custodian/config" : {
@@ -18146,6 +18294,89 @@
           }
         },
         "tags" : [ "operations" ]
+      }
+    },
+    "/v1/ops/payment-routes" : {
+      "get" : {
+        "operationId" : "paymentRoutes",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RoutesView"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "payment-route-controller" ]
+      }
+    },
+    "/v1/ops/payment-routes/changes" : {
+      "post" : {
+        "operationId" : "proposeRouteChange",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RouteChangeRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "payment-route-controller" ]
+      }
+    },
+    "/v1/ops/payment-routes/{channel}/{network}/history" : {
+      "get" : {
+        "operationId" : "paymentRouteHistory",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "channel",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "network",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/HistoryEntry"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "payment-route-controller" ]
       }
     },
     "/v1/ops/payouts/automatic/run" : {

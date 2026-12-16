@@ -180,6 +180,11 @@ public class CardAcquiringRail implements PaymentRail {
     }
 
     @Override
+    public boolean reportsOwnHealth() {
+        return true;
+    }
+
+    @Override
     public String name() {
         return "card";
     }

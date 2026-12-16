@@ -68,6 +68,23 @@ public class RailTransactions {
         if (maxUnknownChecks > 0) this.maxUnknownChecks = maxUnknownChecks;
     }
 
+    private NetworkHealthDetector health;
+
+    @Autowired(required = false)
+    void setHealth(NetworkHealthDetector health) {
+        this.health = health;
+    }
+
+    /**
+     * The off switch follows the kind of payment, not the name of the connection: a route may carry mobile money or
+     * cards over a connection with any name, and switching that kind off must stop it all the same.
+     */
+    private boolean switchedOn(String direction, String channel, String rail) {
+        if (killSwitch == null) return true;
+        String kind = channel == null ? "" : channel.toLowerCase(Locale.ROOT);
+        return killSwitch.isRailAllowed(direction, PaymentRoutes.CHANNELS.contains(kind) ? kind : rail);
+    }
+
     @Autowired(required = false)
     void setJobLock(com.elepay.common.ScheduledJobLock jobLock) {
         this.jobLock = jobLock;
@@ -124,7 +141,7 @@ public class RailTransactions {
     public boolean available(String direction, String channel, String network) {
         try {
             String rail = rails.select(direction, channel, network);
-            return killSwitch == null || killSwitch.isRailAllowed(direction, rail);
+            return switchedOn(direction, channel, rail);
         }
         catch (ApiException unavailable) { return false; }
     }
@@ -148,7 +165,7 @@ public class RailTransactions {
     public RailTx create(String rail, String direction, String purpose, UUID purposeId, long amount,
                              Request request) {
         if (!"refund".equals(direction)) rail = rails.select(direction, request.channel(), request.network());
-        if (killSwitch != null && !killSwitch.isRailAllowed(direction, rail)) {
+        if (!switchedOn(direction, request.channel(), rail)) {
             // Switched off from the admin dashboard: refuse before anything is recorded or reserved.
             throw ApiException.unprocessable("rail_switched_off",
                     "This payment method is temporarily switched off. Please try another method or try again later.");
@@ -258,6 +275,7 @@ public class RailTransactions {
         }
         PaymentRail rail = rails.get(t.rail());
         Request r = json.readValue(t.request(), Request.class);
+        long startedAt = System.nanoTime();
         try {
             Result res = switch (t.direction()) {
                 case "charge" -> rail.charge(new PaymentRail.Charge(t.reference(), t.amount(), t.currency(),
@@ -269,10 +287,20 @@ public class RailTransactions {
                         r.originalRailReference(), t.amount(), t.currency(), r.msisdn(), r.network()));
                 default -> throw new IllegalStateException(t.direction());
             };
+            recordHealth(rail, res.status() != Status.UNAVAILABLE && res.status() != Status.UNKNOWN,
+                    res.status() == Status.UNKNOWN, startedAt);
             return new SendOutcome(res, false);
         } catch (RuntimeException e) {
             log.warn("Rail {} call for {} failed: {}", t.rail(), t.reference(), e.toString());
+            recordHealth(rail, false, false, startedAt);
             return new SendOutcome(Result.unknown(e.getClass().getSimpleName()), false);
+        }
+    }
+
+    /** Feeds the backup decision for later payments. A declined customer is an answer, so it counts as healthy. */
+    private void recordHealth(PaymentRail rail, boolean answered, boolean timeout, long startedAt) {
+        if (health != null && !rail.reportsOwnHealth()) {
+            health.record(rail.name(), answered, timeout, (System.nanoTime() - startedAt) / 1_000_000);
         }
     }
 
@@ -623,7 +651,7 @@ public class RailTransactions {
                             // A charge that was never sent is abandoned rather than sent late.
                             apply(id, safeQuery(rails.get(t.rail()), t), "recovery");
                         } else {
-                            if (killSwitch != null && !killSwitch.isRailAllowed(t.direction(), t.rail())) {
+                            if (!switchedOn(t.direction(), t.channel(), t.rail())) {
                                 log.warn("Skipping recovery resubmission of {} {}: rail switched off",
                                         t.direction(), t.reference());
                                 deferRecovery(id); // stays 'created'; resent once the switch is back on
