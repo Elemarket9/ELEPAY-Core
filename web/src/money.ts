@@ -19,9 +19,10 @@ export function formatMoney(minor: number, currency = config.defaultCurrency): s
 
 /** Parses a user-entered currency amount ("12", "12.5", "12.50") into minor units, or null if invalid. */
 export function parseMoney(input: string): number | null {
-  const trimmed = input.trim().replace(/,/g, "");
-  if (!/^\d{1,9}(\.\d{1,2})?$/.test(trimmed)) return null;
-  const [whole, frac = ""] = trimmed.split(".");
+  const trimmed = input.trim();
+  // Validate grouping before removing commas so "12,50" cannot turn into "1250".
+  if (!/^(?:\d{1,9}|\d{1,3}(?:,\d{3}){1,2})(?:\.\d{1,2})?$/.test(trimmed)) return null;
+  const [whole, frac = ""] = trimmed.replace(/,/g, "").split(".");
   return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
 }
 
