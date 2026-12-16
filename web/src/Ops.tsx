@@ -28,6 +28,7 @@ import {
   IconSliders,
   IconUserCheck,
   IconUsers,
+  IconCheckCircle,
   IconX,
 } from "./ui/Icons";
 
@@ -1980,6 +1981,38 @@ interface MerchantSearchRow {
   fee_bps: number;
   frozen: boolean;
   freeze_reason: string | null;
+  kind?: string;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  review_note?: string | null;
+  managed_by_marketplace?: string | null;
+}
+
+export interface ScreeningFlag { kind: string; status: string; detail: string | null; created_at: string }
+
+const SCREENING_LABELS: Record<string, string> = {
+  pep_case: "PEP case needs senior compliance review",
+  pep_match: "PEP match raised at onboarding",
+  pep_screening_failed: "Onboarding screening could not complete",
+};
+
+/** How a merchant came to be approved, in words an operator understands. */
+export function describeOnboarding(m: Pick<MerchantSearchRow, "status" | "reviewed_by" | "reviewed_at" | "managed_by_marketplace">): string {
+  const when = m.reviewed_at ? ` on ${new Date(m.reviewed_at).toLocaleDateString()}` : "";
+  if (m.reviewed_by?.startsWith("partner-attestation:")) {
+    return `Auto-onboarded by marketplace ${m.managed_by_marketplace ?? m.reviewed_by.slice("partner-attestation:".length)}${when}`;
+  }
+  if (m.reviewed_by) return `Reviewed by ${m.reviewed_by}${when}`;
+  if (m.status === "pending_review") {
+    return m.managed_by_marketplace
+      ? `Waiting for ${m.managed_by_marketplace} to attest, or for ops review`
+      : "Waiting for ops review";
+  }
+  return "Not reviewed";
+}
+
+export function screeningLabel(flag: ScreeningFlag): string {
+  return SCREENING_LABELS[flag.kind] ?? flag.kind.replace(/_/g, " ");
 }
 
 interface MerchantControlsData {
@@ -1987,6 +2020,7 @@ interface MerchantControlsData {
   balances: { bucket: string; currency: string; balance: number }[];
   apiKeys: { id: string; key_prefix: string; key_type: string; status: string; label: string | null; created_at: string }[];
   terminals: { id: string; serial_number: string; model: string; status: string }[];
+  screening?: ScreeningFlag[];
 }
 
 function MerchantControls({ perms, canSeeMoney = false, isOpsAdmin = false, isMainAdmin = false }: { perms: OpsPermissions | null; canSeeMoney?: boolean; isOpsAdmin?: boolean; isMainAdmin?: boolean }) {
@@ -2029,6 +2063,34 @@ function MerchantControls({ perms, canSeeMoney = false, isOpsAdmin = false, isMa
       setMsg(formatDualControlOutcome(res, frozen ? "Merchant payouts frozen." : "Merchant payouts unfrozen."));
       detail.reload();
       list.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeStatus(id: string, decision: "approve" | "suspend", flags: ScreeningFlag[]) {
+    const warning = decision === "approve" && flags.length
+      ? ` It has ${flags.length} open screening flag(s); compliance should clear them first.`
+      : "";
+    const rawReason = await askPrompt(decision === "approve"
+      ? `Reason for reinstating this merchant.${warning} A second approver must confirm.`
+      : "Reason for suspending this merchant. A second approver must confirm.");
+    if (rawReason === null) return;
+    const note = rawReason.trim();
+    if (!note) {
+      setError("A non-empty reason is required.");
+      return;
+    }
+    setBusy(true);
+    setMsg(null);
+    setError(null);
+    try {
+      const res = await api<Record<string, unknown>>(`/v1/ops/merchants/${id}/review`, { body: { decision, note } });
+      setMsg(formatDualControlOutcome(res, decision === "approve" ? "Merchant reinstated." : "Merchant suspended."));
+      openMerchant(id);
+      search(query);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -2141,6 +2203,49 @@ function MerchantControls({ perms, canSeeMoney = false, isOpsAdmin = false, isMa
                 <IconX size={16} />
               </button>
             </div>
+          </div>
+
+          <div className="panel" style={{ margin: "1rem 0 0" }}>
+            <div className="flex-between" style={{ flexWrap: "wrap", gap: "0.5rem" }}>
+              <div>
+                <h3 style={{ margin: 0 }}>Onboarding &amp; screening</h3>
+                <p className="small muted" style={{ margin: "0.2rem 0 0" }}>
+                  {describeOnboarding(selected.merchant)}
+                  {selected.merchant.review_note ? ` · Note: ${selected.merchant.review_note}` : ""}
+                </p>
+              </div>
+              {(perms?.canOnboardMerchants ?? false) && (
+                <div className="flex-row" style={{ gap: "0.4rem" }}>
+                  {selected.merchant.status === "suspended" && (
+                    <button type="button" className="small" disabled={busy}
+                      onClick={() => void changeStatus(selected.merchant.id, "approve", selected.screening ?? [])}>
+                      Reinstate
+                    </button>
+                  )}
+                  {selected.merchant.status === "active" && (
+                    <button type="button" className="small btn-danger" disabled={busy}
+                      onClick={() => void changeStatus(selected.merchant.id, "suspend", selected.screening ?? [])}>
+                      Suspend
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {!selected.screening ? (
+              <p className="small muted" style={{ margin: "0.5rem 0 0" }}>Screening results are shown to onboarding and risk staff only.</p>
+            ) : selected.screening.length === 0 ? (
+              <p className="small" style={{ margin: "0.5rem 0 0" }}><IconCheckCircle size={14} /> No open screening flags.</p>
+            ) : (
+              <ul className="small" style={{ margin: "0.5rem 0 0" }}>
+                {selected.screening.map((f, i) => (
+                  <li key={`${f.kind}-${i}`} role="alert">
+                    <IconAlertTriangle size={14} /> {screeningLabel(f)}
+                    {f.kind === "pep_case" && f.detail ? ` (match ${Math.round(Number(f.detail) * 100)}%)` : ""}
+                    {" · "}{new Date(f.created_at).toLocaleString()}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           {canSeeMoney && <PaymentStops query={`merchantId=${selected.merchant.id}`} />}

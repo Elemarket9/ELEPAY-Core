@@ -128,6 +128,18 @@ class PlatformApiIT extends PostgresTestBase {
         UUID autoId = UUID.fromString(enrolled.get("merchantId").asString());
         assertThat(db.sql("SELECT status FROM merchant WHERE id=:id").param("id", autoId).query(String.class).single())
                 .isEqualTo("suspended");
+        // Ops sees why: who onboarded it, the suspension note and the open screening flags.
+        var controls = api.call("GET", "/v1/ops/merchants/" + autoId + "/controls", ops, null, null).body();
+        assertThat(controls.get("merchant").get("reviewed_by").asString()).startsWith("partner-attestation:");
+        assertThat(controls.get("merchant").get("managed_by_marketplace").asString()).startsWith("Sample Marketplace");
+        assertThat(controls.get("merchant").get("review_note").asString()).contains("pep_match");
+        assertThat(controls.get("screening").size()).isGreaterThan(0);
+        // Support can open the merchant but not learn who was flagged as politically exposed.
+        var supportView = api.call("GET", "/v1/ops/merchants/" + autoId + "/controls",
+                api.token("support-" + UUID.randomUUID(), "support_agent"), null, null).body();
+        assertThat(supportView.get("merchant").get("status").asString()).isEqualTo("suspended");
+        assertThat(supportView.has("screening")).isFalse();
+        assertThat(supportView.toString()).doesNotContain("pep_");
 
         // A flagged seller left pending cannot be activated by a later attestation.
         var pending = withKey("POST", path, credential, null,
