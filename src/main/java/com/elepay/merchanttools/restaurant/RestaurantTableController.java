@@ -2,6 +2,7 @@ package com.elepay.merchanttools.restaurant;
 
 import com.elepay.merchanttools.MerchantToolAccess;
 import java.util.UUID;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -32,7 +33,7 @@ public class RestaurantTableController {
         return guests.newLink(merchantId, tableId, com.elepay.identity.Actor.current().subject());
     }
 
-    @org.springframework.web.bind.annotation.DeleteMapping("/{tableId}/guest-link")
+    @DeleteMapping("/{tableId}/guest-link")
     public void removeGuestLink(@PathVariable UUID tableId) {
         access.manage(TABLE, tableId);
         guests.removeLink(tableId);
