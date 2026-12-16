@@ -55,9 +55,19 @@ class PerimeterControlBypassIT extends AttackSupport {
         assertThat(spoof.body().get("code").asString()).isEqualTo("ip_not_allowlisted");
     }
 
+    /** Other tests share this app and need the wallet, so D2's switch is put back. */
+    @org.junit.jupiter.api.AfterEach
+    void restoreWallet() {
+        if (walletWasOn) killSwitchService.setModuleEnabled("consumer-wallet", true, "test finished", "attack-test");
+        walletWasOn = false;
+    }
+
+    private boolean walletWasOn;
+
     @Test
     @DisplayName("D2: kill-switch path evasion — trailing slash, mixed case, extra slashes and percent-encoding cannot reach a frozen module")
     void killSwitchPathVariationsStayBlocked() throws Exception {
+        walletWasOn = killSwitchService.isConsumerWalletEnabled();
         killSwitchService.setModuleEnabled("consumer-wallet", false, "Stage 1 OFF", "attack-test");
 
         // Canonical path is blocked server-side with 404 FEATURE_NOT_ENABLED.
