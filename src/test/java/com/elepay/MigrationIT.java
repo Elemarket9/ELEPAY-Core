@@ -65,6 +65,24 @@ class MigrationIT {
     }
 
     @Test
+    void localOperationsUpgradeAcceptsOnlyKnownHistory() throws Exception {
+        String url = createDatabase("migration_local_ops");
+        var migrations = flyway(url, null);
+        migrations.migrate();
+        String upgrade = java.nio.file.Files.readString(java.nio.file.Path.of("scripts/upgrade-local-operations-v52.sql"));
+        try (Connection c = DriverManager.getConnection(url, PostgresTestBase.DATABASE.username(),
+                PostgresTestBase.DATABASE.password()); Statement s = c.createStatement()) {
+            s.execute("UPDATE flyway_schema_history SET checksum = 0 WHERE version = '52'");
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> s.execute(upgrade))
+                    .isInstanceOf(java.sql.SQLException.class).hasMessageContaining("Unexpected V52 checksum");
+            s.execute("UPDATE flyway_schema_history SET checksum = -2082364507, description = 'previous' WHERE version = '52'");
+            s.execute(upgrade);
+            s.execute(upgrade);
+        }
+        migrations.validate();
+    }
+
+    @Test
     void upgradeFromSandboxSchemaPreservesExistingData() throws Exception {
         String url = createDatabase("migration_upgrade");
         flyway(url, "3").migrate();

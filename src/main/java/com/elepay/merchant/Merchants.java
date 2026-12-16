@@ -1,5 +1,6 @@
 package com.elepay.merchant;
 
+import com.elepay.common.MomoNetworks;
 import static com.elepay.merchant.MerchantAccess.Permission.*;
 
 import com.elepay.common.ApiException;
@@ -23,8 +24,14 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/v1")
 class Merchants {
+    private Set<String> momoNetworks = MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(MomoNetworks.PAYOUT)
+    void setMomoNetworks(String csv) {
+        momoNetworks = MomoNetworks.parse(csv);
+    }
+
     private static final List<String> BUCKETS = List.of("pending", "available", "reserved");
-    private static final Set<String> MOMO = Set.of("mtn", "telecel", "airteltigo");
 
     private final org.springframework.context.ApplicationEventPublisher events;
     private final JdbcClient db;
@@ -435,7 +442,7 @@ class Merchants {
     Destination registerDestination(UUID id, DestinationRequest request, String subject) {
         String account = request.accountNumber();
         if (request.type().equals("momo")) {
-            if (!MOMO.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+            if (request.network() == null || !momoNetworks.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose a network from " + String.join(", ", momoNetworks));
             account = References.msisdn(account);
         } else if (!account.matches("[0-9]{6,34}")) {
             throw ApiException.badRequest("invalid_account", "Enter the full bank account number");

@@ -9,7 +9,6 @@ import com.elepay.common.OpsQueue;
 import com.elepay.common.References;
 import com.elepay.ledger.Ledger;
 import com.elepay.ledger.Ledger.Leg;
-import com.elepay.operations.EmtechCapture;
 import com.elepay.outbox.Outbox;
 import com.elepay.rails.RailEvents;
 import com.elepay.rails.RailTransactions;
@@ -37,7 +36,6 @@ class CheckoutCompletionService {
     private final OpsQueue ops;
     private final CustomerDirectory customers;
     private final CheckoutConfigService config;
-    private final EmtechCapture regulatory;
     private final CheckoutStore store;
     private ApplicationEventPublisher events;
     private com.elepay.wallet.TransferLimits transferLimits;
@@ -60,7 +58,7 @@ class CheckoutCompletionService {
 
     CheckoutCompletionService(JdbcClient db, Ledger ledger, RailTransactions rails, Outbox outbox,
                               Audit audit, OpsQueue ops, CustomerDirectory customers, CheckoutConfigService config,
-                              EmtechCapture regulatory, CheckoutStore store) {
+                              CheckoutStore store) {
         this.db = db;
         this.ledger = ledger;
         this.rails = rails;
@@ -69,7 +67,6 @@ class CheckoutCompletionService {
         this.ops = ops;
         this.customers = customers;
         this.config = config;
-        this.regulatory = regulatory;
         this.store = store;
     }
 
@@ -282,7 +279,6 @@ class CheckoutCompletionService {
                 "allocations", c.allocations().stream().map(a -> Map.of("line", a.line(),
                         "merchantId", a.merchantId().toString(), "amount", a.amount())).toList()), CheckoutStore.recipients(c));
         audit.record("system", "checkout.paid", "checkout:" + c.reference(), Map.of("method", method, "total", total));
-        regulatory.paidCheckout(c.id());
         if (events != null) {
             String channel = db.sql("SELECT channel FROM checkout WHERE id = :id")
                     .param("id", c.id()).query(String.class).optional().orElse(null);
@@ -331,6 +327,5 @@ class CheckoutCompletionService {
         db.sql("UPDATE payment_attempt SET status = 'failed' WHERE id = :id").param("id", event.purposeId()).update();
         db.sql("UPDATE checkout SET status = 'open', payment_method = NULL WHERE id = :id AND status = 'processing'")
                 .param("id", checkoutId).update();
-        regulatory.failedCheckout(checkoutId, event.reason());
     }
 }

@@ -18,11 +18,43 @@ public class WalletSettings implements SettingDefinitions {
                     + "0 = none.", 0, 0, 100_000_000_000L);
     public static final SettingDefinition MAX_PER_MINUTE = SettingDefinition.whole("wallet.limits.transfers_per_minute",
             AREA, "Transfers per minute", "Most transfers one wallet may send per minute; 0 = none.", "count", 0, 0, 10_000);
+    static final long TOPUP_CEILING = 100_000_000L;
     public static final SettingDefinition MAX_TOPUP = SettingDefinition.amount("wallet.topup.max", AREA,
-            "Largest top-up", "Largest single mobile-money top-up into a wallet.", 100_000_000, 1, 100_000_000_000L);
+            "Largest top-up", "Largest single mobile-money top-up into a wallet.", TOPUP_CEILING, 1, TOPUP_CEILING);
+
+    private record Caps(int tier, SettingDefinition balance, SettingDefinition daily, SettingDefinition monthly) {
+        Caps(TransferLimits.TierLimit limit) {
+            this(limit.tier(), cap(limit.tier(), "balance", limit.maxBalance()),
+                    cap(limit.tier(), "daily", limit.dailyLimit()), cap(limit.tier(), "monthly", limit.monthlyLimit()));
+        }
+
+        TransferLimits.TierLimit resolve(com.elepay.common.SettingValues values) {
+            return new TransferLimits.TierLimit(tier, values.getLong(balance), values.getLong(daily), values.getLong(monthly));
+        }
+    }
+
+    private static SettingDefinition cap(int tier, String name, long ceiling) {
+        return SettingDefinition.amount("wallet.kyc." + tier + "." + name, AREA,
+                "Tier " + tier + " " + name + " limit", "Maximum in pesewas for this wallet tier. "
+                + "The approved value cannot exceed the original tier ceiling.", ceiling, 1, ceiling);
+    }
+
+    private static final List<Caps> TIERS = List.of(new Caps(TransferLimits.TierLimit.TIER_1),
+            new Caps(TransferLimits.TierLimit.TIER_2), new Caps(TransferLimits.TierLimit.TIER_3));
+
+    static List<TransferLimits.TierLimit> tiers(com.elepay.common.SettingValues values) {
+        return TIERS.stream().map(caps -> caps.resolve(values)).toList();
+    }
+
+    static TransferLimits.TierLimit tier(int number, com.elepay.common.SettingValues values) {
+        return TIERS.stream().filter(caps -> caps.tier() == number).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown KYC tier " + number)).resolve(values);
+    }
 
     @Override
     public List<SettingDefinition> settings() {
-        return List.of(MAX_TRANSFER, MAX_DAILY, MAX_PER_MINUTE, MAX_TOPUP);
+        var definitions = new java.util.ArrayList<>(List.of(MAX_TRANSFER, MAX_DAILY, MAX_PER_MINUTE, MAX_TOPUP));
+        for (var caps : TIERS) definitions.addAll(List.of(caps.balance(), caps.daily(), caps.monthly()));
+        return List.copyOf(definitions);
     }
 }

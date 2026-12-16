@@ -24,7 +24,7 @@ import {
 } from "./ui/Icons";
 
 interface Item { id: string; kind: string; severity: string; subject: string; details: string; createdAt: string }
-interface MerchantView { id: string; legalName: string; tradingName: string; kind: string; status: string }
+interface MerchantView { feeBps?: number; id: string; legalName: string; tradingName: string; kind: string; status: string }
 interface Integrity { accountsWithDrift: number; netByCurrency: Record<string, number>; unbalancedTransactions: number }
 
 export interface OpsPermissions {
@@ -312,8 +312,6 @@ interface RailHealth {
   averageLatencyMs: number;
 }
 
-const MONITORED_RAILS = ["mtn", "telecel", "airteltigo", "ghqr", "card"] as const;
-
 function SystemHealth() {
   const [rails, setRails] = useState<RailHealth[]>([]);
   const [loading, setLoading] = useState(true);
@@ -323,22 +321,10 @@ function SystemHealth() {
     setLoading(true);
     setError(null);
     try {
-      const settled = await Promise.allSettled(
-        MONITORED_RAILS.map((r) => api<RailHealth>(`/v1/ops/rails/health/${r}`)),
-      );
-      const okRails: RailHealth[] = [];
-      const failedRails: string[] = [];
-      settled.forEach((res, idx) => {
-        if (res.status === "fulfilled") {
-          okRails.push(res.value);
-        } else {
-          failedRails.push(`${MONITORED_RAILS[idx].toUpperCase()}: ${res.reason instanceof Error ? res.reason.message : String(res.reason)}`);
-        }
-      });
-      setRails(okRails);
-      if (failedRails.length > 0) {
-        setError(`Rail telemetry errors — ${failedRails.join(" · ")}`);
-      }
+      setRails(await api<RailHealth[]>("/v1/ops/rails/health"));
+    } catch (err) {
+      setRails([]);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
@@ -360,6 +346,7 @@ function SystemHealth() {
         </button>
       </div>
       {error && <p className="notice error" role="alert">{error}</p>}
+      {!loading && !error && rails.length === 0 && <p>No payment rails registered or recorded.</p>}
       <div className="table-wrap" style={{ margin: 0 }}>
         <table className="grid">
           <thead>
@@ -675,7 +662,7 @@ function Onboarding() {
   async function review(m: MerchantView, decision: "approve" | "reject") {
     let feeBps: number | undefined;
     if (decision === "approve") {
-      const rawFee = await askPrompt("Agreed fee in basis points (100 = 1%)", "100");
+      const rawFee = await askPrompt("Agreed fee in basis points (100 = 1%)", m.feeBps == null ? "" : String(m.feeBps));
       if (rawFee === null) return;
       const trimmed = rawFee.trim();
       if (!trimmed) {
@@ -748,12 +735,18 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** Proposes a wallet KYC tier change; a different operations administrator approves it in Maker-Checker. */
 function CustomerKyc() {
   const [customerId, setCustomerId] = useState("");
-  const [tier, setTier] = useState("2");
+  const [tier, setTier] = useState("");
+  const [tiers, setTiers] = useState<Array<{tier: number; maxBalance: number; dailyLimit: number; monthlyLimit: number}>>([]);
   const [evidence, setEvidence] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    void api<typeof tiers>("/v1/ops/customers/kyc-limits").then(setTiers)
+      .catch(() => setError("Unable to load KYC limits. Refresh before proposing a change."));
+  }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -788,9 +781,11 @@ function CustomerKyc() {
     <section className="panel">
       <h2>Change a wallet's KYC tier</h2>
       <p className="muted small">
-        Tier 1: GHS 1,000 balance and daily limit. Tier 2: GHS 10,000 balance, GHS 5,000 a day.
-        Tier 3: GHS 50,000 balance, GHS 20,000 a day. A different operations administrator must approve the change.
+        A different operations administrator must approve the change.
       </p>
+      {tiers.map(t => <p className="small" key={t.tier}>
+        Tier {t.tier} · Balance {formatMoney(t.maxBalance)} · Daily {formatMoney(t.dailyLimit)} · Monthly {formatMoney(t.monthlyLimit)}
+      </p>)}
       {error && <p className="notice error" role="alert">{error}</p>}
       {msg && <p className="notice ok">{msg}</p>}
       <form onSubmit={(e) => void submit(e)} className="stack">
@@ -798,10 +793,9 @@ function CustomerKyc() {
           <input value={customerId} onChange={(e) => setCustomerId(e.target.value)} placeholder="UUID" />
         </label>
         <label>New tier
-          <select value={tier} onChange={(e) => setTier(e.target.value)}>
-            <option value="1">Tier 1</option>
-            <option value="2">Tier 2</option>
-            <option value="3">Tier 3</option>
+          <select required value={tier} onChange={(e) => setTier(e.target.value)}>
+            <option value="">Select a tier</option>
+            {tiers.map(t => <option key={t.tier} value={t.tier}>Tier {t.tier}</option>)}
           </select>
         </label>
         <label>Evidence (e.g. Ghana Card number and how it was checked)
@@ -810,7 +804,7 @@ function CustomerKyc() {
         <label>Reason
           <input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
         </label>
-        <button type="submit" disabled={busy}>{busy ? "Submitting…" : "Propose tier change"}</button>
+        <button type="submit" disabled={busy || !tier}>{busy ? "Submitting…" : "Propose tier change"}</button>
       </form>
     </section>
   );

@@ -1,12 +1,12 @@
 package com.elepay.payout;
 
+import com.elepay.common.MomoNetworks;
 import com.elepay.common.ApiException;
 import com.elepay.common.Audit;
 import com.elepay.common.OpsQueue;
 import com.elepay.common.References;
 import com.elepay.ledger.Ledger;
 import com.elepay.ledger.Ledger.Leg;
-import com.elepay.operations.EmtechCapture;
 import com.elepay.outbox.Outbox;
 import com.elepay.rails.NameVerifications;
 import com.elepay.rails.PayoutMerchantResolver;
@@ -32,7 +32,13 @@ import tools.jackson.databind.ObjectMapper;
  */
 @Service
 public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyControlsReport {
-    private static final Set<String> MOMO = Set.of("mtn", "telecel", "airteltigo");
+    private Set<String> momoNetworks = MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(MomoNetworks.PAYOUT)
+    void setPayoutLimits(String csv) {
+        momoNetworks = MomoNetworks.parse(csv);
+    }
+
     public static final int MAX_BATCH = 500;
 
     private final JdbcClient db;
@@ -50,7 +56,6 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
     private com.elepay.merchant.MerchantAccess merchantAccess;
 
     private final org.springframework.context.ApplicationEventPublisher events;
-    private final EmtechCapture regulatory;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setSanctionsScreening(com.elepay.common.SanctionsScreener sanctionsScreening) {
@@ -92,28 +97,13 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
     public int maxBatch() {
         return Integer.parseInt(com.elepay.common.PlatformSettings.valueOf(settings, MAX_BATCH_SIZE));
     }
-    private Set<String> momoNetworks = MOMO;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setPayoutLimits(
-            @org.springframework.beans.factory.annotation.Value("${elepay.payouts.momo-networks:mtn,telecel,airteltigo}") String momoNetworksCsv
-    ) {
-        if (momoNetworksCsv != null && !momoNetworksCsv.isBlank()) {
-            Set<String> parsed = java.util.Arrays.stream(momoNetworksCsv.split(","))
-                    .map(s -> s.trim().toLowerCase(java.util.Locale.ROOT))
-                    .filter(s -> !s.isEmpty())
-                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
-            if (!parsed.isEmpty()) this.momoNetworks = parsed;
-        }
-    }
 
     Payouts(JdbcClient db, Ledger ledger, RailTransactions rails, NameVerifications verifications, Outbox outbox,
             Audit audit, OpsQueue ops, ObjectMapper json, org.springframework.context.ApplicationEventPublisher events,
-            EmtechCapture regulatory,
             @org.springframework.beans.factory.annotation.Autowired(required = false) com.elepay.identity.KillSwitchService killSwitchService,
             @org.springframework.beans.factory.annotation.Autowired(required = false) PayoutVelocityService velocityService) {
         this.events = events;
-        this.regulatory = regulatory;
         this.db = db;
         this.ledger = ledger;
         this.rails = rails;
@@ -167,7 +157,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         if (d.accountName() == null || d.accountName().isBlank()) throw ApiException.badRequest("invalid_destination", "Account name is required");
         return switch (d.type()) {
             case "momo" -> {
-                if (d.network() == null || !momoNetworks.contains(d.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+                if (d.network() == null || !momoNetworks.contains(d.network())) throw ApiException.badRequest("invalid_network", "Choose a network from " + String.join(", ", momoNetworks));
                 yield new Destination("momo", d.network(), References.msisdn(d.accountNumber()), d.accountName());
             }
             case "bank" -> {
@@ -429,7 +419,6 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         db.sql("UPDATE payout SET status = 'succeeded', completion_tx = :tx, completed_at = now() WHERE id = :id")
                 .param("tx", posted.transactionId()).param("id", p.id()).update();
         publish(p, "payout.succeeded", null);
-        regulatory.payout(p.id());
     }
 
     @EventListener
@@ -447,7 +436,6 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
             velocityService.releaseOutflow(p.amount(), p.createdAt());
         }
         publish(p, "payout.failed", event.reason());
-        regulatory.payout(p.id());
     }
 
     @EventListener
@@ -471,7 +459,6 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         ops.raise("payout_returned", "medium", "payout:" + p.reference(), Map.of("amount", p.amount(),
                 "reason", String.valueOf(event.reason()), "note", "Funds are back in the owner's available balance"));
         publish(p, "payout.returned", event.reason());
-        regulatory.payout(p.id());
     }
 
     private void publish(Locked p, String type, String reason) {

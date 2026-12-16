@@ -21,7 +21,7 @@ interface Line { merchant: string; kind: string; description: string | null; amo
 interface MethodTotal { method: string; fee: number; total: number }
 interface PublicCheckout {
   reference: string; collector: string; description: string | null; status: string; lines: Line[];
-  subtotal: number; methods: MethodTotal[]; expiresAt: string; paidAt: string | null;
+  subtotal: number; methods: MethodTotal[]; momoNetworks?: string[]; expiresAt: string; paidAt: string | null;
 }
 interface PaymentStatus {
   reference: string; status: string; method: string | null; fee: number; total: number;
@@ -29,7 +29,7 @@ interface PaymentStatus {
   qrPayload?: string | null;
 }
 
-const NETWORKS = [["mtn", "MTN MoMo"], ["telecel", "Telecel Cash"], ["airteltigo", "AT Money"]] as const;
+const networkLabels: Record<string, string> = { mtn: "MTN MoMo", telecel: "Telecel Cash", airteltigo: "AT Money" };
 
 export function resolveInitialMethod(methods: Pick<MethodTotal, "method">[], currentMethod?: string): string {
   if (currentMethod && methods.some((m) => m.method === currentMethod)) {
@@ -104,7 +104,7 @@ export function Checkout({ reference }: { reference: string }) {
   const [status, setStatus] = useState<PaymentStatus | null>(null);
   const [method, setMethod] = useState("");
   const [phone, setPhone] = useState("");
-  const [network, setNetwork] = useState("mtn");
+  const [network, setNetwork] = useState("");
   const [showQr, setShowQr] = useState(false);
   const [qrCodeUrl, setQrCodeUrl] = useState<string | null>(null);
   const [railQrPayload, setRailQrPayload] = useState<string | null>(null);
@@ -124,6 +124,8 @@ export function Checkout({ reference }: { reference: string }) {
         api<PaymentStatus>(`/v1/public/checkouts/${reference}/status`, { anonymous: true }),
       ]);
       setCheckout(c);
+      const networks = c.momoNetworks ?? [];
+      setNetwork(prev => networks.includes(prev) ? prev : networks[0] ?? "");
       setMethod((prev) => resolveInitialMethod(c.methods, prev));
       setStatus(s);
       if (s.qrPayload) setRailQrPayload(s.qrPayload);
@@ -178,6 +180,7 @@ export function Checkout({ reference }: { reference: string }) {
     setBusy(true);
     setError(null);
     try {
+      if (method === "momo" && !network) throw new Error("No mobile money network is available.");
       let key: string;
       try {
         key = localStorage.getItem(keyName) ?? newKey();
@@ -441,7 +444,7 @@ export function Checkout({ reference }: { reference: string }) {
                         <label style={{ marginBottom: "0.5rem" }}>
                           Mobile money network
                           <div className="network-pills">
-                            {NETWORKS.map(([v, n]) => (
+                            {(checkout.momoNetworks ?? []).map(v => (
                               <button
                                 key={v}
                                 type="button"
@@ -451,7 +454,7 @@ export function Checkout({ reference }: { reference: string }) {
                                   setNetwork(v);
                                 }}
                               >
-                                {n}
+                                {networkLabels[v] ?? v.toUpperCase()}
                               </button>
                             ))}
                           </div>

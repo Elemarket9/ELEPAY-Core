@@ -10,15 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Bank of Ghana (BoG) KYC Tier Limits and velocity enforcement (Algorithm 039).
- *
- * <ul>
- *   <li>Tier 1: Max balance 1,000 GHS (100,000 pesewas), Daily 1,000 GHS (100,000 pesewas), Monthly 10,000 GHS (1,000,000 pesewas).</li>
- *   <li>Tier 2: Max balance 10,000 GHS (1,000,000 pesewas), Daily 5,000 GHS (500,000 pesewas), Monthly 50,000 GHS (5,000,000 pesewas).</li>
- *   <li>Tier 3: Max balance 50,000 GHS (5,000,000 pesewas), Daily 20,000 GHS (2,000,000 pesewas), Monthly 200,000 GHS (20,000,000 pesewas).</li>
- * </ul>
- */
+/** Wallet velocity and tier limits. Approved settings can lower the tier ceilings. */
 @Component
 public class TransferLimits {
     public interface PersonalizedLimitProvider {
@@ -39,6 +31,18 @@ public class TransferLimits {
                 default -> throw new IllegalArgumentException("Unknown KYC tier: " + tier);
             };
         }
+    }
+
+    private com.elepay.common.SettingValues settings() {
+        return liveSettings == null ? com.elepay.common.SettingValues.DEFAULTS : liveSettings;
+    }
+
+    TierLimit effectiveTier(int tier) {
+        return WalletSettings.tier(tier, settings());
+    }
+
+    java.util.List<TierLimit> effectiveTiers() {
+        return WalletSettings.tiers(settings());
     }
 
     private final JdbcClient db;
@@ -130,7 +134,7 @@ public class TransferLimits {
             throw ApiException.conflict("wallet_unavailable", "The sending wallet is unavailable");
         }
 
-        TierLimit tierLimit = TierLimit.forTier(status.kycTier());
+        TierLimit tierLimit = effectiveTier(status.kycTier());
 
         Usage usage = db.sql("""
                 SELECT coalesce(sum(o.amount) FILTER (WHERE o.created_at >=
@@ -193,7 +197,7 @@ public class TransferLimits {
             throw ApiException.conflict("wallet_unavailable", "Recipient wallet is unavailable");
         }
 
-        TierLimit recLimit = TierLimit.forTier(rec.kycTier());
+        TierLimit recLimit = effectiveTier(rec.kycTier());
         long newBalance = Math.addExact(rec.balance(), amount);
         if (newBalance > recLimit.maxBalance()) {
             throw ApiException.conflict("recipient_balance_limit",
@@ -214,7 +218,7 @@ public class TransferLimits {
         if (status == null || !status.active()) {
             throw ApiException.conflict("wallet_unavailable", "The wallet is unavailable");
         }
-        TierLimit tier = TierLimit.forTier(status.kycTier());
+        TierLimit tier = effectiveTier(status.kycTier());
         if (amount > tier.maxBalance()) {
             throw ApiException.conflict("tier_balance_limit",
                     "Amount exceeds the maximum balance for KYC tier " + status.kycTier());

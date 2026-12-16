@@ -200,6 +200,10 @@ public class NetworkHealthDetector {
         return !rs.probing.get();
     }
 
+    java.util.Set<String> recordedRails() {
+        return java.util.Set.copyOf(railStates.keySet());
+    }
+
     /** Returns true if metrics/state have been recorded for this rail. */
     public boolean hasRecordedRail(String rail) {
         return rail != null && railStates.containsKey(rail);

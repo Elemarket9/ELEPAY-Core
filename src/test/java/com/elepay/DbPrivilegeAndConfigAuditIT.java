@@ -194,7 +194,6 @@ class DbPrivilegeAndConfigAuditIT extends PostgresTestBase {
         assertThat(prod.getProperty("elepay.environment")).isEqualTo("production");
         assertThat(prod.getProperty("elepay.rails.sandbox.enabled")).isEqualTo("false");
         assertThat(prod.getProperty("elepay.dormant-modules.enabled")).isEqualTo("false");
-        assertThat(prod.getProperty("elepay.emtech.enabled")).isEqualTo("false");
         assertThat(prod.getProperty("elepay.stage1.strict-kill-switch-enabled")).isEqualTo("true");
         assertThat(prod.getProperty("elepay.security.request-signing.require-v2")).isEqualTo("true");
         assertThat(prod.getProperty("elepay.rate-limits.shared-required")).isEqualTo("true");

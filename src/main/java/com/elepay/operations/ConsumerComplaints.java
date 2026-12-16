@@ -1,4 +1,4 @@
-package com.elepay.emtech;
+package com.elepay.operations;
 
 import java.time.OffsetDateTime;
 import java.util.Set;
@@ -9,8 +9,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Consumer complaints beyond checkout disputes: fraud, service error, downtime and misconduct.
- * Every status, including REOPENED and PENDING_RESOLUTION, is its own Emtech submission
- * and keeps the same complaint id.
  */
 @Service
 public class ConsumerComplaints {
@@ -20,11 +18,9 @@ public class ConsumerComplaints {
             "OPENED", "CLOSED", "REOPENED", "PENDING_RESOLUTION", "RESOLVED");
 
     private final JdbcClient db;
-    private final EmtechReporter reporter;
 
-    public ConsumerComplaints(JdbcClient db, EmtechReporter reporter) {
+    public ConsumerComplaints(JdbcClient db) {
         this.db = db;
-        this.reporter = reporter;
     }
 
     public record Complaint(UUID id, String userId, String type, String status, OffsetDateTime statusAt) {}
@@ -39,13 +35,13 @@ public class ConsumerComplaints {
     public Complaint transition(UUID id, String status, String resolution, String actor) {
         requireStatus(status);
         var current = db.sql("""
-                SELECT user_id, complaint_type, type_description, status FROM consumer_complaint WHERE id = :id FOR UPDATE""")
+                SELECT user_id, complaint_type, status FROM consumer_complaint WHERE id = :id FOR UPDATE""")
                 .param("id", id)
-                .query((rs, i) -> new String[]{rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)})
+                .query((rs, i) -> new String[]{rs.getString(1), rs.getString(2), rs.getString(3)})
                 .optional().orElseThrow(() -> com.elepay.common.ApiException.notFound("Complaint not found"));
-        if (!allowed(current[3], status)) {
+        if (!allowed(current[2], status)) {
             throw com.elepay.common.ApiException.conflict("invalid_transition",
-                    "Cannot move a complaint from " + current[3] + " to " + status);
+                    "Cannot move a complaint from " + current[2] + " to " + status);
         }
         OffsetDateTime when = OffsetDateTime.now();
         db.sql("""
@@ -54,14 +50,42 @@ public class ConsumerComplaints {
                     updated_at = now()
                 WHERE id = :id""")
                 .param("status", status).param("at", when).param("resolution", resolution).param("id", id).update();
-        reporter.complaint(new RegulatoryFacts.Complaint(current[0], id.toString(), current[1], current[2],
-                status, EmtechReporter.instant(when), resolution));
         return new Complaint(id, current[0], current[1], status, when);
     }
 
-    /** Checkout disputes are reported as DISPUTE complaints, one submission per status. */
     @Transactional
-    public void syncDispute(UUID disputeId, UUID customerId, String userId, String description, String status,
+    public void disputeOpened(UUID disputeId) {
+        dispute(disputeId, false);
+    }
+
+    @Transactional
+    public void disputeResolved(UUID disputeId) {
+        dispute(disputeId, true);
+    }
+
+    private void dispute(UUID disputeId, boolean resolved) {
+        var row = db.sql("""
+                SELECT d.id, d.checkout_id, d.reason, d.status, d.resolution_note, d.opened_by, d.created_at, d.resolved_at,
+                       c.customer_id
+                FROM dispute d JOIN checkout c ON c.id = d.checkout_id
+                WHERE d.id = :id""")
+                .param("id", disputeId)
+                .query((rs, i) -> new Object[]{
+                        rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getString(3), rs.getString(4),
+                        rs.getString(5), rs.getString(6), rs.getObject(7, OffsetDateTime.class),
+                        rs.getObject(8, OffsetDateTime.class), rs.getObject(9, UUID.class)})
+                .optional().orElse(null);
+        if (row == null) return;
+        UUID customerId = (UUID) row[8];
+        String userId = customerId != null ? customerId.toString() : String.valueOf(row[5]);
+        String status = resolved ? "RESOLVED" : "OPENED";
+        String resolution = resolved ? row[4] + " (" + row[3] + ")" : null;
+        syncDispute((UUID) row[0], customerId, userId, (String) row[2], status, resolution,
+                resolved ? (OffsetDateTime) row[7] : (OffsetDateTime) row[6], (String) row[5]);
+    }
+
+    /** Keep a single local complaint in sync with each checkout dispute. */
+    private void syncDispute(UUID disputeId, UUID customerId, String userId, String description, String status,
                             String resolution, OffsetDateTime when, String actor) {
         OffsetDateTime at = when == null ? OffsetDateTime.now() : when;
         var existing = db.sql("SELECT id FROM consumer_complaint WHERE dispute_id = :id")
@@ -75,8 +99,6 @@ public class ConsumerComplaints {
                 SET status = :status, status_at = :at, resolution_description = :resolution, updated_at = now()
                 WHERE id = :id""")
                 .param("status", status).param("at", at).param("resolution", resolution).param("id", existing.get()).update();
-        reporter.complaint(new RegulatoryFacts.Complaint(userId, existing.get().toString(), "DISPUTE", description,
-                status, EmtechReporter.instant(at), resolution));
     }
 
     private Complaint insert(UUID customerId, String userId, String type, String description, String status,
@@ -90,8 +112,6 @@ public class ConsumerComplaints {
                 .param("id", id).param("customer", customerId).param("user", userId).param("type", type)
                 .param("description", description).param("status", status).param("at", when)
                 .param("resolution", resolution).param("dispute", disputeId).param("by", openedBy).update();
-        reporter.complaint(new RegulatoryFacts.Complaint(userId, id.toString(), type, description, status,
-                EmtechReporter.instant(when), resolution));
         return new Complaint(id, userId, type, status, when);
     }
 

@@ -2,10 +2,6 @@ package com.elepay.merchanttools.pos;
 
 import com.elepay.common.ApiException;
 import com.elepay.common.Idempotency;
-import com.elepay.emtech.EmtechReporter;
-import com.elepay.emtech.GhanaLocalities;
-import com.elepay.emtech.RegulatoryFacts;
-import com.elepay.emtech.ServerSidePlaces;
 import com.elepay.identity.ApiKeys;
 import com.elepay.merchant.MerchantAccess;
 import java.nio.charset.StandardCharsets;
@@ -26,33 +22,32 @@ public class PosTerminalService {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final JdbcClient db;
-    private final EmtechReporter emtech;
     private final ApiKeys apiKeys;
     private final MerchantAccess merchants;
     private final PosDukptKeyManagementService dukptService;
+    private final String defaultCountry;
     private final int pairingTtlMinutes;
     private final int maxFailedPairingAttempts;
 
     public PosTerminalService(
             JdbcClient db,
-            EmtechReporter emtech,
             ApiKeys apiKeys,
             MerchantAccess merchants,
             PosDukptKeyManagementService dukptService) {
-        this(db, emtech, apiKeys, merchants, dukptService, PAIRING_TTL_MINUTES, MAX_FAILED_PAIRING_ATTEMPTS);
+        this(db, apiKeys, merchants, dukptService, PAIRING_TTL_MINUTES, MAX_FAILED_PAIRING_ATTEMPTS, "GH");
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public PosTerminalService(
             JdbcClient db,
-            EmtechReporter emtech,
             ApiKeys apiKeys,
             MerchantAccess merchants,
             PosDukptKeyManagementService dukptService,
             @org.springframework.beans.factory.annotation.Value("${elepay.pos.terminal.pairing-ttl-minutes:10}") int pairingTtlMinutes,
-            @org.springframework.beans.factory.annotation.Value("${elepay.pos.terminal.max-failed-pairing-attempts:5}") int maxFailedPairingAttempts) {
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.terminal.max-failed-pairing-attempts:5}") int maxFailedPairingAttempts,
+            @org.springframework.beans.factory.annotation.Value("${elepay.pos.terminal.default-country:GH}") String defaultCountry) {
+        this.defaultCountry = countryCode(defaultCountry);
         this.db = db;
-        this.emtech = emtech;
         this.apiKeys = apiKeys;
         this.merchants = merchants;
         this.dukptService = dukptService;
@@ -64,6 +59,22 @@ public class PosTerminalService {
     public record RegulatoryProfile(String city, String region, String country, String address, String location,
                                     String latitude, String longitude, String connectionType, String manufacturer,
                                     Integer manufactureYear, String deviceName, String deviceDescription) {}
+
+    private static String optionalText(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static String countryCode(String value) {
+        String code = value.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!java.util.Locale.getISOCountries(java.util.Locale.IsoCountryCode.PART1_ALPHA2).contains(code)) {
+            throw ApiException.badRequest("invalid_country", "Enter a two-letter country code");
+        }
+        return code;
+    }
+
+    private String terminalCountry(RegulatoryProfile profile) {
+        return profile == null || optionalText(profile.country()) == null ? defaultCountry : countryCode(profile.country());
+    }
 
     /** Values accepted by the pos_terminal connection_type check constraint (V52). */
     static final java.util.Set<String> CONNECTION_TYPES = java.util.Set.of("NETWORK", "WIRED_PHONE", "WIRELESS_PHONE");
@@ -170,7 +181,6 @@ public class PosTerminalService {
         OffsetDateTime pairingExpiresAt = OffsetDateTime.now().plusMinutes(pairingTtlMinutes);
         String secretKey = UUID.randomUUID().toString().replace("-", "");
 
-        var place = profile == null ? null : ServerSidePlaces.Place.of(profile.city(), profile.region(), profile.country(), "TERMINAL");
         String connection = profile == null ? null : connectionType(profile.connectionType());
         java.math.BigDecimal lat = profile == null ? null : coordinate(profile.latitude(), "latitude", 90);
         java.math.BigDecimal lon = profile == null ? null : coordinate(profile.longitude(), "longitude", 180);
@@ -199,9 +209,9 @@ public class PosTerminalService {
             .param("pairingCodeHash", pairingCodeHash)
             .param("pairingExpiresAt", pairingExpiresAt)
             .param("secretKey", secretKey)
-            .param("city", place == null ? null : place.city())
-            .param("region", place == null ? null : place.region())
-            .param("country", place == null || place.country() == null || place.country().isBlank() ? "GH" : place.country())
+            .param("city", profile == null ? null : optionalText(profile.city()))
+            .param("region", profile == null ? null : optionalText(profile.region()))
+            .param("country", terminalCountry(profile))
             .param("address", profile == null ? null : profile.address())
             .param("location", profile == null ? null : profile.location())
             .param("lat", lat)
@@ -212,7 +222,6 @@ public class PosTerminalService {
             .param("deviceName", profile == null ? null : profile.deviceName())
             .param("description", profile == null ? null : profile.deviceDescription())
             .update();
-        report(id);
         PosTerminal persisted = getTerminal(id).orElseThrow();
         return new RegisteredTerminal(
                 persisted.id(), persisted.merchantId(), persisted.branchId(),
@@ -223,11 +232,10 @@ public class PosTerminalService {
 
     @Transactional
     public PosTerminal saveRegulatory(UUID terminalId, RegulatoryProfile profile) {
-        var place = ServerSidePlaces.Place.of(profile.city(), profile.region(), profile.country(), "TERMINAL");
         String connection = connectionType(profile.connectionType());
         java.math.BigDecimal lat = coordinate(profile.latitude(), "latitude", 90);
         java.math.BigDecimal lon = coordinate(profile.longitude(), "longitude", 180);
-        if (place.city() == null || lat == null || lon == null || connection == null) {
+        if (optionalText(profile.city()) == null || lat == null || lon == null || connection == null) {
             throw ApiException.badRequest("device_location_required",
                     "Device registration needs city, country, connection type and the shop's latitude and longitude");
         }
@@ -240,9 +248,8 @@ public class PosTerminalService {
                     device_description = :description,
                     inservice_at = coalesce(inservice_at, created_at)
                 WHERE id = :id""")
-                .param("city", place.city()).param("region", place.region() == null
-                        ? GhanaLocalities.region(place.city()).orElse(null) : place.region())
-                .param("country", place.country()).param("address", profile.address())
+                .param("city", optionalText(profile.city())).param("region", optionalText(profile.region()))
+                .param("country", terminalCountry(profile)).param("address", profile.address())
                 .param("location", profile.location())
                 .param("lat", lat)
                 .param("lon", lon)
@@ -251,27 +258,7 @@ public class PosTerminalService {
                 .param("deviceName", profile.deviceName()).param("description", profile.deviceDescription())
                 .param("id", terminalId).update();
         if (updated == 0) throw ApiException.notFound("Terminal not found");
-        report(terminalId);
         return getTerminal(terminalId).orElseThrow();
-    }
-
-    private void report(UUID terminalId) {
-        var row = db.sql("""
-                SELECT city, region, country, address_line, location_description, latitude, longitude,
-                       connection_type, manufacturer, manufacture_year, device_name, device_description,
-                       model, device_type, coalesce(inservice_at, paired_at, created_at)
-                FROM pos_terminal WHERE id = :id""")
-                .param("id", terminalId)
-                .query((rs, i) -> new RegulatoryFacts.Device(
-                        terminalId.toString(), rs.getString(14), rs.getString(11), rs.getString(1), rs.getString(2),
-                        rs.getString(3), rs.getString(4), rs.getString(5),
-                        rs.getBigDecimal(6) == null ? null : rs.getBigDecimal(6).stripTrailingZeros().toPlainString(),
-                        rs.getBigDecimal(7) == null ? null : rs.getBigDecimal(7).stripTrailingZeros().toPlainString(),
-                        rs.getString(13), rs.getString(9), rs.getString(12),
-                        EmtechReporter.instant(rs.getObject(15, OffsetDateTime.class)),
-                        rs.getString(8), (Integer) rs.getObject(10)))
-                .optional().orElse(null);
-        if (row != null) emtech.device(row);
     }
 
     public Optional<PosTerminal> getTerminal(UUID id) {

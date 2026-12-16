@@ -23,7 +23,6 @@ import com.elepay.identity.Actor;
 import com.elepay.identity.KillSwitchService;
 import com.elepay.ledger.Ledger;
 import com.elepay.merchant.MerchantAccess;
-import com.elepay.operations.EmtechCapture;
 import com.elepay.outbox.Outbox;
 import com.elepay.rails.NameVerifications;
 import com.elepay.rails.RailTransactions;
@@ -65,7 +64,6 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
     @Autowired RailTransactions rails;
     @Autowired Outbox outbox;
     @Autowired ApplicationEventPublisher events;
-    @Autowired EmtechCapture regulatory;
     @Autowired PayoutVelocityService velocityService;
     @Autowired LargePayoutHandler largePayoutHandler;
     @Autowired KillSwitchService killSwitch;
@@ -330,7 +328,7 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
                         com.elepay.rails.NameVerification.Outcome.NOT_FOUND, null, "test"));
 
         Payouts customPayouts = new Payouts(db, ledger, rails, notFoundVerifier, outbox, audit, ops, json,
-                events, regulatory, null, velocityService);
+                events, null, velocityService);
 
         long beforeHourly = db.sql("SELECT COALESCE(SUM(total_outflow_pesewas), 0) FROM payout_global_velocity_window WHERE window_type = 'HOURLY'")
                 .query(Long.class).single();

@@ -1,11 +1,11 @@
 package com.elepay.wallet;
 
+import com.elepay.common.MomoNetworks;
 import com.elepay.common.ApiException;
 import com.elepay.common.Idempotency;
 import com.elepay.common.References;
 import com.elepay.common.OpsQueue;
 import com.elepay.ledger.Ledger;
-import com.elepay.operations.EmtechCapture;
 import com.elepay.outbox.Outbox;
 import com.elepay.rails.RailEvents;
 import com.elepay.rails.RailTransactions;
@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -31,7 +30,13 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/v1/wallet")
 class WalletFunding {
-    private static final Set<String> NETWORKS = Set.of("mtn", "telecel", "airteltigo");
+    private Set<String> momoNetworks = MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(MomoNetworks.COLLECTION)
+    void setMomoNetworks(String csv) {
+        momoNetworks = MomoNetworks.parse(csv);
+    }
+
     /** Rail purpose for returning a collected top-up that could not be credited to the wallet. */
     static final String TOPUP_REFUND_PURPOSE = "wallet_topup_refund";
 
@@ -42,7 +47,6 @@ class WalletFunding {
     private final Ledger ledger;
     private final Outbox outbox;
     private final TransactionTemplate tx;
-    private final EmtechCapture regulatory;
     private final TransferLimits limits;
     private final OpsQueue ops;
 
@@ -62,23 +66,10 @@ class WalletFunding {
         return (liveSettings != null ? liveSettings : com.elepay.common.SettingValues.DEFAULTS).getLong(WalletSettings.MAX_TOPUP);
     }
 
-    private Set<String> momoNetworks = NETWORKS;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setMomoNetworks(@org.springframework.beans.factory.annotation.Value("${elepay.wallet.momo-networks:mtn,telecel,airteltigo}") String csv) {
-        if (csv != null && !csv.isBlank()) {
-            Set<String> parsed = java.util.Arrays.stream(csv.split(","))
-                    .map(s -> s.trim().toLowerCase(java.util.Locale.ROOT))
-                    .filter(s -> !s.isEmpty())
-                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
-            if (!parsed.isEmpty()) {
-                this.momoNetworks = parsed;
-            }
-        }
-    }
 
     WalletFunding(JdbcClient db, Wallets wallets, RailTransactions rails, Idempotency idempotency, Ledger ledger,
-                  Outbox outbox, PlatformTransactionManager tm, EmtechCapture regulatory, TransferLimits limits,
+                  Outbox outbox, PlatformTransactionManager tm, TransferLimits limits,
                   OpsQueue ops) {
         this.db = db;
         this.wallets = wallets;
@@ -87,12 +78,11 @@ class WalletFunding {
         this.ledger = ledger;
         this.outbox = outbox;
         this.tx = new TransactionTemplate(tm);
-        this.regulatory = regulatory;
         this.limits = limits;
         this.ops = ops;
     }
 
-    record TopUp(@Positive @Max(1_000_000_00L) long amount, @NotBlank @Pattern(regexp = "momo|card") String method,
+    record TopUp(@Positive @Max(WalletSettings.TOPUP_CEILING) long amount, @NotBlank @Pattern(regexp = "momo|card") String method,
                  @Size(max = 40) String phone, @Size(max = 20) String network) {}
 
     record Operation(UUID id, String reference, String kind, long amount, String status, String counterparty,
@@ -101,7 +91,6 @@ class WalletFunding {
     @PostMapping("/topups")
     public Operation topUp(@RequestHeader("Idempotency-Key") String key,
                            @RequestHeader(value = "X-Elepay-Channel", required = false) String channel,
-                           HttpServletRequest http,
                            @Valid @RequestBody TopUp request) {
         long maxTopupPesewas = maxTopupPesewas();
         if (maxTopupPesewas > 0 && request.amount() > maxTopupPesewas) {
@@ -111,7 +100,7 @@ class WalletFunding {
         String msisdn = null;
         if (request.method().equals("momo")) {
             msisdn = References.msisdn(request.phone());
-            if (request.network() == null || !momoNetworks.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+            if (request.network() == null || !momoNetworks.contains(request.network())) throw ApiException.badRequest("invalid_network", "Choose a network from " + String.join(", ", momoNetworks));
         }
         String phone = msisdn;
         if (ownMsisdnOnly && msisdn != null) {
@@ -121,23 +110,20 @@ class WalletFunding {
             }
         }
         String payChannel = "MOBILE_APP".equals(channel) ? "MOBILE_APP" : "WEB";
-        String coarseIp = http.getRemoteAddr();
         Operation created = tx.execute(s -> idempotency.execute("wallet-topup:" + customer, key, request, Operation.class, () -> {
             limits.checkCredit(customer, request.amount());
             UUID id = UUID.randomUUID();
             String reference = References.next("TOP");
-            var origin = regulatory.customerOrigin(customer, payChannel, coarseIp);
             var railTx = rails.create(rails.defaultRail(), "charge", "wallet_topup", id, request.amount(),
                     new RailTransactions.Request(request.method(), phone, request.network(), null, null,
                             "ELEPAY wallet top-up " + reference, null, null, null, null, null, null));
             db.sql("""
                     INSERT INTO wallet_operation (id, reference, customer_id, kind, amount, status, rail_tx, counterparty,
-                        channel, origin_city, origin_region, origin_country, origin_source)
-                    VALUES (:id, :ref, :c, 'topup', :amount, 'pending', :tx, :cp, :channel, :city, :region, :country, :source)""")
+                        channel)
+                    VALUES (:id, :ref, :c, 'topup', :amount, 'pending', :tx, :cp, :channel)""")
                     .param("id", id).param("ref", reference).param("c", customer).param("amount", request.amount())
                     .param("tx", railTx.id()).param("cp", request.method() + (phone == null ? "" : " +" + phone))
-                    .param("channel", payChannel).param("city", origin.city()).param("region", origin.region())
-                    .param("country", origin.country()).param("source", origin.source()).update();
+                    .param("channel", payChannel).update();
             return operation(id);
         }));
         UUID railTx = db.sql("SELECT rail_tx FROM wallet_operation WHERE id = :id").param("id", created.id())
@@ -250,7 +236,6 @@ class WalletFunding {
                 Ledger.Leg.credit(CustomerDirectory.available(customer), event.amount()))).describedAs(reference));
         db.sql("UPDATE wallet_operation SET status = 'completed', journal_tx = :tx, updated_at = now() WHERE id = :id")
                 .param("tx", posted.transactionId()).param("id", event.purposeId()).update();
-        regulatory.walletTopup(event.purposeId(), null);
         outbox.publish("wallet", reference, "wallet.topup.completed",
                 Map.of("reference", reference, "amount", event.amount()), Set.of());
     }
@@ -298,8 +283,7 @@ class WalletFunding {
     @EventListener
     void onFailed(RailEvents.Failed event) {
         if (!event.purpose().equals("wallet_topup")) return;
-        int failed = db.sql("UPDATE wallet_operation SET status = 'failed', updated_at = now() WHERE id = :id AND status = 'pending'")
+        db.sql("UPDATE wallet_operation SET status = 'failed', updated_at = now() WHERE id = :id AND status = 'pending'")
                 .param("id", event.purposeId()).update();
-        if (failed == 1) regulatory.walletTopup(event.purposeId(), null);
     }
 }

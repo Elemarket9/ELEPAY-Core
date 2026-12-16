@@ -86,13 +86,6 @@ class ProductionSafetyCheckTest {
     }
 
     @Test
-    void emtechBogSandboxIsRefusedInProduction() {
-        var env = safe().withProperty("elepay.emtech.enabled", "true");
-        assertThat(ProductionSafetyCheck.problems(env))
-                .anyMatch(p -> p.contains("elepay.emtech.enabled"));
-    }
-
-    @Test
     void dormantModulesMustBeExplicitlyFalseInProduction() {
         var enabled = safe().withProperty(DormantModules.PROPERTY, "true");
         assertThat(ProductionSafetyCheck.problems(enabled))

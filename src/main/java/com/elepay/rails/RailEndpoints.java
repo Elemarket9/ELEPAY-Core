@@ -143,6 +143,14 @@ public class RailEndpoints {
     }
 
     // --- Network Health & Circuit Breaker (016) ---
+    @GetMapping("/v1/ops/rails/health")
+    public java.util.List<NetworkHealthDetector.RailHealth> monitoredRailHealth() {
+        Actor.current().requireOps();
+        var names = new java.util.TreeSet<>(health.recordedRails());
+        if (railRegistry != null) names.addAll(railRegistry.names());
+        return names.stream().map(health::getHealth).toList();
+    }
+
     @GetMapping("/v1/ops/rails/health/{rail}")
     public NetworkHealthDetector.RailHealth getHealth(@PathVariable String rail) {
         Actor.current().requireOps();

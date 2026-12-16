@@ -10,7 +10,7 @@ import com.elepay.common.OpsQueue;
 import com.elepay.common.References;
 import com.elepay.ledger.Ledger;
 import com.elepay.ledger.Ledger.Leg;
-import com.elepay.operations.EmtechCapture;
+import com.elepay.operations.ConsumerComplaints;
 import com.elepay.outbox.Outbox;
 import com.elepay.wallet.CustomerDirectory;
 import java.util.*;
@@ -33,12 +33,12 @@ class CheckoutDisputeService {
     private final Audit audit;
     private final OpsQueue ops;
     private final CustomerDirectory customers;
-    private final EmtechCapture regulatory;
+    private final ConsumerComplaints complaints;
     private final CheckoutStore store;
     private final TransactionTemplate requiresNewTx;
 
     CheckoutDisputeService(JdbcClient db, Ledger ledger, Outbox outbox, Audit audit, OpsQueue ops,
-                           CustomerDirectory customers, EmtechCapture regulatory, CheckoutStore store,
+                           CustomerDirectory customers, ConsumerComplaints complaints, CheckoutStore store,
                            PlatformTransactionManager txManager) {
         this.db = db;
         this.ledger = ledger;
@@ -46,7 +46,7 @@ class CheckoutDisputeService {
         this.audit = audit;
         this.ops = ops;
         this.customers = customers;
-        this.regulatory = regulatory;
+        this.complaints = complaints;
         this.store = store;
         this.requiresNewTx = new TransactionTemplate(txManager);
         this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -115,7 +115,7 @@ class CheckoutDisputeService {
         audit.record(actor, "dispute.opened", "checkout:" + reference, Map.of("line", line, "amount", amount));
         outbox.publish("dispute", id, "dispute.opened", Map.of("dispute", id.toString(), "checkout", reference,
                 "line", line, "amount", amount), CheckoutStore.setOf(a.merchantId(), c.collectorId()));
-        regulatory.disputeOpened(id);
+        complaints.disputeOpened(id);
         return dispute(id);
     }
 
@@ -222,7 +222,7 @@ class CheckoutDisputeService {
         audit.record(actor, "dispute.resolved", "dispute:" + id, Map.of("outcome", outcome));
         outbox.publish("dispute", id, "dispute.resolved", Map.of("dispute", id.toString(), "outcome", outcome,
                 "checkout", c.reference()), CheckoutStore.setOf(a.merchantId(), c.collectorId()));
-        regulatory.disputeResolved(id);
+        complaints.disputeResolved(id);
         return dispute(id);
     }
 
