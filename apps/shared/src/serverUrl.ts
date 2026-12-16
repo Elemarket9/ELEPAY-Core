@@ -33,7 +33,7 @@ export function serverUrlProblem(raw: string, isDev: boolean): string | null {
   try {
     url = new URL(value);
   } catch {
-    return "Enter a full server URL, for example https://api.example.com";
+    return "Enter the full server URL, starting with https://";
   }
   if (url.username || url.password) return "The server URL must not contain a username or password.";
   if (url.search || url.hash) return "The server URL must not contain a query string or fragment.";

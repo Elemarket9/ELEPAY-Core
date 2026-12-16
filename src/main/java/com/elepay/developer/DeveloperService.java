@@ -425,7 +425,7 @@ public class DeveloperService {
                     curl -X POST "%s/v1/developer/webhooks" \\
                       -H "X-Elepay-Api-Key: %s" \\
                       -H "Content-Type: application/json" \\
-                      -d '{"url": "https://yourapp.com/webhooks", "environment": "live", "eventTypes": ["checkout.paid"]}'
+                      -d '{"url": "<your webhook address>", "environment": "live", "eventTypes": ["checkout.paid"]}'
                     """.formatted(host, key);
             default -> """
                     curl -X POST "%s/v1/checkouts" \\
@@ -491,8 +491,8 @@ public class DeveloperService {
                         lines: [
                           { kind: "sale", description: "Online Store Order #1001", amount: 15000 }
                         ],
-                        returnUrl: "https://myshop.com/orders/success",
-                        cancelUrl: "https://myshop.com/orders/cancel",
+                        returnUrl: "<your success page>",
+                        cancelUrl: "<your cancel page>",
                         idempotencyKey: randomUUID()
                       });
                       console.log("Payment URL:", session.payUrl);

@@ -54,8 +54,8 @@ class GhipssInstantPayRailTest {
     }
 
     @Test
-    void productionHostVerification() {
-        assertThatThrownBy(() -> GhipssInstantPayRail.productionBase("https://untrusted.ghipss-fake.com"))
+    void productionNeedsALiveHttpsOrigin() {
+        assertThatThrownBy(() -> GhipssInstantPayRail.productionBase("https://uat.partner.example"))
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> GhipssInstantPayRail.productionBase("http://gip.ghipss.com"))
                 .isInstanceOf(IllegalStateException.class);
@@ -73,7 +73,7 @@ class GhipssInstantPayRailTest {
     @Test
     void unconfiguredCredentialsReturnsUnavailable() {
         GhipssInstantPayRail unconfigured = new GhipssInstantPayRail(
-                json, health, null, null, null, null, null
+                json, health, "https://api.partner.example", null, null, null, null
         );
 
         PaymentRail.Payout payout = new PaymentRail.Payout(

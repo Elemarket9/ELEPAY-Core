@@ -65,8 +65,8 @@ class AirtelTigoProductionRailTest {
     }
 
     @Test
-    void productionHostVerification() {
-        assertThatThrownBy(() -> AirtelTigoProductionRail.productionBase("https://untrusted.atm-fake.com"))
+    void productionNeedsALiveHttpsOrigin() {
+        assertThatThrownBy(() -> AirtelTigoProductionRail.productionBase("https://uat.partner.example"))
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> AirtelTigoProductionRail.productionBase("http://api.at.com.gh"))
                 .isInstanceOf(IllegalStateException.class);
@@ -86,7 +86,7 @@ class AirtelTigoProductionRailTest {
     @Test
     void unconfiguredCredentialsReturnsUnavailable() {
         AirtelTigoProductionRail unconfigured = new AirtelTigoProductionRail(
-                json, health, null, null, null, null, null
+                json, health, "https://api.partner.example", null, null, null, null
         );
 
         PaymentRail.Charge charge = new PaymentRail.Charge(

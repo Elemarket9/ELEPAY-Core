@@ -14,6 +14,22 @@
 | `elepay.rails.recovery-ms`, `elepay.checkout.job-ms` | Rail status recovery and settlement/expiry job intervals. |
 | `VITE_OIDC_ISSUER`, `VITE_OIDC_CLIENT_ID` | Docker build arguments for the web app's OIDC sign-in (authorization code with PKCE). |
 
+## Partner addresses
+
+ELEPAY has no built-in address for any partner or for itself. An enabled connection does not start without its address,
+and each address must be https and its host must also be listed in `ELEPAY_PARTNER_EGRESS_HOSTS`. Two settings have to
+agree, so one wrong or tampered address cannot redirect money or customer data.
+
+| Variable | Needed when |
+| --- | --- |
+| `ELEPAY_PARTNER_EGRESS_HOSTS` | Any address below is set. Comma-separated host names, without `https://` |
+| `ELEPAY_MTN_BASE_URL`, `ELEPAY_TELECEL_BASE_URL`, `ELEPAY_AIRTELTIGO_BASE_URL`, `ELEPAY_GHIPSS_BASE_URL` | That network is enabled. The https origin only, with no path |
+| `ELEPAY_CUSTODIAN_H2H_BASE_URL` | The custodian bank connection is enabled |
+| `ELEPAY_SMS_API_URL`, `ELEPAY_EMAIL_API_URL` | An SMS or email provider is chosen. The full address to send to. For Twilio it includes your account ID |
+| `ELEPAY_FCM_BASE_URL`, `ELEPAY_FCM_TOKEN_URI` | Push notifications are enabled. The token address may come from the service account file |
+
+These stay in the deployment's settings, not the ops console, so a console account cannot redirect payments.
+
 ## Business settings (ops console, not the environment)
 
 Tax bands, KYC limits, loyalty rates, risk thresholds and batch limits are business decisions, so they are **not** environment variables. Operations administrators manage them in the console under **Settings**:

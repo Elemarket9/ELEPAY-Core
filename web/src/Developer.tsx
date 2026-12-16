@@ -506,7 +506,7 @@ function WebhooksView({ merchantId }: { merchantId: string }) {
             {error && <p className="notice error" role="alert">{error}</p>}
             <form onSubmit={(e) => void register(e)}>
               <label>Endpoint URL (must begin with https://)
-                <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://api.myshop.com/webhooks/elepay" required />
+                <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" required />
               </label>
               <label>Environment
                 <select value={env} onChange={(e) => setEnv(e.target.value as "live" | "test")}>
@@ -869,7 +869,7 @@ function WooCommerceView({ merchantId }: { merchantId: string }) {
             <tr><td><strong>API Base URL</strong></td><td className="mono">{config.apiBaseUrl || window.location.origin}</td></tr>
             <tr><td><strong>Test Mode</strong></td><td>Leave off. Live payments need a live API key.</td></tr>
             <tr><td><strong>Request Signing Secret</strong></td><td>Your HMAC-SHA256 v2 signing secret for outbound API requests.</td></tr>
-            <tr><td><strong>Webhook Notification URL</strong></td><td className="mono">https://YOUR_DOMAIN.com/wc-api/wc_gateway_elepay</td></tr>
+            <tr><td><strong>Webhook Notification URL</strong></td><td className="mono">&lt;your store address&gt;/wc-api/wc_gateway_elepay</td></tr>
           </tbody>
         </table>
 

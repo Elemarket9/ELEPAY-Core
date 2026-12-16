@@ -375,11 +375,7 @@ public class ProductionSafetyCheck {
         }
         // Scoped egress posture (OutboundUrlGuard.validatePartnerEgress): partner/system calls must be
         // constrained to an explicit host allowlist. This does NOT apply to merchant webhook delivery.
-        String partnerEgressHosts = env.getProperty("elepay.outbound.partner-egress.allowed-hosts", "");
-        if (partnerEgressHosts.isBlank()) {
-            p.add("elepay.outbound.partner-egress.allowed-hosts must list the partner/system egress hosts "
-                    + "(scoped allowlist for OutboundUrlGuard.validatePartnerEgress)");
-        }
+        p.addAll(partnerAllowlistProblems(env));
         int coolingOffHours = env.getProperty("elepay.security.destination-cooling-off-hours", Integer.class, 24);
         if (coolingOffHours < 24) {
             p.add("elepay.security.destination-cooling-off-hours must be >= 24 in production");
@@ -490,9 +486,6 @@ public class ProductionSafetyCheck {
             "elepay.rails.mtn.base-url", "elepay.rails.telecel.base-url", "elepay.rails.airteltigo.base-url",
             "elepay.rails.ghipss.base-url", "elepay.rails.card.acquirer-url", "elepay.custodian.h2h.base-url",
             "elepay.notifications.sms.api-url", "elepay.notifications.email.api-url");
-    static final Set<String> TEST_HOST_WORDS = Set.of("sandbox", "test", "testing", "uat", "staging", "stg", "dev",
-            "demo", "mock", "preprod", "simulator", "localhost");
-
     /**
      * A partner's test system approves payments without moving money, so a production deployment pointed at one
      * would credit customers and merchants with money that does not exist.
@@ -509,7 +502,7 @@ public class ProductionSafetyCheck {
         }
         for (String property : PARTNER_URLS) {
             String url = env.getProperty(property, "").trim();
-            if (!url.isEmpty() && isTestHost(url)) {
+            if (!url.isEmpty() && com.elepay.common.PartnerUrls.isTestHost(url)) {
                 p.add(property + " points at a partner's test system: " + url);
             }
         }
@@ -523,13 +516,33 @@ public class ProductionSafetyCheck {
         return p;
     }
 
-    static boolean isTestHost(String url) {
-        java.net.URI uri = uri(url);
-        if (uri == null || uri.getHost() == null) return false; // Malformed addresses are refused by each connection.
-        for (String word : uri.getHost().toLowerCase(java.util.Locale.ROOT).split("[.-]")) {
-            if (TEST_HOST_WORDS.contains(word)) return true;
+    /**
+     * Each configured partner address must also be on the operator's allowlist. Two settings have to agree before
+     * money or customer data goes anywhere, so one wrong or tampered address stops the platform from starting.
+     */
+    static List<String> partnerAllowlistProblems(Environment env) {
+        Set<String> allowed = new java.util.HashSet<>();
+        for (String host : env.getProperty("elepay.outbound.partner-egress.allowed-hosts", "").split(",")) {
+            if (!host.isBlank()) allowed.add(host.trim().toLowerCase(java.util.Locale.ROOT));
         }
-        return false;
+        List<String> urls = new ArrayList<>(PARTNER_URLS);
+        if (env.getProperty("elepay.notifications.fcm.enabled", Boolean.class, false)) {
+            urls.add("elepay.notifications.fcm.base-url");
+            urls.add("elepay.notifications.fcm.token-uri");
+        }
+        List<String> p = new ArrayList<>();
+        for (String property : urls) {
+            String url = env.getProperty(property, "").trim();
+            if (url.isEmpty()) continue; // An enabled connection refuses to start without its address.
+            String host = com.elepay.common.PartnerUrls.host(url);
+            if (host == null || !url.toLowerCase(java.util.Locale.ROOT).startsWith("https://")) {
+                p.add(property + " must be an https address");
+            } else if (!allowed.contains(host)) {
+                p.add(property + " uses " + host + ", which is not listed in "
+                        + "elepay.outbound.partner-egress.allowed-hosts (ELEPAY_PARTNER_EGRESS_HOSTS)");
+            }
+        }
+        return p;
     }
 
     private static java.net.URI uri(String value) {

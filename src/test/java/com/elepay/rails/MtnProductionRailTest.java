@@ -77,10 +77,10 @@ class MtnProductionRailTest {
     }
 
     @Test
-    void productionHostCannotBeReplacedBySandboxOrArbitraryDestination() {
+    void productionNeedsAConfiguredLiveHttpsOrigin() {
         assertThatThrownBy(() -> MtnProductionRail.productionBase("https://sandbox.momodeveloper.mtn.com"))
                 .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> MtnProductionRail.productionBase("https://example.org"))
+        assertThatThrownBy(() -> MtnProductionRail.productionBase(""))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(MtnProductionRail.productionBase("https://proxy.momoapi.mtn.com").getHost())
                 .isEqualTo("proxy.momoapi.mtn.com");
@@ -97,8 +97,8 @@ class MtnProductionRailTest {
 
         var devEnv = new org.springframework.mock.env.MockEnvironment();
         devEnv.setActiveProfiles("dev");
-        assertThat(MtnProductionRail.resolveBase("", true, devEnv).getHost())
-                .isEqualTo("sandbox.momodeveloper.mtn.com");
+        assertThatThrownBy(() -> MtnProductionRail.resolveBase("", true, devEnv))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("elepay.rails.mtn.base-url");
         assertThat(MtnProductionRail.resolveBase("https://sandbox.momodeveloper.mtn.com", true, devEnv).getHost())
                 .isEqualTo("sandbox.momodeveloper.mtn.com");
         assertThatThrownBy(() -> MtnProductionRail.resolveBase("https://example.org", true, devEnv))
@@ -122,7 +122,7 @@ class MtnProductionRailTest {
     @Test
     void unconfiguredCredentialsReturnsUnavailable() {
         MtnProductionRail unconfigured = new MtnProductionRail(
-                json, health, null, null, null, null, null, null, null
+                json, health, "https://api.partner.example", null, null, null, null, null, null
         );
 
         PaymentRail.Charge charge = new PaymentRail.Charge(

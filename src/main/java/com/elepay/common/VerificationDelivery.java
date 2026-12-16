@@ -185,7 +185,7 @@ public class VerificationDelivery {
     private void dispatchEmailHttp(String email, String subject, String purposeLabel, String body, String code) {
         switch (emailProvider) {
             case "resend" -> {
-                String url = emailApiUrl.isBlank() ? "https://api.resend.com/emails" : emailApiUrl;
+                String url = PartnerUrls.required("elepay.notifications.email.api-url", emailApiUrl);
                 requireConfigured("elepay.notifications.email.api-key", emailApiKey);
                 requireConfigured("elepay.notifications.email.from", emailFrom);
                 http.post().uri(url)
@@ -200,7 +200,7 @@ public class VerificationDelivery {
                         .retrieve().toBodilessEntity();
             }
             case "sendgrid" -> {
-                String url = emailApiUrl.isBlank() ? "https://api.sendgrid.com/v3/mail/send" : emailApiUrl;
+                String url = PartnerUrls.required("elepay.notifications.email.api-url", emailApiUrl);
                 requireConfigured("elepay.notifications.email.api-key", emailApiKey);
                 requireConfigured("elepay.notifications.email.from", emailFrom);
                 Map<String, Object> payload = new LinkedHashMap<>();
@@ -248,7 +248,7 @@ public class VerificationDelivery {
     private void dispatchSmsHttp(String phone, String purposeLabel, String text) {
         switch (smsProvider) {
             case "arkesel" -> {
-                String url = smsApiUrl.isBlank() ? "https://sms.arkesel.com/api/v2/sms/send" : smsApiUrl;
+                String url = PartnerUrls.required("elepay.notifications.sms.api-url", smsApiUrl);
                 requireConfigured("elepay.notifications.sms.api-key", smsApiKey);
                 http.post().uri(url)
                         .header("api-key", smsApiKey)
@@ -261,7 +261,7 @@ public class VerificationDelivery {
                         .retrieve().toBodilessEntity();
             }
             case "hubtel" -> {
-                String url = smsApiUrl.isBlank() ? "https://smsc.hubtel.com/v1/messages/send" : smsApiUrl;
+                String url = PartnerUrls.required("elepay.notifications.sms.api-url", smsApiUrl);
                 requireConfigured("elepay.notifications.sms.api-key", smsApiKey);
                 requireConfigured("elepay.notifications.sms.api-secret", smsApiSecret);
                 String basic = Base64.getEncoder().encodeToString((smsApiKey + ":" + smsApiSecret).getBytes(StandardCharsets.UTF_8));
@@ -278,9 +278,7 @@ public class VerificationDelivery {
             case "twilio" -> {
                 requireConfigured("elepay.notifications.sms.api-key", smsApiKey);
                 requireConfigured("elepay.notifications.sms.api-secret", smsApiSecret);
-                String url = smsApiUrl.isBlank()
-                        ? "https://api.twilio.com/2010-04-01/Accounts/" + smsApiKey + "/Messages.json"
-                        : smsApiUrl;
+                String url = PartnerUrls.required("elepay.notifications.sms.api-url", smsApiUrl);
                 String basic = Base64.getEncoder().encodeToString((smsApiKey + ":" + smsApiSecret).getBytes(StandardCharsets.UTF_8));
                 MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
                 form.add("From", smsSenderId);

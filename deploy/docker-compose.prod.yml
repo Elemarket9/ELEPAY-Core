@@ -160,6 +160,8 @@ services:
       ELEPAY_EMAIL_API_KEY: ${ELEPAY_EMAIL_API_KEY:-}
       ELEPAY_EMAIL_FROM: ${ELEPAY_EMAIL_FROM:-}
       ELEPAY_FCM_ENABLED: ${ELEPAY_FCM_ENABLED:-false}
+      ELEPAY_FCM_BASE_URL: ${ELEPAY_FCM_BASE_URL:-}
+      ELEPAY_FCM_TOKEN_URI: ${ELEPAY_FCM_TOKEN_URI:-}
       ELEPAY_FCM_PROJECT_ID: ${ELEPAY_FCM_PROJECT_ID:-}
       ELEPAY_FCM_CLIENT_EMAIL: ${ELEPAY_FCM_CLIENT_EMAIL:-}
       ELEPAY_FCM_PRIVATE_KEY: ${ELEPAY_FCM_PRIVATE_KEY:-}
@@ -167,7 +169,7 @@ services:
       ELEPAY_ALERTS_WEBHOOK_URL: ${ELEPAY_ALERTS_WEBHOOK_URL:-}
       # Scoped partner egress allowlist (defaults to the application-prod.properties allowlist so unset
       # host env vars never wipe it to "" and block ProductionSafetyCheck).
-      ELEPAY_PARTNER_EGRESS_HOSTS: ${ELEPAY_PARTNER_EGRESS_HOSTS:-custodian.gcb.com.gh,custodian.ecobank.com.gh,custodian.stanbic.com.gh,proxy.momoapi.mtn.com,momoapi.momo.africa,api.telecelcash.com.gh,openapi.telecel.com.gh,api.airteltigomoney.com.gh,openapi.at.com.gh,gip.ghipss.com,api.ghipss.com,switch.ghipss.com,fcm.googleapis.com,oauth2.googleapis.com}
+      ELEPAY_PARTNER_EGRESS_HOSTS: ${ELEPAY_PARTNER_EGRESS_HOSTS:-}
       # Read-write split toggle: unify ELEPAY_DB_READ_WRITE_SPLIT_ENABLED (application-prod.properties)
       # and ELEPAY_READ_WRITE_SPLIT_ENABLED (application.properties) so either env var works consistently.
       ELEPAY_DB_READ_WRITE_SPLIT_ENABLED: ${ELEPAY_DB_READ_WRITE_SPLIT_ENABLED:-${ELEPAY_READ_WRITE_SPLIT_ENABLED:-false}}
