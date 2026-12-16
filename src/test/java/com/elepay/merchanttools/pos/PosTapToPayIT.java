@@ -122,6 +122,12 @@ class PosTapToPayIT extends PostgresTestBase {
         rails.recover(100, true); // the network reports that the customer entered their MoMo PIN
     }
 
+    /** One sale is one inflow: counting it twice doubles the merchant's volume and raises false AML cases. */
+    private void assertMonitoredOnce(long amount) {
+        assertThat(db.sql("SELECT source || ':' || amount_pesewas FROM aml_monitoring_event WHERE subject_id = :m")
+                .param("m", merchant).query(String.class).list()).containsExactly("checkout:" + amount);
+    }
+
     @Test
     @DisplayName("Tap, approve with MoMo: the order is marked paid without the till asking, and the tag goes quiet")
     void tapThenMomo() throws Exception {
@@ -148,6 +154,7 @@ class PosTapToPayIT extends PostgresTestBase {
         assertThat(db.sql("SELECT tender_type FROM pos_tender_payment WHERE order_id = :o").param("o", order)
                 .query(String.class).list()).containsExactly("MOMO");
         assertThat(show(order).status()).isEqualTo(409);
+        assertMonitoredOnce(3_000);
     }
 
     @Test
@@ -173,6 +180,7 @@ class PosTapToPayIT extends PostgresTestBase {
         ok(api.call("POST", "/v1/pos/orders/" + order + "/digital-checkout/confirm", owner, null, null));
         assertThat(db.sql("SELECT count(*) FROM pos_tender_payment WHERE order_id = :o").param("o", order)
                 .query(Long.class).single()).isEqualTo(1);
+        assertMonitoredOnce(4_000);
     }
 
     @Test

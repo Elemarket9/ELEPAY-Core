@@ -103,6 +103,11 @@ public class TransactionMonitor {
         });
     }
 
+    /**
+     * Every paid checkout publishes this once: online, marketplace and till, by rail or wallet. Do not also listen
+     * to {@code PosCheckoutGateway.CheckoutPaidEvent}: it repeats rail-paid checkouts and would double the
+     * merchant's recorded volume.
+     */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onCheckoutPaid(CheckoutPaidEvent event) {
         if (event.checkoutId() == null || event.amountPesewas() <= 0) return;
@@ -110,13 +115,6 @@ public class TransactionMonitor {
                 checkouts.collectorOf(event.checkoutId())
                         .ifPresent(merchant -> record("merchant", merchant, "INFLOW", event.amountPesewas(),
                                 "checkout", "checkout:" + event.checkoutId())));
-    }
-
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
-    public void onPosPaid(com.elepay.checkout.PosCheckoutGateway.CheckoutPaidEvent event) {
-        if (event.merchantId() == null || event.reference() == null || event.amount() <= 0) return;
-        guarded("pos:" + event.reference(), () -> record("merchant", event.merchantId(), "INFLOW", event.amount(),
-                "pos_checkout", "pos:" + event.reference()));
     }
 
     /** Records one movement and evaluates the rules for its subject. Visible for tests. */
