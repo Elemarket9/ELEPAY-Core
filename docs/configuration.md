@@ -104,3 +104,21 @@ The two mobile money switches in the Ops console (payments in, payouts) apply to
 Verification supports SMS and email webhooks. Logging is restricted to non-production profiles. For push notifications, supply one Spring bean implementing `PushService.Transport`. Without a transport, no message is marked as delivered.
 
 Migration V108 disables example routes, products, institutions and student records by their original IDs. Review any deployments that reused those IDs before upgrading. It also freezes the original unreconciled sample trust account. Configure and reconcile a real account before authorizing payouts. Existing payment and ledger records remain unchanged.
+
+## Internal TLS and token signing keys
+
+Production refuses to start without these (see [security operations](security-operations.md#zero-trust-internal-links-and-token-signing-fix-7-fix-8)).
+Development and tests keep `prefer`, plain Redis and a throwaway token key.
+
+| Variable | Purpose |
+| --- | --- |
+| `ELEPAY_DB_SSL_MODE`, `ELEPAY_DB_SSL_ROOT_CERT` | PostgreSQL TLS. Production default and requirement: `verify-full`, with the internal CA as root certificate. |
+| `ELEPAY_REDIS_SSL_ENABLED` | Redis over TLS (production default `true`). Trust and client certificates come from a Spring SSL bundle (`SPRING_DATA_REDIS_SSL_BUNDLE`, `SPRING_SSL_BUNDLE_PEM_<NAME>_*`). |
+| `ELEPAY_TLS_DIR` | Host directory with the internal CA and service certificates, mounted read-only by `deploy/docker-compose.prod.yml`. |
+| `ELEPAY_CUSTODIAN_H2H_TLS_KEY_STORE`, `..._KEY_STORE_PASSWORD`, `..._TRUST_STORE`, `..._TRUST_STORE_PASSWORD` | Mutual TLS 1.3 to the custodian bank (PKCS12; `..._TYPE` to change). Required when the connection is enabled in production. |
+| `ELEPAY_CUSTODIAN_H2H_TLS_SPKI_PINS` | Optional comma-separated base64 SHA-256 SPKI pins for the bank's certificate chain. |
+| `ELEPAY_CUSTODIAN_H2H_RESPONSE_SIGNING_SECRET`, `..._RESPONSE_MAX_SKEW_SECONDS` | Secret the bank signs responses with (32+ characters) and the accepted clock skew (300 s). |
+| `ELEPAY_AUTH_TOKEN_SIGNING_KEY` or `ELEPAY_AUTH_TOKEN_SIGNING_KEY_PATH` | ES256 private key (base64 PKCS#8 DER or PEM) for native sign-in tokens. `ELEPAY_AUTH_TOKEN_KEY_ID` overrides the derived `kid`. |
+| `ELEPAY_AUTH_TOKEN_PREVIOUS_KEY` (`_PATH`, `_KEY_ID`, `_ALGORITHM`) | The previous key, still accepted during a rotation. |
+| `ELEPAY_AUTH_TOKEN_ALGORITHM` | `ES256` (default). Another value needs a matching `TokenSignerFactory`. |
+| `ELEPAY_AUTH_HS256_ACCEPT_UNTIL` | Legacy HS256 transition window: an ISO-8601 instant (at most 7 days ahead in production) or `off` (production default). |

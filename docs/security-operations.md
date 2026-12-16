@@ -53,3 +53,42 @@ Only call the exact commit GREEN once all backend, frontend, security and contai
 Past migrations stay immutable. Future schema cleanup uses new versions and must be rehearsed against a restored PostgreSQL 18 database. Existing merchant accounting, posted financial transactions, refunds, reversals and audit references must remain intact. Retained retail legacy tables are archived evidence, not active application capabilities.
 
 Financial guarantees—double-entry accounting, immutable journal postings, idempotency, authorization, reconciled provider callbacks, validated domestic recipients, reversals and audit integrity—are implementation invariants, not free-form editable settings. Keep business limits validated, versioned and human-readable. Production releases require independent human review of financial and security changes.
+
+## Zero trust internal links and token signing (FIX 7, FIX 8)
+
+No hop trusts the network it runs on. `ZeroTrustTransportCheck` runs with the production profile, like
+`ProductionSafetyCheck`, and refuses to start when any of these is missing:
+
+- **PostgreSQL**: `ELEPAY_DB_SSL_MODE=verify-full` (the prod default), no weaker `sslmode`, `ssl=false` or
+  `sslfactory` in `ELEPAY_DB_URL` / the replica URL (the URL overrides the driver property), and the live session
+  must show `pg_stat_ssl.ssl = true`. Point `ELEPAY_DB_SSL_ROOT_CERT` (or `sslrootcert=` in the URL) at the internal CA.
+  `deploy/postgres/pg_hba.conf` accepts TCP clients over `hostssl` only and the server allows TLS 1.3 only.
+- **Redis**: `ELEPAY_REDIS_SSL_ENABLED=true` and no `redis://` URL. The compose file runs Redis TLS-only with client
+  certificates and gives the app a PEM SSL bundle (`elepayredis`) holding the CA and the app's client certificate.
+- **Custodian Bank host-to-host** (when enabled): mutual TLS 1.3 from `ELEPAY_CUSTODIAN_H2H_TLS_KEY_STORE` /
+  `_TRUST_STORE` (PKCS12; the trust store holds only the bank's CA), optional SPKI pins
+  (`ELEPAY_CUSTODIAN_H2H_TLS_SPKI_PINS`, base64 SHA-256 of a leaf or intermediate key; keep a backup pin), and
+  `ELEPAY_CUSTODIAN_H2H_RESPONSE_SIGNING_SECRET`. Every bank response must carry `X-Custodian-Timestamp` and
+  `X-Custodian-Signature` = hex HMAC-SHA256 over `timestamp.status.method.path.idempotencyKey.rawBody`, within
+  `ELEPAY_CUSTODIAN_H2H_RESPONSE_MAX_SKEW_SECONDS` (300). An unsigned, wrong or stale response turns a disbursement
+  into `UNKNOWN` (reconcile before any retry) and fails a balance sync; a SETTLED body alone is never trusted.
+  Agree this response scheme with the bank before go-live.
+- **Native sign-in tokens**: ES256 (P-256) with a `kid`, from `ELEPAY_AUTH_TOKEN_SIGNING_KEY` (base64 PKCS#8 DER,
+  injected by the secrets manager) or `ELEPAY_AUTH_TOKEN_SIGNING_KEY_PATH` (a secrets mount such as `/run/secrets/...`,
+  never a key file on disk). Production never signs with a throwaway key. Public keys are published at
+  `/.well-known/jwks.json` (also `/v1/public/auth/jwks.json`).
+
+Generate a token key: `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | openssl pkcs8 -topk8 -nocrypt -outform DER | base64 -w0`.
+
+**Rotating the token key**: set the old key (private PKCS#8, or its public key PEM) as `ELEPAY_AUTH_TOKEN_PREVIOUS_KEY`,
+the new key as `ELEPAY_AUTH_TOKEN_SIGNING_KEY`, roll out, wait at least one token lifetime
+(`ELEPAY_AUTH_JWT_TTL_SECONDS`, 1 hour), then remove the previous key. The decoder picks the key by `kid` and accepts only
+the algorithm that key is bound to.
+
+**Leaving HS256**: legacy tokens signed with `ELEPAY_AUTH_JWT_SECRET` are refused in production unless
+`ELEPAY_AUTH_HS256_ACCEPT_UNTIL` names an ISO-8601 instant at most 7 days ahead. For the cut-over, set it to about one
+token lifetime after the deploy, then back to `off`, and retire the shared secret.
+
+**Post-quantum hooks**: outbound TLS contexts come from `TransportSecurityContextFactory` (one bean replaces the JDK
+TLS 1.3 default, e.g. with an X25519MLKEM768 hybrid provider), and token signers from `TokenSignerFactory` beans keyed
+by JWS algorithm name, so `ML-DSA-65` can be added and selected with `ELEPAY_AUTH_TOKEN_ALGORITHM`.

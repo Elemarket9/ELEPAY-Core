@@ -821,7 +821,11 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
     }
 
     private String mintJwt(AccountRow account, List<String> roles, List<String> amr) {
-        byte[] secret = resolveSigningSecret();
+        // FIX 8: native tokens are signed asymmetrically (ES256, kid-tagged) by the context's NativeTokenKeyRing.
+        var keyRing = NativeTokenKeyRegistry.forEnvironment(env);
+        if (keyRing.isEmpty() && RuntimeMode.isProduction(env)) {
+            throw new IllegalStateException("Native sign-in token signing keys are not configured");
+        }
         try {
             Instant now = Instant.now();
             String jti;
@@ -850,8 +854,13 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
                     .issueTime(Date.from(now))
                     .expirationTime(Date.from(now.plusSeconds(jwtTtlSeconds)))
                     .build();
+            if (keyRing.isPresent()) {
+                return keyRing.get().mint(claims);
+            }
+            // Outside a Spring context (unit tests constructing this service directly, never production):
+            // legacy HS256 under the development secret.
             var jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
-            jwt.sign(new MACSigner(secret));
+            jwt.sign(new MACSigner(resolveSigningSecret()));
             return jwt.serialize();
         } catch (Exception e) {
             throw new IllegalStateException("Failed to sign authentication token", e);
