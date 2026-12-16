@@ -6,6 +6,7 @@ interface TapPoint {
   terminalId: string;
   active: boolean;
   signed: boolean;
+  signedRequired?: boolean;
   signingKey: string | null;
   url: string | null;
   createdAt: string | null;
@@ -70,6 +71,9 @@ export function TapTagPanel({ terminalId }: { terminalId: string }) {
       </p>
       {error && <p className="notice error" role="alert">{error}</p>}
       {message && <p className="notice ok" role="status">{message}</p>}
+      {point?.active && point.signedRequired && !point.signed && (
+        <p className="notice">Replace this plain tag with a signed tag. Use checkout QR in the meantime.</p>
+      )}
       {point?.active && point.url && (
         <>
           <label>
@@ -119,12 +123,14 @@ export function TapTagPanel({ terminalId }: { terminalId: string }) {
       )}
       {point && (
         <div className="flex-row" style={{ marginTop: "0.65rem" }}>
-          <button type="button" className={point.active ? "secondary small" : ""} disabled={busy} onClick={() => issue(point.active && point.signed)}>
+          <button type="button" className={point.active ? "secondary small" : ""} disabled={busy} onClick={() => issue(Boolean(point.signedRequired || !point.active || point.signed))}>
             {point.active ? "Replace tag" : "Set up tap to pay"}
           </button>
-          <button type="button" className="secondary small" disabled={busy} onClick={() => issue(!(point.active && point.signed))}>
-            {point.active && point.signed ? "Use a plain tag" : "Use a signed tag"}
-          </button>
+          {!point.signedRequired && (
+            <button type="button" className="secondary small" disabled={busy} onClick={() => issue(!point.signed)}>
+              {point.signed ? "Use a plain tag" : "Use a signed tag"}
+            </button>
+          )}
           {point.active && <button type="button" className="secondary small" disabled={busy} onClick={revoke}>Switch off</button>}
         </div>
       )}

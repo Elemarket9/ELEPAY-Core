@@ -7,6 +7,8 @@ import com.elepay.common.ApiException;
 import com.elepay.identity.Actor;
 import com.elepay.merchanttools.MerchantToolAccess;
 import java.util.UUID;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -47,10 +49,11 @@ public class PosTapController {
      * the answer includes the signing key, which is never shown again.
      */
     @PostMapping("/v1/pos/terminals/{terminalId}/tap-point")
-    public PosTapService.TapPoint issueTapPoint(@PathVariable UUID terminalId,
+    public ResponseEntity<PosTapService.TapPoint> issueTapPoint(@PathVariable UUID terminalId,
                                                 @RequestBody(required = false) IssueTagRequest req) {
         access.manage(TERMINAL, terminalId);
-        return taps.issue(terminalId, req != null && Boolean.TRUE.equals(req.signed()), Actor.current().subject());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(taps.issue(terminalId, req != null && Boolean.TRUE.equals(req.signed()), Actor.current().subject()));
     }
 
     @DeleteMapping("/v1/pos/terminals/{terminalId}/tap-point")
@@ -82,9 +85,10 @@ public class PosTapController {
 
     /** Called by the customer's phone after it opens the tag's address. POST, so link previews do not count as taps. */
     @PostMapping("/v1/public/tap/{token}")
-    public PosTapService.TapResult tap(@PathVariable String token,
+    public ResponseEntity<PosTapService.TapResult> tap(@PathVariable String token,
                                        @RequestBody(required = false) PosTapService.TapProof proof) {
-        return taps.tap(token, proof);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(taps.tap(token, proof));
     }
 
     private PosOrderService.PosOrder requireOrder(com.elepay.merchant.MerchantAccess.Access caller, UUID orderId) {
