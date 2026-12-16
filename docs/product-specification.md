@@ -33,7 +33,7 @@ ELEPAY may accept foreign-issued payment cards and collect payments in supported
 
 ELEPAY operates customer and merchant accounts, checkout and payment APIs, payment processing, wallets, the authoritative ledger, refunds, disputes, payout instructions, reconciliation and settlement reporting. ELEPAY processes internal wallet transfers and wallet-funded merchant payments on its own ledger. Its multi-merchant checkout allocates one payment across sellers, delivery partners and fees, with traceable settlement and refunds for each allocation. Connect through the interfaces available to ELEPAY for banks, mobile-money operators, card acquiring partners or processors, and FX conversion partners for domestic merchant settlement.
 
-Implementation should prioritize the bank, mobile-money and acquiring connections ELEPAY can obtain. Paystack and Hubtel are outside the required processing path. Keep network adapters independent so a new connection can be added without moving merchant balances or changing checkout rules.
+Keep network adapters independent so a new connection can be added without moving merchant balances or changing checkout rules.
 
 ## Platform API orders
 

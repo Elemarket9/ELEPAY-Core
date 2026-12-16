@@ -42,6 +42,7 @@ public class KillSwitchService {
     public static final String REDIS_MODULE_PREFIX = "elepay:killswitch:module:";
 
     public static final String CARD_PAYMENTS = "card-payments";
+    // Preserve persisted Redis and SQL switch IDs across upgrades.
     public static final String MTN_COLLECTIONS = "mtn-collections";
     public static final String MTN_PAYOUTS = "mtn-payouts";
     public static final String CHECKOUT = "checkout";

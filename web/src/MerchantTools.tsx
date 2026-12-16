@@ -1576,7 +1576,7 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
   const [employees, reloadEmployees, empError] = useLoad<Employee[]>(`/v1/payroll/employees/merchant/${merchantId}`, []);
   const [runs, reloadRuns, runError] = useLoad<PayrollRun[]>(`/v1/payroll/runs/merchant/${merchantId}`, []);
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ name: "", phone: "", ssnit: "", tin: "", payBy: "momo" as "momo" | "bank", network: "MTN", momo: "", bankCode: "", account: "", salary: "", allowances: "" });
+  const [form, setForm] = useState({ name: "", phone: "", ssnit: "", tin: "", payBy: "momo" as "momo" | "bank", network: "", momo: "", bankCode: "", account: "", salary: "", allowances: "" });
   const now = new Date();
   const [period, setPeriod] = useState({ month: now.getMonth() + 1, year: now.getFullYear() });
   const [open, setOpen] = useState<PayrollRun | null>(null);
@@ -1664,11 +1664,10 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
             <label>Pay by<select value={form.payBy} onChange={(e) => setForm({ ...form, payBy: e.target.value as "momo" | "bank" })}>
               <option value="momo">Mobile money</option><option value="bank">Bank account</option></select></label>
             {form.payBy === "momo" ? <>
-              <label>Network<select value={form.network} onChange={(e) => setForm({ ...form, network: e.target.value })}>
-                <option value="MTN">MTN</option><option value="TELECEL">Telecel</option><option value="AIRTELTIGO">AirtelTigo</option></select></label>
+              <label>Network<input required value={form.network} onChange={e => setForm({ ...form, network: e.target.value.trim().toUpperCase() })} /></label>
               <label>MoMo number<input value={form.momo} onChange={(e) => setForm({ ...form, momo: e.target.value })} required /></label>
             </> : <>
-              <label>Bank code<input value={form.bankCode} onChange={(e) => setForm({ ...form, bankCode: e.target.value.toUpperCase() })} required placeholder="e.g. GCB" /></label>
+              <label>Bank code<input value={form.bankCode} onChange={(e) => setForm({ ...form, bankCode: e.target.value.toUpperCase() })} required placeholder="Bank code" /></label>
               <label>Account number<input value={form.account} onChange={(e) => setForm({ ...form, account: e.target.value })} required /></label>
             </>}
           </div>

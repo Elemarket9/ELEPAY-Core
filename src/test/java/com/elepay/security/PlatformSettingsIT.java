@@ -157,7 +157,7 @@ class PlatformSettingsIT extends PostgresTestBase {
                 "risk.velocity.window_24h.max_amount", "credit.underwriting.base_factor_rate",
                 "lending.delinquency.default_days", "agents.tier3.daily_limit", "wallet.limits.max_daily",
                 "payouts.large_payout_threshold", "settlement.max_hold_days", "fx.rate.ttl_minutes",
-                "bills.ecg.rate.commercial", "pos.reconciliation.max_tolerance", "kds.receipt.footer");
+                "pos.reconciliation.max_tolerance", "kds.receipt.footer");
         // Every stored default passes its own validation.
         for (var v : settings.list()) {
             assertThat(settings.validate(v.key(), v.defaultValue())).isEqualTo(v.defaultValue());

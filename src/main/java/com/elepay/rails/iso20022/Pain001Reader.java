@@ -25,9 +25,9 @@ import org.w3c.dom.NodeList;
  * <p>Destination conventions:
  * <ul>
  *   <li>Bank account: {@code CdtrAcct/Id/Othr/Id} (or {@code IBAN}); receiving bank in
- *       {@code CdtrAgt/FinInstnId/ClrSysMmbId/MmbId} (GhIPSS bank code) or {@code BICFI}.</li>
+ *       {@code CdtrAgt/FinInstnId/ClrSysMmbId/MmbId} (bank code) or {@code BICFI}.</li>
  *   <li>Mobile money wallet: {@code CdtrAcct/Id/Othr/SchmeNm/Prtry} = {@code MSISDN} (or {@code MOMO}), the
- *       phone number in {@code Othr/Id}, and the network ({@code mtn}, {@code telecel}, {@code airteltigo})
+ *       phone number in {@code Othr/Id}, and the network code
  *       in {@code CdtrAgt/FinInstnId/ClrSysMmbId/MmbId}.</li>
  * </ul>
  */

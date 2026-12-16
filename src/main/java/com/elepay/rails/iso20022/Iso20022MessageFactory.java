@@ -189,7 +189,7 @@ public class Iso20022MessageFactory {
         xml.append("      <MsgId>").append(msgId).append("</MsgId>\n");
         xml.append("      <CreDtTm>").append(now.format(ISO_DT)).append("</CreDtTm>\n");
         xml.append("      <NbOfTxs>").append(nbOfTxs).append("</NbOfTxs>\n");
-        xml.append("      <SttlmInf><SttlmMtd>CLRG</SttlmMtd><ClrSys><Prtry>GHIPSS</Prtry></ClrSys></SttlmInf>\n");
+        xml.append("      <SttlmInf><SttlmMtd>CLRG</SttlmMtd></SttlmInf>\n");
         xml.append("    </GrpHdr>\n");
 
         for (var tx : transfers) {

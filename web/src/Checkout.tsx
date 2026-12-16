@@ -30,7 +30,6 @@ interface PaymentStatus {
   qrPayload?: string | null;
 }
 
-const networkLabels: Record<string, string> = { mtn: "MTN MoMo", telecel: "Telecel Cash", airteltigo: "AT Money" };
 
 export function resolveInitialMethod(methods: Pick<MethodTotal, "method">[], currentMethod?: string): string {
   if (currentMethod && methods.some((m) => m.method === currentMethod)) {
@@ -130,7 +129,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
       ]);
       setCheckout(c);
       const networks = c.momoNetworks ?? [];
-      setNetwork(prev => networks.includes(prev) ? prev : networks[0] ?? "");
+      setNetwork(prev => networks.includes(prev) ? prev : "");
       setMethod((prev) => resolveInitialMethod(c.methods, prev || (tapped ? tapMethod(c.methods, signedIn) : undefined)));
       setStatus(s);
       if (s.qrPayload) setRailQrPayload(s.qrPayload);
@@ -460,7 +459,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                                   setNetwork(v);
                                 }}
                               >
-                                {networkLabels[v] ?? v.toUpperCase()}
+                                {v.toUpperCase()}
                               </button>
                             ))}
                           </div>

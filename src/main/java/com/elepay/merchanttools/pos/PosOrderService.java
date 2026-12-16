@@ -37,7 +37,13 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class PosOrderService {
-    private static final Set<String> MOMO_NETWORKS = Set.of("mtn", "telecel", "airteltigo");
+    private java.util.Set<String> configuredNetworks = com.elepay.common.MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(com.elepay.common.MomoNetworks.COLLECTION)
+    void configureNetworks(String csv) {
+        configuredNetworks = com.elepay.common.MomoNetworks.parse(csv);
+    }
+
     private static final Set<String> PAYABLE_STATUSES = Set.of("PENDING", "PARTIAL");
     private static final Set<String> RESTAURANT_ORDER_TYPES = Set.of("DINE_IN", "TAKEAWAY", "TAKEOUT", "DELIVERY", "RESTAURANT");
 
@@ -968,8 +974,8 @@ public class PosOrderService {
             case MOMO -> {
                 String msisdn = References.msisdn(req.phone());
                 String network = req.network() == null ? null : req.network().trim().toLowerCase();
-                if (network == null || !MOMO_NETWORKS.contains(network)) {
-                    throw ApiException.badRequest("invalid_network", "Choose mtn, telecel or airteltigo");
+                if (network == null || !configuredNetworks.contains(network)) {
+                    throw ApiException.badRequest("invalid_network", "Choose a configured mobile money network");
                 }
                 var railRes = checkout.startAndSubmitRail(linkRecord.checkoutRef(), "momo", msisdn, network, req.email());
                 yield new TenderResult(orderId, order.status(), TenderType.MOMO, linkRecord.amount(),
@@ -986,7 +992,7 @@ public class PosOrderService {
             }
             case GHQR -> {
                 String terminalRef = order.terminalId() != null ? order.terminalId().toString().replace("-", "") : "POS";
-                // Show the code the rail generated: its reference is the one GhIPSS reports back on payment.
+                // Show the code the rail generated: its reference is the one the rail reports back on payment.
                 var railRes = checkout.startAndSubmitRail(linkRecord.checkoutRef(), "ghqr", null, null, req.email());
                 if (railRes.redirectUrl() == null || railRes.redirectUrl().isBlank()) {
                     throw ApiException.unprocessable("ghqr_unavailable", "GhQR is not available right now; choose another way to pay");

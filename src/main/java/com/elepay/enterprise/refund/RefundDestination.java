@@ -10,7 +10,7 @@ public enum RefundDestination {
     EXTERNAL_WALLET,
 
     /**
-     * Credit back directly to customer's mobile money wallet (MTN, Telecel, AirtelTigo).
+     * Credit back directly to customer's mobile money wallet.
      */
     DOMESTIC_MOMO,
 

@@ -186,7 +186,7 @@ public final class EmvcoQr {
             return this;
         }
 
-        /** Tag 26 sub 00: the scheme identifier other apps route on (GhIPSS-assigned for GhQR). */
+        /** Tag 26 sub 00: the scheme identifier other apps route on (scheme-assigned for GhQR). */
         public Builder schemeId(String id) {
             this.schemeId = id;
             return this;

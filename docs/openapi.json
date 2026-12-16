@@ -467,6 +467,7 @@
       },
       "AvailableTenders" : {
         "properties" : {
+          "momoNetworks" : { "type" : "array", "items" : { "type" : "string" } },
           "elepayPayments" : {
             "type" : "boolean"
           },
@@ -16628,10 +16629,15 @@
         "tags" : [ "compliance-operations" ]
       }
     },
-    "/v1/ops/compliance/mml-transactions" : {
+    "/v1/ops/compliance/rail-transactions" : {
       "get" : {
-        "operationId" : "mmlTransactions",
+        "operationId" : "railTransactions",
         "parameters" : [ {
+          "in" : "query",
+          "name" : "rail",
+          "required" : true,
+          "schema" : { "type" : "string" }
+        }, {
           "in" : "query",
           "name" : "days",
           "required" : false,
@@ -18151,67 +18157,6 @@
           }
         },
         "tags" : [ "observability-controller" ]
-      }
-    },
-    "/v1/ops/mtn/balance" : {
-      "get" : {
-        "operationId" : "balance",
-        "parameters" : [ {
-          "in" : "query",
-          "name" : "direction",
-          "required" : false,
-          "schema" : {
-            "default" : "payout",
-            "type" : "string"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/AccountBalance"
-                }
-              }
-            },
-            "description" : "OK"
-          }
-        },
-        "tags" : [ "mtn-ops-controller" ]
-      }
-    },
-    "/v1/ops/mtn/validate-account" : {
-      "get" : {
-        "operationId" : "validateAccount",
-        "parameters" : [ {
-          "in" : "query",
-          "name" : "direction",
-          "required" : false,
-          "schema" : {
-            "default" : "payout",
-            "type" : "string"
-          }
-        }, {
-          "in" : "query",
-          "name" : "msisdn",
-          "required" : true,
-          "schema" : {
-            "type" : "string"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/AccountValidation"
-                }
-              }
-            },
-            "description" : "OK"
-          }
-        },
-        "tags" : [ "mtn-ops-controller" ]
       }
     },
     "/v1/ops/overview" : {
@@ -21644,7 +21589,7 @@
           "name" : "network",
           "required" : false,
           "schema" : {
-            "default" : "mtn",
+            "default" : "",
             "type" : "string"
           }
         }, {

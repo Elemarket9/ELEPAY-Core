@@ -58,6 +58,7 @@ class EnterpriseRefundPersistenceIT extends PostgresTestBase {
         // 2. First refund of 6,000 pesewas
         EnterpriseRefundService serviceBeforeRestart = new EnterpriseRefundService(
                 ledger, refundCalculator, liabilityTracker, checkoutService, walletEngine, db);
+        serviceBeforeRestart.configureNetworks("mtn,telecel,airteltigo");
         String refundKey = "rf-key-" + orderRef;
         var first = serviceBeforeRestart.processRefund(new EnterpriseItemRefundRequest(
                 refundKey, enterpriseId, orderRef, null, "cust-1",
@@ -73,6 +74,7 @@ class EnterpriseRefundPersistenceIT extends PostgresTestBase {
         EnterpriseCheckoutService freshCheckoutService = new EnterpriseCheckoutService(ledger, splitter, db);
         EnterpriseRefundService serviceAfterRestart = new EnterpriseRefundService(
                 ledger, refundCalculator, liabilityTracker, freshCheckoutService, walletEngine, db);
+        serviceAfterRestart.configureNetworks("mtn,telecel,airteltigo");
 
         // 3a. Idempotent retry after restart must hit DB and return replayed = true
         var replay = serviceAfterRestart.processRefund(new EnterpriseItemRefundRequest(
@@ -127,6 +129,7 @@ class EnterpriseRefundPersistenceIT extends PostgresTestBase {
 
         EnterpriseRefundService refundService = new EnterpriseRefundService(
                 ledger, refundCalculator, liabilityTracker, checkoutService, walletEngine, db);
+        refundService.configureNetworks("mtn,telecel,airteltigo");
         var refund = refundService.processRefund(new EnterpriseItemRefundRequest(
                 "rf-usd-" + orderRef, enterpriseId, orderRef, null, "cust-usd",
                 RefundDestination.BANK_ACCOUNT, Map.of(),

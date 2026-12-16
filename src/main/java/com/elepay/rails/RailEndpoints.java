@@ -129,7 +129,7 @@ public class RailEndpoints {
     @GetMapping("/v1/rails/routes/select")
     public SmartPaymentRouter.SelectedRoute selectRoute(
             @RequestParam(defaultValue = "momo") String channel,
-            @RequestParam(defaultValue = "mtn") String network,
+            @RequestParam(defaultValue = "") String network,
             @RequestParam(defaultValue = "1000") long amount,
             @RequestParam(defaultValue = "GHS") String currency
     ) {

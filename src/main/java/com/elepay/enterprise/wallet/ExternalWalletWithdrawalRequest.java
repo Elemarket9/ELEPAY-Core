@@ -1,7 +1,7 @@
 package com.elepay.enterprise.wallet;
 
 /**
- * Request to withdraw external/white-label wallet balances to domestic payment rails (e.g. MTN MoMo).
+ * Request to withdraw external/white-label wallet balances to domestic payment rails.
  */
 public record ExternalWalletWithdrawalRequest(
         String idempotencyKey,

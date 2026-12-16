@@ -11,7 +11,6 @@ import {
   isPollStatusFailed,
   isTerminalStatusFailed,
   isTerminalStatusPaid,
-  MOMO_NETWORKS,
   MomoNetwork,
   NfcTapResult,
   NormalizedNfcTapResult,
@@ -37,7 +36,7 @@ const EXTERNAL_TENDER_META: Record<ExternalTenderMode, { label: string; placehol
   },
   EXTERNAL_MOMO: {
     label: "Own MoMo",
-    placeholder: "e.g. MTN-TXN-8841209",
+    placeholder: "e.g. TXN-8841209",
     hint: "Record payment received on your own MoMo merchant SIM (excluded from cash drawer; ELEPAY never touches funds).",
   },
   EXTERNAL_POS: {
@@ -222,7 +221,7 @@ export function PosTenderPanel({
   const [bankAmountInput, setBankAmountInput] = useState("");
   const [bankReference, setBankReference] = useState("");
   const [momoPhone, setMomoPhone] = useState("");
-  const [momoNetwork, setMomoNetwork] = useState<MomoNetwork>("mtn");
+  const [momoNetwork, setMomoNetwork] = useState<MomoNetwork>("");
   const [nfcKsn, setNfcKsn] = useState("");
   const [nfcEmvTlvHex, setNfcEmvTlvHex] = useState("");
   const [nfcMaskedPan, setNfcMaskedPan] = useState("");
@@ -582,6 +581,7 @@ export function PosTenderPanel({
   async function startMomoPush() {
     setError(null);
     setPartialNotice(null);
+    if (!availableTenders.momoNetworks?.includes(momoNetwork)) { setError("Choose an available mobile money network."); return; }
     const msisdn = normalizeGhanaPhone(momoPhone);
     if (!msisdn) {
       setError("Enter a valid Ghana MoMo number, e.g. 024 123 4567");
@@ -1058,9 +1058,10 @@ export function PosTenderPanel({
               <div className="grid-2">
                 <label style={{ marginTop: 0 }}>
                   Network
-                  <select value={momoNetwork} onChange={(e) => setMomoNetwork(e.target.value as MomoNetwork)}>
-                    {MOMO_NETWORKS.map((n) => (
-                      <option key={n.value} value={n.value}>{n.label}</option>
+                  <select value={momoNetwork} onChange={e => setMomoNetwork(e.target.value)}>
+                    <option value="">Choose a network</option>
+                    {(availableTenders.momoNetworks ?? []).map(code => (
+                      <option key={code} value={code}>{code.toUpperCase()}</option>
                     ))}
                   </select>
                 </label>

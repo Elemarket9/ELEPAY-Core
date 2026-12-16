@@ -14,6 +14,7 @@ export type TillTender =
   | "EXTERNAL_POS";
 
 export interface AvailableTenders {
+  momoNetworks?: string[];
   tenders: string[];
   elepayPayments: boolean;
   recordedPayments: boolean;

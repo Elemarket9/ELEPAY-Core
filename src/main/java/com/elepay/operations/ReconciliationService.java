@@ -30,7 +30,7 @@ import java.util.*;
  * Implements:
  * - Algorithm 049: Exact 4-way matching (statement line -> rail tx -> journal tx -> commercial checkout/payout/wallet)
  * - Algorithm 052: Fuzzy statement matching for truncated references and timestamp/amount tolerance
- * - Algorithm 053: Partner fee verification against contracted schedules (MTN, Telecel, GHIPSS)
+ * - Algorithm 053: Partner fee verification against contracted schedules
  * - Algorithm 054: Suspense aging buckets (0-30, 31-60, 61-90, 90+ days) and maker-checker clearing
  * - Algorithm 079: Dual-control maker-checker enforcement
  */
@@ -915,15 +915,8 @@ public class ReconciliationService {
             int version
     ) {}
 
-    private static final Map<String, PartnerFeeSchedule> DEFAULT_FEE_SCHEDULES = Map.of(
-            "mtn", new PartnerFeeSchedule("mtn", 100, 0, 1000L, 1),
-            "telecel", new PartnerFeeSchedule("telecel", 75, 0, null, 1),
-            "airteltigo", new PartnerFeeSchedule("airteltigo", 75, 0, null, 1),
-            "ghipss", new PartnerFeeSchedule("ghipss", 0, 50, null, 1)
-    );
-
     public PartnerFeeSchedule getFeeSchedule(String rail) {
-        String r = rail.toLowerCase();
+        String r = rail.toLowerCase(java.util.Locale.ROOT);
         try {
             Boolean exists = db.sql("SELECT to_regclass('public.partner_fee_schedule') IS NOT NULL")
                     .query(Boolean.class).single();
@@ -931,7 +924,7 @@ public class ReconciliationService {
                 var row = db.sql("""
                         SELECT rail, fee_bps, fixed_fee_pesewas, cap_pesewas, version
                         FROM partner_fee_schedule
-                        WHERE lower(rail) = :r OR :r LIKE ('%' || lower(rail) || '%')
+                        WHERE lower(rail) = :r
                         ORDER BY version DESC LIMIT 1""")
                         .param("r", r)
                         .query((rs, i) -> new PartnerFeeSchedule(
@@ -946,12 +939,7 @@ public class ReconciliationService {
                 }
             }
         } catch (Exception ignored) {
-            // Table check failed, fall back to versioned in-code configuration
-        }
-        for (var entry : DEFAULT_FEE_SCHEDULES.entrySet()) {
-            if (r.contains(entry.getKey())) {
-                return entry.getValue();
-            }
+            // No verified schedule is available.
         }
         return null;
     }

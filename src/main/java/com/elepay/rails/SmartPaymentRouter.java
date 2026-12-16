@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * Algorithm 014: Smart payment routing.
- * Selects optimal payment rail across MTN, Telecel, AirtelTigo, GHIPSS (banks), and Card
+ * Selects optimal payment rail from configured routes
  * based on channel capability, cost (bps & fixed fee), circuit health, and measured success rate.
  */
 @Service
@@ -61,16 +61,11 @@ public class SmartPaymentRouter {
             throw ApiException.badRequest("invalid_amount", "Amount must be positive");
         }
         String cleanChannel = channel != null ? channel.toLowerCase(Locale.ROOT) : "momo";
-        String cleanNetwork = network != null ? network.toLowerCase(Locale.ROOT) : "mtn";
+        String cleanNetwork = network != null ? network.toLowerCase(Locale.ROOT) : "";
 
         List<RouteConfig> configs = loadConfigs(cleanChannel, cleanNetwork);
         if (configs.isEmpty()) {
-            // Default fallback
-            String railName = defaultRailFor(cleanChannel, cleanNetwork);
-            if (!rails.names().contains(railName) || !healthDetector.isRailHealthyForRouting(railName))
-                throw ApiException.unprocessable("rail_unavailable", "No operational payment connection for this route");
-            return new SelectedRoute(railName, cleanChannel, cleanNetwork, 0L, 0.0,
-                    healthDetector.getHealth(railName).circuitState(), null, "configured_routing");
+            throw ApiException.unprocessable("rail_unavailable", "No configured route for this channel and network");
         }
 
         // Rank candidates
@@ -163,28 +158,10 @@ public class SmartPaymentRouter {
     }
 
     private List<RouteConfig> defaultConfigsFor(String channel, String network) {
-        if ("momo".equals(channel) && "mtn".equals(network)) {
-            return List.of(new RouteConfig(UUID.randomUUID(), "momo", "mtn", "mtn", null, settings.getInt(RailSettings.ROUTE_COST_MTN), 0, 1, true));
-        }
-        if ("momo".equals(channel) && "telecel".equals(network)) {
-            return List.of(new RouteConfig(UUID.randomUUID(), "momo", "telecel", "telecel", null, settings.getInt(RailSettings.ROUTE_COST_TELECEL), 0, 1, true));
-        }
-        if ("momo".equals(channel) && "airteltigo".equals(network)) {
-            return List.of(new RouteConfig(UUID.randomUUID(), "momo", "airteltigo", "airteltigo", null, settings.getInt(RailSettings.ROUTE_COST_AIRTELTIGO), 0, 1, true));
-        }
-        if ("bank".equals(channel)) {
-            return List.of(new RouteConfig(UUID.randomUUID(), "bank", "ghipss", "ghipss", null, 0, settings.getLong(RailSettings.ROUTE_COST_GHIPSS), 1, true));
-        }
         if ("card".equals(channel)) {
             return List.of(new RouteConfig(UUID.randomUUID(), "card", "card", "card", null, settings.getInt(RailSettings.ROUTE_COST_CARD), 0, 1, true));
         }
         return List.of();
-    }
-
-    private String defaultRailFor(String channel, String network) {
-        if ("card".equals(channel)) return "card";
-        if ("bank".equals(channel)) return "ghipss";
-        return network;
     }
 
     private RouteConfig mapConfig(java.sql.ResultSet rs, int i) throws java.sql.SQLException {

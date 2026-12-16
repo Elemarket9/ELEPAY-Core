@@ -17,7 +17,7 @@ Run `mvn verify` with Docker to let Testcontainers start PostgreSQL 18. To use a
 
 | Endpoint | Purpose |
 | --- | --- |
-| POST /v1/wallet/recipients/lookup | Check one complete destination. Body: `rail` (`wallet`, `momo` or `bank`) plus `phone`, or `phone` and `network` (`mtn`, `telecel`, `airteltigo`), or `bankCode` and `accountNumber`. Local (`024…`) and international (`+233 24…`) forms of a Ghana number are the same destination. |
+| POST /v1/wallet/recipients/lookup | Check one complete destination. Body: `rail` (`wallet`, `momo` or `bank`) plus `phone`, or `phone` and `network` (configured network code), or `bankCode` and `accountNumber`. Local (`024…`) and international (`+233 24…`) forms of a Ghana number are the same destination. |
 | POST /v1/wallet/transfers/preview | Body: `confirmationId`, `amount`. Returns the verified name, destination, amount, fee and total for the final confirmation screen. |
 | POST /v1/wallet/transfers/confirmed | Body: `confirmationId`, `amount`, with an `Idempotency-Key` header. Executes the transfer to the confirmed recipient. |
 | PUT /v1/ops/customers/{id}/phone, PUT /v1/ops/customers/{id}/status | Operations reassign a number or freeze/close a wallet. Both revoke outstanding confirmations and are audited. |

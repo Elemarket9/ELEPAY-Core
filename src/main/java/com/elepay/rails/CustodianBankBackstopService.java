@@ -336,7 +336,11 @@ public class CustodianBankBackstopService {
 
     /** Simulated collections are never counted as money in the trust account. */
     private List<String> trustAssetRails() {
-        List<String> live = List.of("mtn", "telecel", "airteltigo", "ghipss", "card", "custodian", "bank");
+        List<String> live = new java.util.ArrayList<>(List.of("card", "custodian", "bank"));
+        if (env != null) {
+            var configured = com.elepay.common.MomoNetworks.parse(env.getProperty("elepay.custodian.trust-rails", ""));
+            configured.stream().filter(name -> !"sandbox".equals(name)).forEach(live::add);
+        };
         if (com.elepay.common.RuntimeMode.isProduction(env)) return live;
         List<String> all = new java.util.ArrayList<>(live);
         all.add("sandbox");
@@ -775,8 +779,8 @@ public class CustodianBankBackstopService {
                     last_reconciled_bank_balance_pesewas, outflow_frozen, updated_by
                 ) VALUES (
                     '00000000-0000-0000-0000-000000000049',
-                    :code, 'GCB', '10102030405060', 'GHS',
-                    50000000000, 10000000000, 0, NULL, false, 'system'
+                    :code, 'UNCONFIGURED', 'UNCONFIGURED', 'GHS',
+                    50000000000, 10000000000, 0, NULL, true, 'system'
                 ) ON CONFLICT (account_code) DO NOTHING""")
                 .param("code", PRIMARY_TRUST_CODE).update();
     }

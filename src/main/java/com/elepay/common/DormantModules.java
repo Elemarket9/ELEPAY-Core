@@ -50,7 +50,6 @@ public final class DormantModules implements ApplicationContextInitializer<Confi
      * money through a path that was never reviewed for launch (core audit, 2026-12-13).
      */
     public static final List<String> CLASSES = List.of(
-            "com.elepay.rails.GhipssClearingService",
             "com.elepay.cell.GlobalCellDirectoryService",
             "com.elepay.fx.FxTreasuryRevaluationService",
             "com.elepay.reconciliation.TenWayClearingReconciliationEngine",

@@ -10,8 +10,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class CarrierAndUtilityTest {
 
     private final AirtimeDataPurchaseEngine engine = new AirtimeDataPurchaseEngine(null, null, null, null);
-    private final DefaultUtilityProviderClient utilityClient = new DefaultUtilityProviderClient("", "", "", "");
-    private final DefaultCarrierIntegrationClient carrierClient = new DefaultCarrierIntegrationClient("", "", "", "", "", "");
+    private final DefaultUtilityProviderClient utilityClient = new DefaultUtilityProviderClient();
+    private final DefaultCarrierIntegrationClient carrierClient = new DefaultCarrierIntegrationClient();
 
     @Test
     @DisplayName("Detect mobile telco network from Ghanaian phone prefix")

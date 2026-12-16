@@ -1,24 +1,6 @@
-# Interoperability
+# Payment interoperability
 
-How ELEPAY connects to Ghana's shared payment infrastructure and to partner systems.
-Gap review: "ELEPAY Interoperability Gap Review" (December 2026).
-
-## GhIPSS Instant Pay (GIP)
-
-| Setting | Env var | Default | Purpose |
-| --- | --- | --- | --- |
-| `elepay.rails.ghipss.enabled` | `ELEPAY_GHIPSS_ENABLED` | `false` | Turns the GhIPSS rail on |
-| `elepay.rails.ghipss.wallet-institutions` | `ELEPAY_GHIPSS_WALLET_INSTITUTIONS` | empty | GhIPSS institution code per wallet network, `mtn=CODE,telecel=CODE,airteltigo=CODE` |
-| `elepay.rails.ghipss.mobile-money-fallback` | `ELEPAY_GHIPSS_MOMO_FALLBACK` | `false` | Pay wallets through GhIPSS mobile money interoperability when the network's own adapter is not connected |
-| `elepay.rails.ghipss.name-enquiry` | `ELEPAY_GHIPSS_NAME_ENQUIRY` | `true` | Check the registered account name before a payout |
-
-- Bank payouts must name the receiving bank (its GhIPSS code) in `network`; payouts without one are refused.
-- Every transfer carries `destinationInstitutionCode` and `destinationType` (`BANK` or `MOBILE_MONEY`).
-- Refunds over GIP are credit transfers back to the paying account and institution.
-- Name enquiry: response `00` = verified name, `14` / `25` = account not found, anything else = unavailable.
-
-GhIPSS issues its message specifications to participants. Confirm endpoint paths and field names
-(`/gip/v1/transfer`, `/gip/v1/name-enquiry`, `destinationInstitutionCode`, ...) during certification.
+No payment network is preselected. Install an adapter implementing PaymentRail, configure its network codes and verify end-to-end behavior before enabling a payment method. A phone prefix alone is insufficient for routing.
 
 ## GhQR
 
@@ -28,7 +10,7 @@ GhIPSS issues its message specifications to participants. Confirm endpoint paths
 | `elepay.ghqr.merchant-city` | `ELEPAY_GHQR_MERCHANT_CITY` | `Accra` |
 | `elepay.ghqr.mcc` | `ELEPAY_GHQR_MCC` | `5411` |
 
-Set `scheme-id` to the identifier GhIPSS assigns so other banks' and wallets' apps can route ELEPAY GhQR
+Set `scheme-id` to the identifier assigned by the scheme so other banks' and wallets' apps can route ELEPAY GhQR
 codes. Codes show the merchant's name, the payment reference (tag 62-05) and the terminal (tag 62-07).
 At the POS, the code displayed is the one the rail generated; it is marked paid when the checkout settles.
 

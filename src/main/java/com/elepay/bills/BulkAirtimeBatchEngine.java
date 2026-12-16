@@ -10,7 +10,7 @@ import java.util.*;
 
 /**
  * High-concurrency bulk airtime and data bundle batch distribution engine.
- * Dispatches mass corporate airtime disbursements across MTN, Telecel, and AT networks
+ * Dispatches mass corporate airtime disbursements across configured networks
  * with individual transaction logging and atomic double-entry funding deduction.
  */
 @Service
@@ -18,7 +18,7 @@ public class BulkAirtimeBatchEngine {
 
     public record AirtimeBatchItem(
             String recipientPhone,
-            String network, // 'MTN', 'TELECEL', 'AIRTELTIGO'
+            String network,
             long amountPesewas,
             String itemReference
     ) {}
@@ -151,7 +151,7 @@ public class BulkAirtimeBatchEngine {
             """)
                     .param("id", txnId)
                     .param("customerId", sponsorCustomerId)
-                    .param("carrier", item.network() != null ? item.network().toUpperCase() : "MTN")
+                    .param("carrier", java.util.Objects.requireNonNull(item.network(), "Carrier required").toUpperCase(java.util.Locale.ROOT))
                     .param("phone", item.recipientPhone())
                     .param("amt", item.amountPesewas())
                     .param("ref", dbRef)

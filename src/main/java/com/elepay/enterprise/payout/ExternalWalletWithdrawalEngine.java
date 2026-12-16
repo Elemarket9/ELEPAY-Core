@@ -22,12 +22,19 @@ import java.util.concurrent.ConcurrentHashMap;
  * External Wallet Withdrawal Engine.
  *
  * <p>Processes authorized customer withdrawal requests from enterprise-owned wallets
- * (e.g. a refund balance held in an enterprise-owned wallet) into domestic mobile money (MTN, Telecel, AirtelTigo) or bank rails.
+ * (e.g. a refund balance held in an enterprise-owned wallet) into domestic mobile money or bank rails.
  * Coordinates delegated token validation, settlement funding checks, Ghana E.164 phone verification,
  * Bank of Ghana KYC daily tier limits, sanctions screening, and domestic payout dispatch.
  */
 @Service
 public class ExternalWalletWithdrawalEngine {
+    private java.util.Set<String> configuredNetworks = com.elepay.common.MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(com.elepay.common.MomoNetworks.PAYOUT)
+    void configureNetworks(String csv) {
+        configuredNetworks = com.elepay.common.MomoNetworks.parse(csv);
+    }
+
 
     private final EnterpriseTokenService tokenService;
     private final EnterpriseSettlementFundingService fundingService;
@@ -83,8 +90,8 @@ public class ExternalWalletWithdrawalEngine {
             GhanaPhoneValidator.NormalizedPhone normalized = GhanaPhoneValidator.validateAndNormalize(destinationAccount);
             destinationAccount = normalized.canonicalE164();
             railType = "momo";
-            if (network == null || network.isBlank() || "unknown".equalsIgnoreCase(network)) {
-                network = normalized.network();
+            if (network == null || !configuredNetworks.contains(network.toLowerCase(java.util.Locale.ROOT))) {
+                throw ApiException.badRequest("invalid_network", "A destination network is required");
             }
         } else {
             railType = "bank";

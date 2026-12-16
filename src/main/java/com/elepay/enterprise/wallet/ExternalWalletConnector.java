@@ -59,7 +59,7 @@ public interface ExternalWalletConnector {
     ExternalWalletRefundResult refundToWallet(ExternalWalletRefundRequest request);
 
     /**
-     * Initiates a withdrawal from customer's wallet balance to domestic payment rails (e.g. MTN MoMo).
+     * Initiates a withdrawal from customer's wallet balance to domestic payment rails.
      */
     ExternalWalletWithdrawalResult requestWithdrawal(ExternalWalletWithdrawalRequest request);
 

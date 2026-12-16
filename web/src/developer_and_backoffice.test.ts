@@ -101,15 +101,8 @@ describe("Developer Platform and BackOffice Calculations", () => {
     expect(canonical.startsWith("elepay-request:v2")).toBe(true);
   });
 
-  it("verifies direct Ghanaian rails supported in WooCommerce plugin", () => {
-    const supportedRails = ["mtn_momo", "telecel_cash", "at_money", "ghipss_ghqr", "direct_card"];
-    expect(supportedRails).toContain("mtn_momo");
-    expect(supportedRails).toContain("telecel_cash");
-    expect(supportedRails).toContain("at_money");
-    expect(supportedRails).toContain("ghipss_ghqr");
-    expect(supportedRails).toContain("direct_card");
-    expect(supportedRails).not.toContain("paystack");
-    expect(supportedRails).not.toContain("hubtel");
+  it("leaves available payment methods to the checkout", async () => {
+    const { default: gateway } = await import("../../plugins/woocommerce-elepay/includes/class-wc-gateway-elepay.php?raw");
+    expect(gateway).not.toContain("supportedRails");
   });
 });
-

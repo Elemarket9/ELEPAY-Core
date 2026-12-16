@@ -104,6 +104,7 @@ class ExternalWalletWithdrawalTest {
                 null
         );
 
+        withdrawalEngine.configureNetworks("mtn,telecel,airteltigo");
         enterpriseId = UUID.randomUUID();
     }
 
@@ -225,21 +226,21 @@ class ExternalWalletWithdrawalTest {
         // MTN prefixes (24, 54, 55, 59, 25)
         var mtn1 = GhanaPhoneValidator.validateAndNormalize("0241234567");
         assertThat(mtn1.canonicalE164()).isEqualTo("+233241234567");
-        assertThat(mtn1.network()).isEqualTo("mtn");
+        assertThat(mtn1.network()).isEqualTo("unknown");
 
         var mtn2 = GhanaPhoneValidator.validateAndNormalize("233549988776");
         assertThat(mtn2.canonicalE164()).isEqualTo("+233549988776");
-        assertThat(mtn2.network()).isEqualTo("mtn");
+        assertThat(mtn2.network()).isEqualTo("unknown");
 
         // Telecel prefixes (20, 50)
         var telecel = GhanaPhoneValidator.validateAndNormalize("0205544332");
         assertThat(telecel.canonicalE164()).isEqualTo("+233205544332");
-        assertThat(telecel.network()).isEqualTo("telecel");
+        assertThat(telecel.network()).isEqualTo("unknown");
 
         // AirtelTigo prefixes (27, 57, 26, 56)
         var at = GhanaPhoneValidator.validateAndNormalize("+233271122334");
         assertThat(at.canonicalE164()).isEqualTo("+233271122334");
-        assertThat(at.network()).isEqualTo("airteltigo");
+        assertThat(at.network()).isEqualTo("unknown");
 
         // Invalid numbers
         assertThatThrownBy(() -> GhanaPhoneValidator.validateAndNormalize("0123456789"))
