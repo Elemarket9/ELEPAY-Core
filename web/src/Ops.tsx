@@ -8,6 +8,7 @@ import { CustomerSupport } from "./CustomerSupport";
 import { StaffRoles } from "./StaffRoles";
 import { Complaints } from "./Complaints";
 import { HelpEditor } from "./HelpCentre";
+import { Fraud } from "./Fraud";
 import { PaymentStops } from "./PaymentStops";
 import { formatMoney, parseMoney } from "./money";
 import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
@@ -68,7 +69,7 @@ function useOpsPrompt() {
 }
 
 const ALL_TABS = [
-  "Overview", "Customer Support", "Complaints", "Merchant Controls", "Maker-Checker", "Kill Switches", "Customer KYC", "Custodian Trust",
+  "Overview", "Customer Support", "Complaints", "Merchant Controls", "Maker-Checker", "Kill Switches", "Fraud", "Customer KYC", "Custodian Trust",
   "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings", "Help Centre", "Staff", "Security"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
@@ -79,6 +80,7 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   "Merchant Controls": <IconSliders size={15} />,
   "Maker-Checker": <IconShieldCheck size={15} />,
   "Kill Switches": <IconPower size={15} />,
+  Fraud: <IconShieldAlert size={15} />,
   "Customer KYC": <IconUsers size={15} />,
   "Custodian Trust": <IconLandmark size={15} />,
   Onboarding: <IconUserCheck size={15} />,
@@ -101,6 +103,7 @@ const TAB_DUTIES: Partial<Record<OpsTab, Duty[]>> = {
   "Merchant Controls": ["VIEW_MERCHANTS"],
   "Maker-Checker": ["VIEW_BUSINESS", "APPROVE_SUPPORT", "SUPPORT", "RESOLVE_DISPUTES", "CHANGE_ROUTES", "ONBOARD"],
   "Kill Switches": ["RISK"],
+  Fraud: ["VIEW_RISK"],
   "Customer KYC": ["RISK"],
   "Custodian Trust": ["VIEW_FINANCE"],
   Onboarding: ["ONBOARD"],
@@ -270,6 +273,7 @@ export function OpsConsole() {
                   {tab === "Merchant Controls" && <MerchantControls perms={me.permissions} canSeeMoney={can("VIEW_MERCHANT_MONEY")} isOpsAdmin={me.roles.includes("ops_admin")} isMainAdmin={me.roles.includes("main_admin") && me.roles.includes("ops_admin")} />}
                   {tab === "Maker-Checker" && <MakerChecker canApprove={me.permissions.canApproveMakerChecker ?? false} canApproveSupport={can("APPROVE_SUPPORT")} />}
                   {tab === "Kill Switches" && <KillSwitches />}
+                  {tab === "Fraud" && <Fraud canJudge={can("RISK")} />}
                   {tab === "Customer KYC" && <CustomerKyc />}
                   {tab === "Custodian Trust" && <CustodianTrust canManageFinance={me.permissions.canManageFinance ?? false} />}
                   {tab === "System Health" && <SystemHealth />}
@@ -1084,6 +1088,7 @@ export const ACTION_LABELS: Record<string, string> = {
   KYC_TIER_CHANGE: "Customer KYC Tier Change",
   PLATFORM_SETTING_CHANGE: "Business Setting Change",
   PAYMENT_ROUTE_CHANGE: "Payment Route Change",
+  FRAUD_MODEL_CHANGE: "Switch On Fraud Model",
 };
 
 function MakerChecker({ canApprove, canApproveSupport }: { canApprove: boolean; canApproveSupport: boolean }) {

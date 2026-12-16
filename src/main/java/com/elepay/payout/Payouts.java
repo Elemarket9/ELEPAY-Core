@@ -212,7 +212,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
                     : (actor != null ? actor : ownerType + ":" + owner);
             riskEngine.admit(new com.elepay.risk.RiskEngineService.AssessmentRequest(
                     riskActor, batchId.toString(), "PAYOUT", total, Ledger.GHS,
-                    owner.toString(), null, null, null, null, null, false, false, false, false, false, null), actor,
+                    receiverKey(items), null, null, null, null, null, false, false, false, false, false, null), actor,
                     com.elepay.common.Idempotency.sha256(json.writeValueAsString(items)), makerCheckerApproved);
         }
         db.sql("""
@@ -234,6 +234,13 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         audit.record(actor, "payout.batch_created", ownerType + ":" + owner, Map.of("batch", batchId.toString(),
                 "items", items.size(), "total", total));
         return batch(batchId);
+    }
+
+    /** Who is being paid, without storing an account number: the same receiver always gives the same key. */
+    private static String receiverKey(List<Item> items) {
+        if (items.size() > 1) return "batch";
+        Destination d = items.getFirst().destination();
+        return d == null ? "unknown" : "account:" + com.elepay.common.Idempotency.sha256(d.type() + "|" + d.network() + "|" + d.accountNumber());
     }
 
     private UUID createItem(String ownerType, UUID owner, UUID batchId, Item item, UUID retryOf, String actor) {

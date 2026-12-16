@@ -9,12 +9,11 @@ import java.util.UUID;
 /**
  * Unified orchestration service for ELEPAY Fraud & Risk Engine.
  * Coordinates all component risk evaluations (velocity, rules, device fingerprinting,
- * SIM swap, geo-velocity, account takeover and behavioral biometrics; the fraud model is recorded only)
+ * SIM swap, geo-velocity, account takeover and behavioral biometrics. {@link FraudModel} looks at the records afterwards and has no part in a decision)
  * and conditionally issues bound step-up challenges.
  */
 @Service
 public class RiskEngineService {
-    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RiskEngineService.class);
 
     private final VelocityService velocityService;
     private final RuleEngineService ruleEngineService;
@@ -27,7 +26,6 @@ public class RiskEngineService {
     private final MuleGraphService muleGraphService;
     private final SyntheticIdentityService syntheticIdentityService;
     private final BehavioralBiometricsService biometricsService;
-    private final GradientBoostedFraudModel mlFraudModel;
     private final ChargebackPredictionService chargebackService;
 
     public RiskEngineService(
@@ -42,7 +40,6 @@ public class RiskEngineService {
             MuleGraphService muleGraphService,
             SyntheticIdentityService syntheticIdentityService,
             BehavioralBiometricsService biometricsService,
-            GradientBoostedFraudModel mlFraudModel,
             ChargebackPredictionService chargebackService
     ) {
         this.velocityService = velocityService;
@@ -56,7 +53,6 @@ public class RiskEngineService {
         this.muleGraphService = muleGraphService;
         this.syntheticIdentityService = syntheticIdentityService;
         this.biometricsService = biometricsService;
-        this.mlFraudModel = mlFraudModel;
         this.chargebackService = chargebackService;
     }
 
@@ -93,8 +89,7 @@ public class RiskEngineService {
             GeoVelocityService.GeoVelocityResult geoResult,
             SimSwapService.SimSwapEvaluation simResult,
             AccountTakeoverService.AtoAssessment atoResult,
-            BehavioralBiometricsService.BiometricAssessment biometricResult,
-            GradientBoostedFraudModel.PredictionResult mlResult
+            BehavioralBiometricsService.BiometricAssessment biometricResult
     ) {}
 
     @Transactional
@@ -182,27 +177,7 @@ public class RiskEngineService {
             bioResult = biometricsService.evaluateTelemetry(req.telemetry());
         }
 
-        // 7. Fraud model: recorded for comparison, never part of the decision
-        var fraudFeatures = new GradientBoostedFraudModel.FraudFeatures(
-                req.amountMinorUnits(),
-                (int) velResult.stats().count1h(),
-                velResult.stats().amount24h(),
-                devResult != null ? devResult.riskScore() : 10,
-                geoResult != null ? geoResult.speedKmh() : 0.0,
-                simResult != null && simResult.swapAgeHours() != null ? simResult.swapAgeHours() : 500,
-                atoResult.atoScore(),
-                OffsetDateTime.now().getHour(),
-                devResult != null && devResult.isNewDeviceForActor(),
-                0
-        );
-        GradientBoostedFraudModel.PredictionResult mlResult = null;
-        try {
-            mlResult = mlFraudModel.predict(req.referenceId() != null ? req.referenceId() : UUID.randomUUID().toString(), fraudFeatures);
-        } catch (RuntimeException e) {
-            log.warn("Fraud model skipped for {}; the decision does not depend on it: {}", req.referenceId(), e.toString());
-        }
-
-        // 8. Rules engine composite evaluation
+        // 7. Rules engine composite evaluation
         var context = new RuleEngineService.RiskContext(
                 req.actorId(),
                 req.referenceId(),
@@ -215,11 +190,11 @@ public class RiskEngineService {
                 simResult,
                 atoResult,
                 bioResult,
-                mlResult
+                req.targetRecipient()
         );
         var ruleResult = ruleEngineService.evaluate(context);
 
-        // 9. Adaptive Step-up challenge issuance if decision is STEP_UP
+        // 8. Adaptive Step-up challenge issuance if decision is STEP_UP
         StepUpAuthService.StepUpChallenge challenge = null;
         if (issueChallenge && ruleResult.decision() == RiskDecision.STEP_UP) {
             var actionPayload = new StepUpAuthService.ActionPayload(
@@ -252,8 +227,7 @@ public class RiskEngineService {
                 geoResult,
                 simResult,
                 atoResult,
-                bioResult,
-                mlResult
+                bioResult
         );
     }
 
@@ -269,6 +243,5 @@ public class RiskEngineService {
     public MuleGraphService getMuleGraphService() { return muleGraphService; }
     public SyntheticIdentityService getSyntheticIdentityService() { return syntheticIdentityService; }
     public BehavioralBiometricsService getBiometricsService() { return biometricsService; }
-    public GradientBoostedFraudModel getMlFraudModel() { return mlFraudModel; }
     public ChargebackPredictionService getChargebackService() { return chargebackService; }
 }

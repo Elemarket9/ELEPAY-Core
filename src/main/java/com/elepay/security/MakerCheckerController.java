@@ -58,7 +58,7 @@ public class MakerCheckerController {
             case "DESTINATION_OPS_VERIFY" -> actor.requireOnboarding();
             case "PHONE_CHANGE" -> actor.requireSupport();
             case "PAYMENT_ROUTE_CHANGE" -> actor.require(Duty.CHANGE_ROUTES);
-            case "KYC_TIER_CHANGE" -> actor.requireFreezeRisk();
+            case "KYC_TIER_CHANGE", "FRAUD_MODEL_CHANGE" -> actor.requireFreezeRisk();
             default -> actor.requireOpsAdmin();
         }
     }

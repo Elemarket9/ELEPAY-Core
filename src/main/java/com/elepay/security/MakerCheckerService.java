@@ -50,7 +50,8 @@ public class MakerCheckerService {
             "REVENUE_SWEEP",
             "KYC_TIER_CHANGE",
             "PLATFORM_SETTING_CHANGE",
-            "PAYMENT_ROUTE_CHANGE"
+            "PAYMENT_ROUTE_CHANGE",
+            "FRAUD_MODEL_CHANGE"
     );
 
     private final JdbcClient db;

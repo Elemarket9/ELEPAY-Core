@@ -3336,6 +3336,20 @@
         },
         "type" : "object"
       },
+      "FraudOverview" : {
+        "properties" : {
+          "examples" : {
+            "$ref" : "#/components/schemas/Readiness"
+          },
+          "models" : {
+            "items" : {
+              "$ref" : "#/components/schemas/ModelView"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "GlobalKillSwitchRequest" : {
         "properties" : {
           "active" : {
@@ -3930,6 +3944,20 @@
             "type" : "array"
           }
         },
+        "type" : "object"
+      },
+      "Judgement" : {
+        "properties" : {
+          "fraud" : {
+            "type" : "boolean"
+          },
+          "note" : {
+            "maxLength" : 500,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "fraud" ],
         "type" : "object"
       },
       "KdsItem" : {
@@ -4967,6 +4995,39 @@
           }
         },
         "required" : [ "city" ],
+        "type" : "object"
+      },
+      "ModelView" : {
+        "properties" : {
+          "activatedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "activatedBy" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "results" : {
+            "$ref" : "#/components/schemas/Results"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "trainedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "trainedBy" : {
+            "type" : "string"
+          },
+          "version" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
         "type" : "object"
       },
       "ModifierGroup" : {
@@ -7168,6 +7229,27 @@
         },
         "type" : "object"
       },
+      "Readiness" : {
+        "properties" : {
+          "fraud" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "fraudNeeded" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "genuine" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "genuineNeeded" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "Receipt" : {
         "properties" : {
           "amount" : {
@@ -7972,6 +8054,58 @@
             "type" : "string"
           },
           "tableNumber" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Results" : {
+        "properties" : {
+          "alertsPerThousand" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "alertsThatWereFraud" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "amountOnlyAveragePrecision" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "auc" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "averagePrecision" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "currentModelAveragePrecision" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "fraud" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "fraudFound" : {
+            "format" : "double",
+            "type" : "number"
+          },
+          "genuine" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "testFraud" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "testPayments" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "verdict" : {
             "type" : "string"
           }
         },
@@ -17662,6 +17796,162 @@
           }
         },
         "tags" : [ "checkout-operations" ]
+      }
+    },
+    "/v1/ops/fraud" : {
+      "get" : {
+        "operationId" : "fraudOverview",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/FraudOverview"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "fraud-model-controller" ]
+      }
+    },
+    "/v1/ops/fraud/models" : {
+      "post" : {
+        "operationId" : "trainFraudModel",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ModelView"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "fraud-model-controller" ]
+      }
+    },
+    "/v1/ops/fraud/models/switch-off" : {
+      "post" : {
+        "operationId" : "switchOffFraudModel",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : {
+                    "type" : "string"
+                  },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "fraud-model-controller" ]
+      }
+    },
+    "/v1/ops/fraud/models/{id}/activate" : {
+      "post" : {
+        "operationId" : "activateFraudModel",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : {
+                    "type" : "string"
+                  },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "fraud-model-controller" ]
+      }
+    },
+    "/v1/ops/fraud/reviews" : {
+      "get" : {
+        "operationId" : "fraudReviews",
+        "parameters" : [ {
+          "in" : "query",
+          "name" : "reference",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/Review"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "fraud-model-controller" ]
+      }
+    },
+    "/v1/ops/fraud/reviews/{id}" : {
+      "post" : {
+        "operationId" : "judgePayment",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/Judgement"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "additionalProperties" : {
+                    "type" : "string"
+                  },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "fraud-model-controller" ]
       }
     },
     "/v1/ops/fx/corridors" : {
