@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import { Checkout } from "./Checkout";
-import { TAP_POLL_MS, TAP_WAIT_MS, type TapResult } from "./tapPay";
+import { TAP_POLL_MS, TAP_WAIT_MS, tapProof, type TapResult } from "./tapPay";
 import { BrandMark, IconLock, IconSmartphone } from "./ui/Icons";
 
 /**
@@ -13,6 +13,8 @@ export function TapPay({ token }: { token: string }) {
   const [error, setError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const [timedOut, setTimedOut] = useState(false);
+  const proof = useRef(tapProof(window.location.search));
+  const pass = useRef<string | null>(null);
 
   useEffect(() => {
     let stopped = false;
@@ -23,8 +25,13 @@ export function TapPay({ token }: { token: string }) {
     const look = async () => {
       let again = true;
       try {
-        const r = await api<TapResult>(`/v1/public/tap/${encodeURIComponent(token)}`, { method: "POST", anonymous: true });
+        const r = await api<TapResult>(`/v1/public/tap/${encodeURIComponent(token)}`, {
+          method: "POST",
+          anonymous: true,
+          ...(pass.current ? { body: { pass: pass.current } } : proof.current ? { body: proof.current } : {}),
+        });
         if (stopped) return;
+        pass.current = r.pass ?? null;
         setError(null);
         if (r.state === "READY" && r.reference) {
           // From here on this phone belongs to this bill: a refresh reopens it, never the next customer's.
@@ -42,7 +49,8 @@ export function TapPay({ token }: { token: string }) {
       if (Date.now() >= deadline) { setTimedOut(true); return; }
       timer = setTimeout(() => void look(), TAP_POLL_MS);
     };
-    void look();
+    // Deferred so an effect that is set up and torn down at once never spends a single-use signed tap.
+    timer = setTimeout(() => void look(), 0);
     return () => { stopped = true; if (timer) clearTimeout(timer); };
   }, [token, round]);
 

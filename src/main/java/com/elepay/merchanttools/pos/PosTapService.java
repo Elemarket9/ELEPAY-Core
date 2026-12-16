@@ -5,12 +5,14 @@ import com.elepay.common.ApiException;
 import com.elepay.common.Audit;
 import com.elepay.common.PaymentCustody;
 import com.elepay.common.PlatformSettings;
+import com.elepay.common.SecretProtector;
 import com.elepay.common.SettingValues;
 import com.elepay.merchant.MerchantAccess;
 import com.elepay.merchanttools.PosSettings;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -24,14 +26,18 @@ import org.springframework.transaction.annotation.Transactional;
  * Tap to pay by phone: the customer taps their own phone on the till's NFC tag and the till's live bill opens in
  * ELEPAY checkout, where they approve it with MoMo, wallet or any other enabled method.
  *
- * <p>The tag is a plain web address and is not a secret or a credential. Reading (or copying) it only ever lets
- * someone open the bill the till is showing at that moment and pay it. No card data is involved; contactless
+ * <p>A plain tag is a web address and is not a secret or a credential. Reading (or copying) it only ever lets
+ * someone open the bill the till is showing at that moment and pay it. A signed tag (NTAG 424 DNA) also proves each
+ * tap is fresh and came from that tag, so a copied address or a replayed tap opens nothing. No card data is involved; contactless
  * cards go through {@link PosNfcPaymentService}. A tap never moves money by itself: the customer approves on
  * the checkout page, and the order is marked paid only from the ledger-backed checkout.
  */
 @Service
 public class PosTapService {
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** How long one signed tap keeps waiting for, or reopening, its bill. */
+    private static final int PASS_SECONDS = 180;
+    private static final String SIGNED_PLACEHOLDERS = "?u=00000000000000&c=000000&m=0000000000000000";
 
     private final JdbcClient db;
     private final PosOrderService orders;
@@ -41,11 +47,12 @@ public class PosTapService {
     private final PaymentCustody custody;
     private final MerchantAccess merchants;
     private final Audit audit;
+    private final SecretProtector secrets;
     private SettingValues settings = SettingValues.DEFAULTS;
 
     public PosTapService(JdbcClient db, PosOrderService orders, PosTerminalService terminals,
                          PosCheckoutGateway checkout, PosTenderPolicy tenderPolicy, PaymentCustody custody,
-                         MerchantAccess merchants, Audit audit) {
+                         MerchantAccess merchants, Audit audit, SecretProtector secrets) {
         this.db = db;
         this.orders = orders;
         this.terminals = terminals;
@@ -54,6 +61,7 @@ public class PosTapService {
         this.custody = custody;
         this.merchants = merchants;
         this.audit = audit;
+        this.secrets = secrets;
     }
 
     @Autowired(required = false)
@@ -61,9 +69,16 @@ public class PosTapService {
         this.settings = platformSettings;
     }
 
-    /** The tag of one till. {@code url} is what gets written on the tag; null when the till has no tag. */
-    public record TapPoint(UUID terminalId, boolean active, String url, OffsetDateTime createdAt,
-                           OffsetDateTime lastTappedAt) {}
+    /**
+     * The tag of one till. {@code url} is what gets written on the tag; null when the till has no tag. For a signed
+     * tag it ends in zeros that the tag replaces on every tap, and {@code signingKey} is returned only once, when
+     * the tag is issued.
+     */
+    public record TapPoint(UUID terminalId, boolean active, boolean signed, String url, String signingKey,
+                           OffsetDateTime createdAt, OffsetDateTime lastTappedAt) {}
+
+    /** What the customer's phone sends: the signed part of the address, or the pass from an earlier signed tap. */
+    public record TapProof(String uid, String counter, String mac, UUID pass) {}
 
     /** A bill the till is showing to the next phone that taps. */
     public record TapSession(UUID orderId, UUID terminalId, String checkoutRef, String payUrl, long amountPesewas,
@@ -81,10 +96,13 @@ public class PosTapService {
         UNAVAILABLE
     }
 
-    public record TapResult(TapState state, String merchant, String reference) {}
+    /** {@code pass} is set only while a signed tap waits for a bill; the phone sends it back to keep looking. */
+    public record TapResult(TapState state, String merchant, String reference, UUID pass) {}
 
     private record PointRow(UUID id, UUID merchantId, UUID terminalId, String tagToken, OffsetDateTime createdAt,
-                            OffsetDateTime lastTappedAt) {}
+                            OffsetDateTime lastTappedAt, String signingKey, String tagUid, Integer lastCounter) {}
+
+    private record PassRow(UUID id, UUID tapSessionId) {}
 
     private record SessionRow(UUID id, String checkoutRef) {}
 
@@ -92,26 +110,34 @@ public class PosTapService {
 
     public TapPoint tapPoint(UUID terminalId) {
         return activePoint(terminalId, false).map(this::view)
-                .orElseGet(() -> new TapPoint(terminalId, false, null, null, null));
+                .orElseGet(() -> new TapPoint(terminalId, false, false, null, null, null, null));
     }
 
     /** Issues a new tag address for the till. Any earlier tag of this till stops working at once. */
     @Transactional
-    public TapPoint issue(UUID terminalId, String actor) {
+    public TapPoint issue(UUID terminalId, boolean signed, String actor) {
         var terminal = lockTerminal(terminalId);
         requireActive(terminal);
         revokeActive(terminalId);
         byte[] token = new byte[16];
         RANDOM.nextBytes(token);
+        UUID id = UUID.randomUUID();
+        String key = null;
+        if (signed) {
+            byte[] raw = new byte[16];
+            RANDOM.nextBytes(raw);
+            key = HexFormat.of().withUpperCase().formatHex(raw);
+        }
         db.sql("""
-                INSERT INTO pos_tap_point (id, merchant_id, terminal_id, tag_token, created_by)
-                VALUES (:id, :m, :t, :token, :by)""")
-                .param("id", UUID.randomUUID()).param("m", terminal.merchantId()).param("t", terminalId)
+                INSERT INTO pos_tap_point (id, merchant_id, terminal_id, tag_token, signing_key, created_by)
+                VALUES (:id, :m, :t, :token, :key, :by)""")
+                .param("id", id).param("key", signed ? secrets.wrapSecret(key, keyContext(id)) : null).param("m", terminal.merchantId()).param("t", terminalId)
                 .param("token", Base64.getUrlEncoder().withoutPadding().encodeToString(token))
                 .param("by", actor).update();
         audit.record(actor, "pos.tap_point_issued", "pos_terminal:" + terminalId,
-                Map.of("merchantId", terminal.merchantId().toString()));
-        return tapPoint(terminalId);
+                Map.of("merchantId", terminal.merchantId().toString(), "signed", signed));
+        TapPoint p = tapPoint(terminalId);
+        return new TapPoint(p.terminalId(), p.active(), p.signed(), p.url(), key, p.createdAt(), p.lastTappedAt());
     }
 
     /** Switches the till's tag off, for example when it is lost, damaged or tampered with. */
@@ -178,31 +204,79 @@ public class PosTapService {
 
     /** A phone tapped the tag: returns the bill the till is showing now, if any. Moves no money. */
     @Transactional
-    public TapResult tap(String token) {
+    public TapResult tap(String token, TapProof proof) {
         PointRow point = db.sql("""
                 UPDATE pos_tap_point p SET last_tapped_at = now()
                 FROM pos_terminal t
                 WHERE p.tag_token = :token AND p.status = 'ACTIVE' AND t.id = p.terminal_id AND t.status = 'ACTIVE'
-                RETURNING p.id, p.merchant_id, p.terminal_id, p.tag_token, p.created_at, p.last_tapped_at""")
+                RETURNING p.id, p.merchant_id, p.terminal_id, p.tag_token, p.created_at, p.last_tapped_at,
+                          p.signing_key, p.tag_uid, p.last_counter""")
                 .param("token", token).query(PointRow.class).optional()
                 .orElseThrow(PosTapService::unknownTag);
         var merchant = merchants.find(point.merchantId()).filter(m -> "active".equals(m.status()))
                 .orElseThrow(PosTapService::unknownTag);
         if (!tenderPolicy.elepayPaymentsEnabled() || !custody.isCustodial(point.merchantId())) {
-            return new TapResult(TapState.UNAVAILABLE, merchant.tradingName(), null);
+            return new TapResult(TapState.UNAVAILABLE, merchant.tradingName(), null, null);
         }
+        PassRow pass = point.signingKey() == null ? null : acceptSignedTap(point, proof);
         Optional<SessionRow> session = db.sql("""
                 SELECT id, checkout_ref FROM pos_tap_session
                 WHERE tap_point_id = :p AND status = 'READY' AND expires_at > now()""")
                 .param("p", point.id()).query(SessionRow.class).optional()
                 .filter(s -> checkout.isPayable(s.checkoutRef()));
+        if (pass != null && pass.tapSessionId() != null
+                && !session.map(SessionRow::id).filter(pass.tapSessionId()::equals).isPresent()) {
+            throw tapAgain(); // this tap already opened its bill; the next customer's bill needs a new tap
+        }
         if (session.isEmpty()) {
-            return new TapResult(TapState.WAITING, merchant.tradingName(), null);
+            return new TapResult(TapState.WAITING, merchant.tradingName(), null, pass == null ? null : pass.id());
+        }
+        if (pass != null) {
+            db.sql("UPDATE pos_tap_pass SET tap_session_id = :s WHERE id = :id")
+                    .param("s", session.get().id()).param("id", pass.id()).update();
         }
         db.sql("""
                 UPDATE pos_tap_session SET tap_count = tap_count + 1, first_tapped_at = COALESCE(first_tapped_at, now())
                 WHERE id = :id""").param("id", session.get().id()).update();
-        return new TapResult(TapState.READY, merchant.tradingName(), session.get().checkoutRef());
+        return new TapResult(TapState.READY, merchant.tradingName(), session.get().checkoutRef(),
+                pass == null ? null : pass.id());
+    }
+
+    /**
+     * Accepts a fresh signed tap once, or the pass an earlier one was given. The tag row is already locked by
+     * {@link #tap}, so two phones replaying the same tap cannot both pass the counter check.
+     */
+    private PassRow acceptSignedTap(PointRow point, TapProof proof) {
+        if (proof == null) throw tapAgain();
+        if (proof.pass() != null) {
+            return db.sql("SELECT id, tap_session_id FROM pos_tap_pass WHERE id = :id AND tap_point_id = :p AND expires_at > now()")
+                    .param("id", proof.pass()).param("p", point.id()).query(PassRow.class).optional()
+                    .orElseThrow(PosTapService::tapAgain);
+        }
+        byte[] key = HexFormat.of().parseHex(secrets.unwrapSecret(point.signingKey(), keyContext(point.id())));
+        if (!TapTagSignature.isValid(key, proof.uid(), proof.counter(), proof.mac())) throw tapAgain();
+        String uid = proof.uid().toUpperCase(java.util.Locale.ROOT);
+        int counter = TapTagSignature.counter(proof.counter());
+        if ((point.tagUid() != null && !point.tagUid().equals(uid))
+                || (point.lastCounter() != null && counter <= point.lastCounter())) {
+            throw tapAgain();
+        }
+        db.sql("UPDATE pos_tap_point SET tag_uid = :uid, last_counter = :c WHERE id = :id")
+                .param("uid", uid).param("c", counter).param("id", point.id()).update();
+        db.sql("DELETE FROM pos_tap_pass WHERE tap_point_id = :p AND expires_at < now()").param("p", point.id()).update();
+        UUID pass = UUID.randomUUID();
+        db.sql("INSERT INTO pos_tap_pass (id, tap_point_id, expires_at) VALUES (:id, :p, now() + make_interval(secs => :ttl))")
+                .param("id", pass).param("p", point.id()).param("ttl", PASS_SECONDS).update();
+        return new PassRow(pass, null);
+    }
+
+    /** One answer for a missing, forged, copied or replayed signature, so a probe learns nothing from it. */
+    private static ApiException tapAgain() {
+        return ApiException.conflict("tap_again", "Tap your phone on the tag again to see your bill.");
+    }
+
+    private static String keyContext(UUID tapPointId) {
+        return "pos_tap_point:" + tapPointId;
     }
 
     private static ApiException unknownTag() {
@@ -212,12 +286,15 @@ public class PosTapService {
     // ---- helpers ------------------------------------------------------------------------------
 
     private TapPoint view(PointRow p) {
-        return new TapPoint(p.terminalId(), true, checkout.tapUrl(p.tagToken()), p.createdAt(), p.lastTappedAt());
+        boolean signed = p.signingKey() != null;
+        return new TapPoint(p.terminalId(), true, signed,
+                checkout.tapUrl(p.tagToken()) + (signed ? SIGNED_PLACEHOLDERS : ""), null, p.createdAt(), p.lastTappedAt());
     }
 
     private Optional<PointRow> activePoint(UUID terminalId, boolean lock) {
         return db.sql("""
-                SELECT id, merchant_id, terminal_id, tag_token, created_at, last_tapped_at
+                SELECT id, merchant_id, terminal_id, tag_token, created_at, last_tapped_at,
+                       signing_key, tag_uid, last_counter
                 FROM pos_tap_point WHERE terminal_id = :t AND status = 'ACTIVE'""" + (lock ? " FOR UPDATE" : ""))
                 .param("t", terminalId).query(PointRow.class).optional();
     }

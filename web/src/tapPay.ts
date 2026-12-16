@@ -3,6 +3,15 @@ export interface TapResult {
   state: "READY" | "WAITING" | "UNAVAILABLE";
   merchant: string;
   reference: string | null;
+  /** Given to a signed tap that is waiting; sent back to keep looking, because a signed tap works only once. */
+  pass?: string | null;
+}
+
+/** The part of a signed tag's address that changes on every tap. Null for a plain tag. */
+export function tapProof(search: string): { uid: string; counter: string; mac: string } | null {
+  const q = new URLSearchParams(search);
+  const uid = q.get("u"), counter = q.get("c"), mac = q.get("m");
+  return uid && counter && mac ? { uid, counter, mac } : null;
 }
 
 /** How long a phone that tapped early keeps looking for the bill before asking the customer to tap again. */

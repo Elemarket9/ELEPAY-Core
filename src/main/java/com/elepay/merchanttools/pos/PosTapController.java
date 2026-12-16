@@ -39,11 +39,18 @@ public class PosTapController {
         return taps.tapPoint(terminalId);
     }
 
-    /** Issues the address to write on the till's NFC tag and switches off the till's previous tag. */
+    /** {@code signed} asks for an NTAG 424 DNA tag that signs every tap. Leave it out for a plain tag. */
+    public record IssueTagRequest(Boolean signed) {}
+
+    /**
+     * Issues the address to write on the till's NFC tag and switches off the till's previous tag. For a signed tag
+     * the answer includes the signing key, which is never shown again.
+     */
     @PostMapping("/v1/pos/terminals/{terminalId}/tap-point")
-    public PosTapService.TapPoint issueTapPoint(@PathVariable UUID terminalId) {
+    public PosTapService.TapPoint issueTapPoint(@PathVariable UUID terminalId,
+                                                @RequestBody(required = false) IssueTagRequest req) {
         access.manage(TERMINAL, terminalId);
-        return taps.issue(terminalId, Actor.current().subject());
+        return taps.issue(terminalId, req != null && Boolean.TRUE.equals(req.signed()), Actor.current().subject());
     }
 
     @DeleteMapping("/v1/pos/terminals/{terminalId}/tap-point")
@@ -75,8 +82,9 @@ public class PosTapController {
 
     /** Called by the customer's phone after it opens the tag's address. POST, so link previews do not count as taps. */
     @PostMapping("/v1/public/tap/{token}")
-    public PosTapService.TapResult tap(@PathVariable String token) {
-        return taps.tap(token);
+    public PosTapService.TapResult tap(@PathVariable String token,
+                                       @RequestBody(required = false) PosTapService.TapProof proof) {
+        return taps.tap(token, proof);
     }
 
     private PosOrderService.PosOrder requireOrder(com.elepay.merchant.MerchantAccess.Access caller, UUID orderId) {

@@ -5,6 +5,8 @@ import { canWriteTags, writeTag } from "../tapPay";
 interface TapPoint {
   terminalId: string;
   active: boolean;
+  signed: boolean;
+  signingKey: string | null;
   url: string | null;
   createdAt: string | null;
   lastTappedAt: string | null;
@@ -43,11 +45,13 @@ export function TapTagPanel({ terminalId }: { terminalId: string }) {
     return () => { stopped = true; };
   }, [path]);
 
-  const issue = () => {
+  const issue = (signed: boolean) => {
     if (point?.active && !window.confirm("The tag on this till now will stop working, and you will need to write a new one. Continue?")) return;
     void run(async () => {
-      setPoint(await api<TapPoint>(path, { method: "POST" }));
-      setMessage("Address ready. Write it to an NFC tag, then stick the tag on the till.");
+      setPoint(await api<TapPoint>(path, { body: { signed } }));
+      setMessage(signed
+        ? "Copy the address and key now and give them to whoever programs the tag. The key is not shown again."
+        : "Address ready. Write it to an NFC tag, then stick the tag on the till.");
     });
   };
   const revoke = () => {
@@ -75,7 +79,21 @@ export function TapTagPanel({ terminalId }: { terminalId: string }) {
           <p className="small muted">
             {point.lastTappedAt ? `Last tapped ${new Date(point.lastTappedAt).toLocaleString()}` : "Not tapped yet. Tap it once with your phone to test it."}
           </p>
-          {canWriteTags() ? (
+          {point.signed ? (
+            <>
+              {point.signingKey && (
+                <label>
+                  Signing key (shown only once)
+                  <input className="mono" readOnly value={point.signingKey} onFocus={(e) => e.target.select()} />
+                </label>
+              )}
+              <p className="small muted">
+                Signed tag: needs an NTAG 424 DNA tag, programmed by your tag supplier or with a desktop NFC writer. The tag
+                replaces the zeros in the address on every tap, so copied addresses do not work.
+                {!point.signingKey && " Lost the key? Replace the tag to get a new one."}
+              </p>
+            </>
+          ) : canWriteTags() ? (
             <>
               <label className="flex-row" style={{ gap: "0.5rem" }}>
                 <input type="checkbox" checked={lock} onChange={(e) => setLock(e.target.checked)} style={{ width: "auto" }} />
@@ -101,8 +119,11 @@ export function TapTagPanel({ terminalId }: { terminalId: string }) {
       )}
       {point && (
         <div className="flex-row" style={{ marginTop: "0.65rem" }}>
-          <button type="button" className={point.active ? "secondary small" : ""} disabled={busy} onClick={issue}>
+          <button type="button" className={point.active ? "secondary small" : ""} disabled={busy} onClick={() => issue(point.active && point.signed)}>
             {point.active ? "Replace tag" : "Set up tap to pay"}
+          </button>
+          <button type="button" className="secondary small" disabled={busy} onClick={() => issue(!(point.active && point.signed))}>
+            {point.active && point.signed ? "Use a plain tag" : "Use a signed tag"}
           </button>
           {point.active && <button type="button" className="secondary small" disabled={busy} onClick={revoke}>Switch off</button>}
         </div>

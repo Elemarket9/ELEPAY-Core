@@ -3682,6 +3682,14 @@
         "required" : [ "branchId", "email" ],
         "type" : "object"
       },
+      "IssueTagRequest" : {
+        "properties" : {
+          "signed" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "Issued" : {
         "properties" : {
           "expiresAt" : {
@@ -9027,6 +9035,12 @@
             "format" : "date-time",
             "type" : "string"
           },
+          "signed" : {
+            "type" : "boolean"
+          },
+          "signingKey" : {
+            "type" : "string"
+          },
           "terminalId" : {
             "format" : "uuid",
             "type" : "string"
@@ -9037,9 +9051,31 @@
         },
         "type" : "object"
       },
+      "TapProof" : {
+        "properties" : {
+          "counter" : {
+            "type" : "string"
+          },
+          "mac" : {
+            "type" : "string"
+          },
+          "pass" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "uid" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "TapResult" : {
         "properties" : {
           "merchant" : {
+            "type" : "string"
+          },
+          "pass" : {
+            "format" : "uuid",
             "type" : "string"
           },
           "reference" : {
@@ -21111,6 +21147,15 @@
             "type" : "string"
           }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/IssueTagRequest"
+              }
+            }
+          }
+        },
         "responses" : {
           "200" : {
             "content" : {
@@ -21452,6 +21497,15 @@
             "type" : "string"
           }
         } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TapProof"
+              }
+            }
+          }
+        },
         "responses" : {
           "200" : {
             "content" : {
