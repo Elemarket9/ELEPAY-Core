@@ -13,6 +13,29 @@ checkout and they approve it with MoMo, GhQR, card or ELEPAY wallet. They need n
 
 **Replace tag** issues a new address and the old tag stops working at once. **Switch off** stops the tag without a replacement.
 
+### Signed tags (recommended for busy or unattended tills)
+
+A plain tag's address can be copied. A signed tag adds its serial number, a tap counter and a signature on every tap, so
+ELEPAY accepts each tap once and refuses copies. Choose **Tap tag → Use a signed tag**, then copy the address and the
+signing key. The key is shown once and is stored encrypted.
+
+The tag must be an **NXP NTAG 424 DNA**. A phone browser cannot program one: ask the tag supplier to do it, or use a
+desktop NFC writer with NXP's tools. Send the key by a private channel and give these settings:
+
+| Setting | Value |
+|---|---|
+| NDEF address | The address as shown, with its zeros |
+| Secure Dynamic Messaging | On, ASCII |
+| UID mirror | Plain, at the zeros after `u=` |
+| Read counter mirror | Plain, at the zeros after `c=` |
+| SDMMAC and SDMMACInput offset | Both at the zeros after `m=` (the same position) |
+| SDMFileRead key | Key 1, set to the signing key |
+| Key 0 (master) | Changed from the factory zeros to a random key the supplier keeps |
+| File write access | Key 0 only |
+| Read access | Free |
+
+Leaving key 0 at its factory value lets anyone reprogram the tag. Tap once after fitting to check it.
+
 ## Take a payment
 
 1. Ring up the order and choose **Tap phone → Ready to tap**.
@@ -27,11 +50,11 @@ A phone without NFC can scan the code on the till, which opens the same checkout
 | Call | Who | What |
 |---|---|---|
 | `GET /v1/pos/terminals/{id}/tap-point` | till staff | The till's tag address and when it was last tapped |
-| `POST /v1/pos/terminals/{id}/tap-point` | manager | Issues a tag address and revokes the earlier one |
+| `POST /v1/pos/terminals/{id}/tap-point` | manager | Issues a tag address and revokes the earlier one. `{"signed": true}` also returns the signing key, once |
 | `DELETE /v1/pos/terminals/{id}/tap-point` | manager | Switches the tag off |
 | `POST /v1/pos/orders/{id}/tap` `{terminalId, splitKey?}` | till staff | Shows the bill on the tag. Safe to repeat |
 | `GET /v1/pos/orders/{id}/tap` | till staff | `{waiting, tapped, expiresAt}` |
-| `POST /v1/public/tap/{token}` | customer's phone | `READY` with a checkout reference, `WAITING`, or `UNAVAILABLE` |
+| `POST /v1/public/tap/{token}` | customer's phone | `READY` with a checkout reference, `WAITING`, or `UNAVAILABLE`. A signed tag needs `{uid, counter, mac}`, or the `pass` from that tap; otherwise `409 tap_again` |
 
 ## Controls
 
@@ -42,13 +65,13 @@ A phone without NFC can scan the code on the till, which opens the same checkout
 
 - The tag holds only a random public address: no amount, card, key or customer data. A tap moves no money.
 - Orders are marked paid only from the ledger-backed checkout. Taps, scans and retries share one checkout.
-- **The address can be copied.** Someone who copies it can open whatever bill that till is showing, and so see its
-  contents or pay it. They cannot change it, redirect it or take money. Replace the tag if this matters, or move to
-  signed tags (below).
+- **A plain tag's address can be copied.** Someone who copies it can open whatever bill that till is showing, and so see its
+  contents or pay it. They cannot change it, redirect it or take money. Use a signed tag where
+  this matters: each tap is accepted once and opens one bill only.
 - **An unlocked tag can be rewritten, and a sticker can be placed over it,** to send customers to a fake page. Lock
-  every tag and check tills for stickers, as with printed QR codes.
+  every tag and check tills for stickers, as with printed QR codes. Signing does not stop a sticker placed over the tag.
 
 ## Not included
 
-- Signed tags (NTAG 424 DNA), where each tap carries a one-time code, so a copied address is useless.
+- Programming signed tags from the ELEPAY screens.
 - Opening the bill in a native ELEPAY app. The bill opens in the phone's browser.

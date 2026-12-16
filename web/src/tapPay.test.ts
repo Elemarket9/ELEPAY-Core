@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canWriteTags, readPayer, savePayer, tapMethod, writeTag } from "./tapPay";
+import { canWriteTags, readPayer, savePayer, tapMethod, tapProof, writeTag } from "./tapPay";
 import { tapHeadline } from "./pos/PosTenderPanel";
 import { isTenderModeAllowed } from "./pos/posHelpers";
 
@@ -39,6 +39,13 @@ describe("tap to pay", () => {
     expect(isTenderModeAllowed("TAP", null)).toBe(false);
     expect(isTenderModeAllowed("TAP", { tenders: ["CASH"], elepayPayments: false, recordedPayments: true })).toBe(false);
     expect(isTenderModeAllowed("TAP", { tenders: ["CASH", "MOMO"], elepayPayments: true, recordedPayments: true })).toBe(true);
+  });
+
+  it("reads the signed part of a signed tag's address, and nothing from a plain one", () => {
+    expect(tapProof("?u=04DE5F1EACC040&c=00003D&m=94EED9EE65337086"))
+      .toEqual({ uid: "04DE5F1EACC040", counter: "00003D", mac: "94EED9EE65337086" });
+    expect(tapProof("")).toBeNull();
+    expect(tapProof("?u=04DE5F1EACC040")).toBeNull();
   });
 
   it("tells the cashier where the customer is", () => {

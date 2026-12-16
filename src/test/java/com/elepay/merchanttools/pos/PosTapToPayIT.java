@@ -264,4 +264,115 @@ class PosTapToPayIT extends PostgresTestBase {
         assertThat(hidden.get("state").asString()).isEqualTo("UNAVAILABLE");
         assertThat(hidden.get("reference").isNull()).isTrue();
     }
+
+    // ---- signed tags (NTAG 424 DNA) -----------------------------------------------------------
+
+    private static final String UID = "04DE5F1EACC040";
+
+    /** Signs like the tag does, written separately from the code under test. */
+    private static Map<String, Object> signedTap(String keyHex, String uid, int counter) throws Exception {
+        var hex = java.util.HexFormat.of();
+        String ctr = String.format("%06X", counter);
+        byte[] c = hex.parseHex(ctr);
+        byte[] session = cmac(hex.parseHex(keyHex), hex.parseHex("3CC300010080" + uid + hex.formatHex(new byte[] {c[2], c[1], c[0]})));
+        byte[] full = cmac(session, new byte[0]);
+        byte[] mac = new byte[8];
+        for (int i = 0; i < 8; i++) mac[i] = full[2 * i + 1];
+        return Map.of("uid", uid, "counter", ctr, "mac", hex.formatHex(mac));
+    }
+
+    private static byte[] cmac(byte[] key, byte[] message) throws Exception {
+        var mac = javax.crypto.Mac.getInstance("AESCMAC", new org.bouncycastle.jce.provider.BouncyCastleProvider());
+        mac.init(new javax.crypto.spec.SecretKeySpec(key, "AES"));
+        return mac.doFinal(message);
+    }
+
+    private record SignedTag(String token, String key) {}
+
+    private SignedTag issueSigned() {
+        var body = ok(api.call("POST", "/v1/pos/terminals/" + till + "/tap-point", owner, null, Map.of("signed", true))).body();
+        assertThat(body.get("signed").asBoolean()).isTrue();
+        String url = body.get("url").asString();
+        assertThat(url).endsWith("?u=00000000000000&c=000000&m=0000000000000000");
+        return new SignedTag(url.substring(url.lastIndexOf('/') + 1, url.indexOf('?')), body.get("signingKey").asString());
+    }
+
+    private TestApi.Response tap(String tag, Map<String, Object> proof) {
+        return api.call("POST", "/v1/public/tap/" + tag, null, null, proof);
+    }
+
+    private static void refused(TestApi.Response r) {
+        assertThat(r.status()).isEqualTo(409);
+        assertThat(r.body().get("code").asString()).isEqualTo("tap_again");
+        assertThat(r.body().toString()).doesNotContain("EP-");
+    }
+
+    @Test
+    @DisplayName("A signed tag opens the bill once per tap: copies, replays, forgeries and older taps are refused")
+    void signedTagRefusesCopies() throws Exception {
+        SignedTag tag = issueSigned();
+        UUID order = order(2_500);
+        String ref = ok(show(order)).body().get("checkoutRef").asString();
+
+        refused(tap(tag.token())); // the bare address, as someone who copied it would send
+        refused(tap(tag.token(), signedTap("00000000000000000000000000000000", UID, 5)));
+
+        var first = signedTap(tag.key(), UID, 5);
+        assertThat(ok(tap(tag.token(), first)).body().get("reference").asString()).isEqualTo(ref);
+        refused(tap(tag.token(), first));
+        refused(tap(tag.token(), signedTap(tag.key(), UID, 4)));
+        refused(tap(tag.token(), signedTap(tag.key(), "04AAAAAAAAAA80", 6))); // a second tag with the same key
+        assertThat(ok(tap(tag.token(), signedTap(tag.key(), UID, 6))).body().get("reference").asString()).isEqualTo(ref);
+    }
+
+    @Test
+    @DisplayName("A signed tap made early waits for its bill, then can never open the next customer's")
+    void signedTapWaitsForOneBill() throws Exception {
+        SignedTag tag = issueSigned();
+        var early = ok(tap(tag.token(), signedTap(tag.key(), UID, 1))).body();
+        assertThat(early.get("state").asString()).isEqualTo("WAITING");
+        Map<String, Object> pass = Map.of("pass", early.get("pass").asString());
+        assertThat(ok(tap(tag.token(), pass)).body().get("state").asString()).isEqualTo("WAITING");
+
+        UUID mine = order(1_000);
+        String ref = ok(show(mine)).body().get("checkoutRef").asString();
+        assertThat(ok(tap(tag.token(), pass)).body().get("reference").asString()).isEqualTo(ref);
+        assertThat(ok(tap(tag.token(), pass)).body().get("reference").asString()).as("same bill after a lost reply").isEqualTo(ref);
+
+        ok(show(order(9_000)));
+        refused(tap(tag.token(), pass));
+        db.sql("UPDATE pos_tap_pass SET expires_at = now() - interval '1 second', tap_session_id = NULL WHERE id = :p::uuid")
+                .param("p", pass.get("pass")).update();
+        refused(tap(tag.token(), pass));
+        refused(tap(tag.token(), Map.of("pass", UUID.randomUUID().toString())));
+    }
+
+    @Test
+    @DisplayName("Two phones replaying one signed tap at the same moment: exactly one gets the bill")
+    void signedTapIsSingleUseUnderConcurrency() throws Exception {
+        SignedTag tag = issueSigned();
+        ok(show(order(1_000)));
+        var proof = signedTap(tag.key(), UID, 1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            var calls = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for (int i = 0; i < 8; i++) calls.add(pool.submit(() -> tap(tag.token(), proof).status()));
+            int opened = 0;
+            for (var c : calls) if (c.get() == 200) opened++;
+            assertThat(opened).isEqualTo(1);
+        }
+    }
+
+    @Test
+    @DisplayName("The signing key is shown once and stored encrypted")
+    void signingKeyIsShownOnce() {
+        SignedTag tag = issueSigned();
+        var again = ok(api.call("GET", "/v1/pos/terminals/" + till + "/tap-point", owner, null, null)).body();
+        assertThat(again.get("signed").asBoolean()).isTrue();
+        assertThat(again.get("signingKey").isNull()).isTrue();
+        String stored = db.sql("SELECT signing_key FROM pos_tap_point WHERE tag_token = :t").param("t", tag.token())
+                .query(String.class).single();
+        assertThat(stored).startsWith("ENC:v1:").doesNotContain(tag.key());
+        assertThat(db.sql("SELECT count(*) FROM audit_log WHERE details::text LIKE :k").param("k", "%" + tag.key() + "%")
+                .query(Long.class).single()).isZero();
+    }
 }
