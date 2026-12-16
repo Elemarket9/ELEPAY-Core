@@ -1102,6 +1102,13 @@
           },
           "mldsa65Signature" : {
             "type" : "string"
+          },
+          "signature" : {
+            "type" : "string"
+          },
+          "signatureVersion" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -1115,12 +1122,19 @@
             "format" : "uuid",
             "type" : "string"
           },
+          "keyTrusted" : {
+            "type" : "boolean"
+          },
           "lastEntryId" : {
             "format" : "int64",
             "type" : "integer"
           },
           "signatureValid" : {
             "type" : "boolean"
+          },
+          "signatureVersion" : {
+            "format" : "int32",
+            "type" : "integer"
           }
         },
         "type" : "object"
