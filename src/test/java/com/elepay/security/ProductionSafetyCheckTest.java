@@ -46,13 +46,34 @@ class ProductionSafetyCheckTest {
                 "elepay.rails.mtn.base-url", "https://sandbox.momodeveloper.mtn.com",
                 "elepay.rails.ghipss.base-url", "https://gip-uat.ghipss.com",
                 "elepay.custodian.h2h.base-url", "https://api.test.bank.example/v1").entrySet()) {
-            assertThat(ProductionSafetyCheck.problems(safe().withProperty(setting.getKey(), setting.getValue())))
+            assertThat(ProductionSafetyCheck.problems(safe().withProperty(setting.getKey(), setting.getValue())
+                    .withProperty("elepay.outbound.partner-egress.allowed-hosts",
+                            "sandbox.momodeveloper.mtn.com,gip-uat.ghipss.com,api.test.bank.example")))
                     .as(setting.toString()).hasSize(1);
         }
         assertThat(ProductionSafetyCheck.problems(safe()
                 .withProperty("elepay.rails.mtn.base-url", "https://proxy.momoapi.mtn.com")
                 .withProperty("elepay.rails.card.mode", "live")
-                .withProperty("elepay.notifications.sms.api-url", "https://latest.contest.example"))).isEmpty();
+                .withProperty("elepay.notifications.sms.api-url", "https://latest.contest.example")
+                .withProperty("elepay.outbound.partner-egress.allowed-hosts",
+                        "proxy.momoapi.mtn.com,latest.contest.example"))).isEmpty();
+    }
+
+    @Test
+    void everyPartnerAddressMustAlsoBeOnTheOperatorsAllowlist() {
+        var env = safe().withProperty("elepay.outbound.partner-egress.allowed-hosts", "");
+        assertThat(ProductionSafetyCheck.problems(env)).as("nothing connected, nothing to allow").isEmpty();
+
+        env.withProperty("elepay.rails.mtn.base-url", "https://momo.partner.example");
+        assertThat(ProductionSafetyCheck.problems(env)).hasSize(1)
+                .allMatch(p -> p.contains("momo.partner.example") && p.contains("ELEPAY_PARTNER_EGRESS_HOSTS"));
+
+        env.withProperty("elepay.outbound.partner-egress.allowed-hosts", "sms.partner.example, MOMO.partner.example");
+        assertThat(ProductionSafetyCheck.problems(env)).isEmpty();
+        env.withProperty("elepay.rails.mtn.base-url", "https://momo.partner.example.attacker.example");
+        assertThat(ProductionSafetyCheck.problems(env)).hasSize(1);
+        env.withProperty("elepay.rails.mtn.base-url", "http://momo.partner.example");
+        assertThat(ProductionSafetyCheck.problems(env)).hasSize(1).allMatch(p -> p.contains("https"));
     }
 
     @Test

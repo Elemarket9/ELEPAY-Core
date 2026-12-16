@@ -31,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Direct MTN Ghana production collection and disbursement adapter. No aggregator, sandbox
  * endpoints, synthetic results, or local approval shortcuts. Partner status is polled over TLS.
- * Reference: MTN production API portal, https://momoapi.mtn.com/API-collections.
+ * Reference: the MTN production API portal.
  */
 @Component
 @ConditionalOnProperty(name = "elepay.rails.mtn.enabled", havingValue = "true")
@@ -154,40 +154,15 @@ public class MtnProductionRail implements PaymentRail {
     }
 
     public static URI resolveBase(String url, boolean sandboxEnabled, org.springframework.core.env.Environment env) {
-        if (!sandboxEnabled) {
-            return (url == null || url.isBlank()) ? URI.create("https://proxy.momoapi.mtn.com") : productionBase(url);
-        }
-        boolean isProd = com.elepay.common.RuntimeMode.isProduction(env);
-        if (isProd) {
+        if (!sandboxEnabled) return productionBase(url);
+        if (com.elepay.common.RuntimeMode.isProduction(env)) {
             throw new IllegalStateException("MTN sandbox mode is forbidden in production");
         }
-        if (url == null || url.isBlank()) {
-            return URI.create("https://sandbox.momodeveloper.mtn.com");
-        }
-        URI u = URI.create(url);
-        if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null
-                || !"sandbox.momodeveloper.mtn.com".equalsIgnoreCase(u.getHost())
-                || u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null
-                || (u.getPort() != -1 && u.getPort() != 443)
-                || !(u.getPath().isEmpty() || u.getPath().equals("/"))) {
-            throw new IllegalStateException("Use https://sandbox.momodeveloper.mtn.com when MTN sandbox mode is enabled");
-        }
-        return u;
+        return com.elepay.common.PartnerUrls.testOrigin("elepay.rails.mtn.base-url", url);
     }
 
     public static URI productionBase(String url) {
-        if (url == null || url.isBlank()) {
-            return URI.create("https://proxy.momoapi.mtn.com");
-        }
-        URI u = URI.create(url);
-        if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null
-                || !Set.of("proxy.momoapi.mtn.com", "momoapi.momo.africa").contains(u.getHost().toLowerCase(Locale.ROOT))
-                || u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null
-                || (u.getPort() != -1 && u.getPort() != 443)
-                || !(u.getPath().isEmpty() || u.getPath().equals("/"))) {
-            throw new IllegalStateException("Use the MTN-confirmed production HTTPS API origin");
-        }
-        return u;
+        return com.elepay.common.PartnerUrls.liveOrigin("elepay.rails.mtn.base-url", url);
     }
 
     public static long calculateFee(long amount) {

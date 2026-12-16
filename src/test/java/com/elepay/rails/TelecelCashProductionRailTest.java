@@ -65,8 +65,8 @@ class TelecelCashProductionRailTest {
     }
 
     @Test
-    void productionHostVerification() {
-        assertThatThrownBy(() -> TelecelCashProductionRail.productionBase("https://untrusted.telecel-fake.com"))
+    void productionNeedsALiveHttpsOrigin() {
+        assertThatThrownBy(() -> TelecelCashProductionRail.productionBase("https://uat.partner.example"))
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> TelecelCashProductionRail.productionBase("http://api.telecel.com.gh"))
                 .isInstanceOf(IllegalStateException.class);
@@ -86,7 +86,7 @@ class TelecelCashProductionRailTest {
     @Test
     void unconfiguredCredentialsReturnsUnavailable() {
         TelecelCashProductionRail unconfigured = new TelecelCashProductionRail(
-                json, health, null, null, null, null, null
+                json, health, "https://api.partner.example", null, null, null, null
         );
 
         PaymentRail.Charge charge = new PaymentRail.Charge(

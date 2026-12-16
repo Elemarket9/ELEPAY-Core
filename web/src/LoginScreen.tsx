@@ -331,7 +331,7 @@ export function LoginScreen({
                 autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="owner@business.gh or 0241234567"
+                placeholder="Email or 0241234567"
                 required
               />
             </label>
@@ -394,7 +394,7 @@ export function LoginScreen({
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="ama@business.gh"
+                placeholder="Email address"
                 required
               />
             </label>
@@ -587,7 +587,7 @@ export function LoginScreen({
                 type="text"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="owner@business.gh or 0241234567"
+                placeholder="Email or 0241234567"
                 required
               />
             </label>
@@ -719,7 +719,7 @@ export function LoginScreen({
                 <input
                   value={devSubject}
                   onChange={(e) => setDevSubject(e.target.value)}
-                  placeholder={roles.includes("ops") ? "ops-admin@example.com" : "merchant-owner@example.com"}
+                  placeholder={roles.includes("ops") ? "ops-admin" : "merchant-owner"}
                   required
                 />
               </label>

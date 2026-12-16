@@ -259,7 +259,7 @@ function Root() {
   if(client&&merchant)return <Waiter key={merchant.id} client={client} merchant={merchant} logout={()=>void logout()}/>;
   return <SafeAreaView style={s.root}><ScrollView contentContainerStyle={s.content}><Text style={s.title}>ELEPAY Waiter</Text>{!!notice&&<Text style={s.notice}>{notice}</Text>}{!!error&&<Text style={s.error}>{error}</Text>}
     {client?<>{merchants.map(m=><Button key={m.id} label={m.tradingName} onPress={()=>setMerchant(m)}/>)}<Button label="Sign out" onPress={()=>void logout()}/></>:<>
-      <TextInput style={s.input} accessibilityLabel="Server URL" autoCapitalize="none" autoCorrect={false} editable={!challengeId} placeholder={getMobileConfig().apiUrl || "https://api.example.com"} value={url} onChangeText={setUrl}/>
+      <TextInput style={s.input} accessibilityLabel="Server URL" autoCapitalize="none" autoCorrect={false} editable={!challengeId} placeholder={getMobileConfig().apiUrl || "https://"} value={url} onChangeText={setUrl}/>
       {!challengeId&&<View style={s.row}><Button label={authMode==="login"?"Email & SMS Login ✓":"Email & SMS Login"} onPress={()=>{setAuthMode("login");setError("");}}/><Button label={authMode==="token"?"Staff Token ✓":"Staff Token"} onPress={()=>{setAuthMode("token");setError("");}}/></View>}
       {challengeId?<>
         <Text>Enter the 6-digit codes sent to {maskedEmail??"email"} and {maskedPhone??"SMS"}.</Text>

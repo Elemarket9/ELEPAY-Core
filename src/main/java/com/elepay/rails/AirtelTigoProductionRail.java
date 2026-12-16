@@ -102,7 +102,7 @@ public class AirtelTigoProductionRail implements PaymentRail {
         this(
                 json,
                 health,
-                (baseUrl == null || baseUrl.isBlank()) ? URI.create("https://api.at.com.gh") : productionBase(baseUrl),
+                productionBase(baseUrl),
                 new Credentials(clientId, clientSecret, merchantId, webhookSecret),
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.max(1L, connectTimeoutSeconds)))
                         .followRedirects(HttpClient.Redirect.NEVER).build()
@@ -137,19 +137,7 @@ public class AirtelTigoProductionRail implements PaymentRail {
     }
 
     public static URI productionBase(String url) {
-        if (url == null || url.isBlank()) {
-            return URI.create("https://api.at.com.gh");
-        }
-        URI u = URI.create(url);
-        if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null
-                || !Set.of("api.at.com.gh", "money.airteltigo.com.gh", "payments.at.com.gh")
-                        .contains(u.getHost().toLowerCase(Locale.ROOT))
-                || u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null
-                || (u.getPort() != -1 && u.getPort() != 443)
-                || !(u.getPath().isEmpty() || u.getPath().equals("/"))) {
-            throw new IllegalStateException("Use an approved AirtelTigo AT Money production HTTPS API origin");
-        }
-        return u;
+        return com.elepay.common.PartnerUrls.liveOrigin("elepay.rails.airteltigo.base-url", url);
     }
 
     public static long calculateFee(long amount) {

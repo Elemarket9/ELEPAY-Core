@@ -102,7 +102,7 @@ public class TelecelCashProductionRail implements PaymentRail {
         this(
                 json,
                 health,
-                (baseUrl == null || baseUrl.isBlank()) ? URI.create("https://api.telecel.com.gh") : productionBase(baseUrl),
+                productionBase(baseUrl),
                 new Credentials(clientId, clientSecret, merchantId, webhookSecret),
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.max(1L, connectTimeoutSeconds)))
                         .followRedirects(HttpClient.Redirect.NEVER).build()
@@ -137,19 +137,7 @@ public class TelecelCashProductionRail implements PaymentRail {
     }
 
     public static URI productionBase(String url) {
-        if (url == null || url.isBlank()) {
-            return URI.create("https://api.telecel.com.gh");
-        }
-        URI u = URI.create(url);
-        if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null
-                || !Set.of("api.telecel.com.gh", "vodacash.vodafone.com.gh", "payments.telecel.com.gh")
-                        .contains(u.getHost().toLowerCase(Locale.ROOT))
-                || u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null
-                || (u.getPort() != -1 && u.getPort() != 443)
-                || !(u.getPath().isEmpty() || u.getPath().equals("/"))) {
-            throw new IllegalStateException("Use an approved Telecel Cash production HTTPS API origin");
-        }
-        return u;
+        return com.elepay.common.PartnerUrls.liveOrigin("elepay.rails.telecel.base-url", url);
     }
 
     public static long calculateFee(long amount) {

@@ -46,14 +46,14 @@ class OutboundUrlGuardTest {
 
     @Test
     void explicitCidrAllowsAnEgressProxyRangeAndNothingElse() {
-        var proxy = new OutboundUrlGuard(false, false, false, OutboundUrlGuard.DEFAULT_STAGE1_ALLOWED_HOSTS,
+        var proxy = new OutboundUrlGuard(false, false, false, java.util.Set.of(),
                 java.util.Set.of("198.18.0.0/15"));
         assertThat(proxy.problem("https://198.18.4.8/integration")).isNull();
         assertThat(proxy.problem("https://198.19.255.1/integration")).isNull();
         assertThat(proxy.problem("https://10.1.1.1/hook")).contains("10.1.1.1").contains("blocked address range");
         assertThat(new OutboundUrlGuard(false, false).problem("https://198.18.4.8/integration"))
                 .contains("blocked address range");
-        assertThatThrownBy(() -> new OutboundUrlGuard(false, false, false, OutboundUrlGuard.DEFAULT_STAGE1_ALLOWED_HOSTS,
+        assertThatThrownBy(() -> new OutboundUrlGuard(false, false, false, java.util.Set.of(),
                 java.util.Set.of("not-a-cidr"))).isInstanceOf(IllegalArgumentException.class);
     }
 

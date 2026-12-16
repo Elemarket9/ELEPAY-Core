@@ -9,7 +9,7 @@ Executes the 5 official sheets from 'MTN MoMo OpenAPI_UAT Testcases .xlsx':
   5. Balance (account/balance valid & negative cases)
 
 Usage:
-  MTN_BASE_URL=https://sandbox.momodeveloper.mtn.com \
+  MTN_BASE_URL=<MTN test address> \
   MTN_TARGET_ENV=sandbox \
   MTN_COLLECTION_SUB_KEY=... MTN_COLLECTION_USER=... MTN_COLLECTION_KEY=... \
   MTN_DISBURSEMENT_SUB_KEY=... MTN_DISBURSEMENT_USER=... MTN_DISBURSEMENT_KEY=... \
@@ -100,7 +100,9 @@ def main():
     parser.add_argument("--out", default="mtn_uat_results.csv", help="Output CSV path")
     args = parser.parse_args()
 
-    base = os.environ.get("MTN_BASE_URL", "https://sandbox.momodeveloper.mtn.com").rstrip("/")
+    base = os.environ.get("MTN_BASE_URL", "").rstrip("/")
+    if not base:
+        sys.exit("Set MTN_BASE_URL to the MTN test address")
     env = os.environ.get("MTN_TARGET_ENV", "sandbox")
     currency = "EUR" if env == "sandbox" else "GHS"
 

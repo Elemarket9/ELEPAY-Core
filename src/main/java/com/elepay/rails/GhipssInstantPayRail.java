@@ -160,7 +160,7 @@ public class GhipssInstantPayRail implements PaymentRail {
         this(
                 json,
                 health,
-                (baseUrl == null || baseUrl.isBlank()) ? URI.create("https://gip.ghipss.com") : productionBase(baseUrl),
+                productionBase(baseUrl),
                 new Credentials(institutionCode, apiKey, signingSecret, webhookSecret),
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(Math.max(1L, connectTimeoutSeconds)))
                         .followRedirects(HttpClient.Redirect.NEVER).build()
@@ -195,19 +195,7 @@ public class GhipssInstantPayRail implements PaymentRail {
     }
 
     public static URI productionBase(String url) {
-        if (url == null || url.isBlank()) {
-            return URI.create("https://gip.ghipss.com");
-        }
-        URI u = URI.create(url);
-        if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null
-                || !Set.of("gip.ghipss.com", "api.ghipss.com", "switch.ghipss.com")
-                        .contains(u.getHost().toLowerCase(Locale.ROOT))
-                || u.getUserInfo() != null || u.getQuery() != null || u.getFragment() != null
-                || (u.getPort() != -1 && u.getPort() != 443)
-                || !(u.getPath().isEmpty() || u.getPath().equals("/"))) {
-            throw new IllegalStateException("Use an approved GhIPSS production HTTPS API origin");
-        }
-        return u;
+        return com.elepay.common.PartnerUrls.liveOrigin("elepay.rails.ghipss.base-url", url);
     }
 
     public boolean isConfigured() {

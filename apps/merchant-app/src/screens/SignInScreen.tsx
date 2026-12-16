@@ -156,7 +156,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
             autoCapitalize="none"
             autoCorrect={false}
             editable={!challengeId}
-            placeholder={getMobileConfig().apiUrl || "https://api.example.com"}
+            placeholder={getMobileConfig().apiUrl || "https://"}
             placeholderTextColor={colors.subtle}
           />
 
@@ -219,7 +219,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
                 onChangeText={setIdentifier}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="owner@business.gh or 0241234567"
+                placeholder="Email or 0241234567"
                 placeholderTextColor={colors.subtle}
               />
               <Text style={styles.label}>Password</Text>
@@ -249,7 +249,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
                 onChangeText={setEmail}
                 autoCapitalize="none"
                 keyboardType="email-address"
-                placeholder="ama@business.gh"
+                placeholder="Email address"
                 placeholderTextColor={colors.subtle}
               />
               <Text style={styles.label}>Phone Number (SMS)</Text>
@@ -280,7 +280,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
                 onChangeText={setSubject}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="owner@accrakitchen.gh"
+                placeholder="Email address"
                 placeholderTextColor={colors.subtle}
               />
             </>

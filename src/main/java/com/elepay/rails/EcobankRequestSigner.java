@@ -10,7 +10,7 @@ import java.util.Objects;
  * Ecobank Corporate API v2 request signing. Field order is a wire-protocol
  * invariant, not a configurable business rule. Only documented formulas are
  * implemented here; this class does not submit transactions or assert success.
- * See https://apimuat-developer.ecobank.com/documentation/endpoint-flows
+ * See "Endpoint flows" in the Ecobank developer documentation.
  */
 public final class EcobankRequestSigner {
     private EcobankRequestSigner() {}

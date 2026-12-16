@@ -82,7 +82,7 @@ export function PairDeviceScreen({ initialBaseUrl, onPaired }: Props) {
             onChangeText={setBaseUrl}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder={getMobileConfig().apiUrl || "https://api.example.com"}
+            placeholder={getMobileConfig().apiUrl || "https://"}
             placeholderTextColor="#667A71"
           />
 

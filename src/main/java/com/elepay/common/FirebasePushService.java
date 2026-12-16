@@ -36,8 +36,8 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * Firebase Cloud Messaging (FCM HTTP v1) push notification service and device token registry.
  *
- * <p>Uses Google OAuth2 service-account JWT exchange (RS256) against {@code oauth2.googleapis.com/token}
- * and sends messages to {@code fcm.googleapis.com/v1/projects/{projectId}/messages:send}. No external
+ * <p>Uses Google OAuth2 service-account JWT exchange (RS256) against the configured token address
+ * and sends messages to {@code /v1/projects/{projectId}/messages:send}. No external
  * Firebase Admin SDK is required and no credentials are ever hardcoded.
  *
  * <p>When {@code elepay.notifications.fcm.enabled=false} (default in local/dev/test), device tokens are
@@ -48,6 +48,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class FirebasePushService {
     private static final Logger log = LoggerFactory.getLogger(FirebasePushService.class);
+    /** Permission name Google defines for push messages. An identifier, never called as an address. */
     private static final String FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
     private static final Set<String> ALLOWED_PLATFORMS = Set.of("android", "ios", "web");
     private static final Set<String> STALE_TOKEN_ERRORS = Set.of("UNREGISTERED", "INVALID_ARGUMENT", "SENDER_ID_MISMATCH");
@@ -153,7 +154,7 @@ public class FirebasePushService {
             @Value("${elepay.notifications.fcm.client-email:}") String clientEmail,
             @Value("${elepay.notifications.fcm.private-key:}") String privateKeyPem,
             @Value("${elepay.notifications.fcm.token-uri:}") String tokenUri,
-            @Value("${elepay.notifications.fcm.base-url:https://fcm.googleapis.com}") String fcmBaseUrl,
+            @Value("${elepay.notifications.fcm.base-url:}") String fcmBaseUrl,
             @Value("${elepay.notifications.fcm.service-account-json:}") String serviceAccountJson,
             @Value("${elepay.notifications.fcm.connect-timeout-ms:5000}") long connectTimeoutMs,
             @Value("${elepay.notifications.fcm.request-timeout-ms:10000}") long requestTimeoutMs) {
@@ -175,10 +176,8 @@ public class FirebasePushService {
         this.projectId = trim(projectId);
         this.clientEmail = trim(clientEmail);
         this.privateKeyPem = privateKeyPem == null ? "" : privateKeyPem.trim();
-        this.tokenUri = trim(tokenUri).isEmpty() ? "https://oauth2.googleapis.com/token" : trim(tokenUri);
-        this.fcmBaseUrl = trim(fcmBaseUrl).isEmpty()
-                ? "https://fcm.googleapis.com"
-                : trim(fcmBaseUrl).replaceAll("/+$", "");
+        this.tokenUri = trim(tokenUri);
+        this.fcmBaseUrl = trim(fcmBaseUrl).replaceAll("/+$", "");
 
         if (this.enabled) {
             validateLiveConfiguration();
@@ -554,6 +553,10 @@ public class FirebasePushService {
             throw new IllegalStateException(
                     "elepay.notifications.fcm.enabled=true requires ELEPAY_FCM_SERVICE_ACCOUNT_JSON "
                             + "(or ELEPAY_FCM_PROJECT_ID, ELEPAY_FCM_CLIENT_EMAIL and ELEPAY_FCM_PRIVATE_KEY)");
+        }
+        if (tokenUri.isBlank() || fcmBaseUrl.isBlank()) {
+            throw new IllegalStateException("elepay.notifications.fcm.enabled=true requires ELEPAY_FCM_BASE_URL and "
+                    + "ELEPAY_FCM_TOKEN_URI (or a service account with token_uri)");
         }
         try {
             getPrivateKey();
