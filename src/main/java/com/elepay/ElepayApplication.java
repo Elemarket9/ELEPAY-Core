@@ -43,7 +43,7 @@ public class ElepayApplication {
     public static void main(String[] args) {
         if (com.elepay.common.FlywayMigrateOnly.requested(args)) {
             // Production one-shot migration as elepay_migrator; never starts the application context.
-            var result = com.elepay.common.FlywayMigrateOnly.run(System.getenv());
+            var result = com.elepay.common.FlywayMigrateOnly.runVerified(System.getenv());
             System.out.println("ELEPAY migrations applied: " + result.migrationsExecuted
                     + ", schema version " + result.targetSchemaVersion);
             return;

@@ -126,7 +126,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      ELEPAY_DB_URL: jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}?sslmode=verify-full&sslrootcert=/etc/elepay/tls/ca.crt
+      ELEPAY_DB_URL: jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}?sslmode=verify-full&gssEncMode=disable&sslrootcert=/etc/elepay/tls/ca.crt
       ELEPAY_DB_SSL_MODE: verify-full
       ELEPAY_DB_SSL_ROOT_CERT: /etc/elepay/tls/ca.crt
       ELEPAY_FLYWAY_USER: elepay_migrator
@@ -162,7 +162,7 @@ services:
       SPRING_PROFILES_ACTIVE: ${ELEPAY_SPRING_PROFILES:-prod}
       ELEPAY_BIND_ADDRESS: ${ELEPAY_BIND_ADDRESS:-0.0.0.0}
       # verify-full: encrypted, and the server certificate must chain to the internal CA and name "postgres".
-      ELEPAY_DB_URL: ${ELEPAY_DB_URL:-jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}?sslmode=verify-full&sslrootcert=/etc/elepay/tls/ca.crt}
+      ELEPAY_DB_URL: ${ELEPAY_DB_URL:-jdbc:postgresql://postgres:5432/${ELEPAY_DB_NAME:?set me}?sslmode=verify-full&gssEncMode=disable&sslrootcert=/etc/elepay/tls/ca.crt}
       ELEPAY_DB_SSL_MODE: verify-full
       ELEPAY_DB_SSL_ROOT_CERT: /etc/elepay/tls/ca.crt
       # Least-privilege runtime role (finding 6.1). ProductionSafetyCheck refuses to boot as a superuser.

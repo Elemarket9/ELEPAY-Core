@@ -83,6 +83,13 @@ public class ZeroTrustTransportCheck {
             if (url.isBlank()) {
                 continue;
             }
+            if ("spring.flyway.url".equals(property)) {
+                try {
+                    com.elepay.common.PostgresTlsPolicy.requireVerified(url, null, property);
+                } catch (IllegalStateException e) {
+                    p.add(e.getMessage());
+                }
+            }
             Map<String, String> params = jdbcParameters(url);
             String urlMode = params.get("sslmode");
             if (urlMode != null && !REQUIRED_SSL_MODE.equalsIgnoreCase(urlMode)) {

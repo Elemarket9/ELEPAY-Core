@@ -66,7 +66,6 @@ public class PaymentGate {
     @Transactional
     public void admit(RiskEngineService.AssessmentRequest request, String payer, String boundTo, boolean approved) {
         var assessment = engine.assessPayment(request);
-        if (approved) return;
         if (assessment.decision() == RiskDecision.REJECT) {
             String reason = reason(assessment);
             record(assessment, request, reason, null);
@@ -75,7 +74,7 @@ public class PaymentGate {
                             ? "We could not allow this payment. Contact support if you need help."
                             : "This goes over a payment limit: " + reason + ". Send less, or try again later.", Map.of());
         }
-        if (assessment.decision() == RiskDecision.STEP_UP && settings.getFlag(RiskSettings.EXTRA_CHECK)) {
+        if (!approved && assessment.decision() == RiskDecision.STEP_UP && settings.getFlag(RiskSettings.EXTRA_CHECK)) {
             rules.noteExtraCheck(assessment.evaluationId(), requireCheck(assessment, request, payer, boundTo));
         }
     }

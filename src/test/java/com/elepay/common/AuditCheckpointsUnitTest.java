@@ -35,6 +35,17 @@ class AuditCheckpointsUnitTest {
     );
 
     @Test
+    void productionRejectsInvalidWriterConfigurationAtWiringTime() {
+        var checkpoint = new AuditCheckpoints(null, keys, null, true);
+        var prod = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("elepay.environment", "production");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> checkpoint.configureTrust("", prod, keys.suites()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(AuditCheckpoints.PINS_PROPERTY);
+    }
+
+    @Test
     @DisplayName("Audit checkpoint hybrid Ed25519 + ML-DSA-65 signature validates correctly and detects tampering")
     void testAuditCheckpointHybridVerification() {
         long lastEntryId = 1500L;

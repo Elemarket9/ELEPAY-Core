@@ -220,13 +220,14 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
         try {
             var batchInput = new MerchantPayouts.BatchInput(
                     List.of(
-                            new MerchantPayouts.ItemInput("ref-1-" + s, 3_000_000L, "momo", "mtn", "0241234567", "Kofi Mensah", null),
-                            new MerchantPayouts.ItemInput("ref-2-" + s, 3_000_000L, "momo", "mtn", "0241234568", "Ama Serwaa", null)
+                            new MerchantPayouts.ItemInput("ref-1-" + s, 2_500_000L, "momo", "mtn", "0241234567", "Kofi Mensah", null),
+                            new MerchantPayouts.ItemInput("ref-2-" + s, 2_500_000L, "momo", "mtn", "0241234568", "Ama Serwaa", null)
                     ),
-                    "Split large batch totaling 6M pesewas"
+                    "Split large batch totaling 5M pesewas"
             );
 
-            // Batch total 6,000,000 >= 5,000,000 triggers dual control hold (202 pending_approval)
+            // The exact approval threshold is also the inclusive hourly limit.
+            // Approval is required at that boundary, without overriding a hard risk rejection.
             assertThatThrownBy(() -> controller.batch(merchantId, "batch-key-" + s, batchInput))
                     .isInstanceOf(ApiException.class)
                     .hasMessageContaining("approve proposal");

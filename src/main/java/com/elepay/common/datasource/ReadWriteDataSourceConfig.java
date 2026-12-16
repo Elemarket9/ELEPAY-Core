@@ -61,17 +61,19 @@ public class ReadWriteDataSourceConfig {
             @Value("${elepay.datasource.ssl-mode:prefer}") String sslMode,
             @Value("${elepay.datasource.ssl-root-cert:}") String sslRootCert,
             ReplicaHealthTracker replicaHealthTracker,
-            ObjectProvider<MeterRegistry> meterRegistryProvider) {
+            ObjectProvider<MeterRegistry> meterRegistryProvider,
+            org.springframework.core.env.Environment environment) {
+        boolean production = com.elepay.common.RuntimeMode.isProduction(environment);
 
         HikariDataSource primaryDs = tlsPool(buildHikariConfig(
                 "ElepayPrimaryPool", primaryUrl, username, password, maxPoolSize, minIdle, leakThreshold, false,
-                pgBouncerTxMode, sslMode, idleTimeout, connectionTimeout, maxLifetime), sslMode, sslRootCert);
+                pgBouncerTxMode, sslMode, idleTimeout, connectionTimeout, maxLifetime), sslMode, sslRootCert, production);
 
         HikariDataSource replicaDs = null;
         if (isDistinctReplicaUrl(primaryUrl, replicaUrl)) {
             replicaDs = tlsPool(buildHikariConfig(
                     "ElepayReplicaPool", replicaUrl.trim(), username, password, maxPoolSize, minIdle, leakThreshold, true,
-                    pgBouncerTxMode, sslMode, idleTimeout, connectionTimeout, maxLifetime), sslMode, sslRootCert);
+                    pgBouncerTxMode, sslMode, idleTimeout, connectionTimeout, maxLifetime), sslMode, sslRootCert, production);
             log.info("Configured CellAwareRoutingDataSource with distinct primary and read-replica pools for {}",
                     CellDataSourceKey.DEFAULT_CELL_ID);
         } else {
@@ -94,8 +96,9 @@ public class ReadWriteDataSourceConfig {
         return new LazyConnectionDataSourceProxy(cellAwareRoutingDataSource);
     }
 
-    private static HikariDataSource tlsPool(HikariConfig config, String sslMode, String sslRootCert) {
+    private static HikariDataSource tlsPool(HikariConfig config, String sslMode, String sslRootCert, boolean production) {
         DataSourceTlsPostProcessor.apply(config, sslMode, sslRootCert);
+        if (production) DataSourceTlsPostProcessor.requireVerified(config);
         return new HikariDataSource(config);
     }
 
