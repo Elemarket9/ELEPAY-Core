@@ -1,5 +1,6 @@
 package com.elepay.cards;
 
+import com.elepay.security.MasterKeyRing;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -23,7 +24,10 @@ public class NetworkTokenService {
 
     private final JdbcClient db;
     private final SecureRandom rng = new SecureRandom();
-    private final byte[] tokenCryptogramKey;
+    /** Cryptogram MAC for new cryptograms. */
+    private final java.util.function.Function<byte[], byte[]> cryptogramMac;
+    /** Every MAC a valid cryptogram may carry (all ring keys during a rotation). */
+    private final java.util.function.Function<byte[], List<byte[]>> acceptedCryptogramMacs;
     private String visaTokenBin = "480001";
     private String defaultTokenBin = "580001";
 
@@ -46,25 +50,39 @@ public class NetworkTokenService {
         this(db, networkTokenKey, "");
     }
 
+    /** For callers that hold the vault master key as text (tests); production wiring injects the ring. */
+    public NetworkTokenService(JdbcClient db, String networkTokenKey, String vaultMasterKey) {
+        this(db, networkTokenKey,
+                vaultMasterKey == null || vaultMasterKey.isBlank() ? null : MasterKeyRing.fromBase64(vaultMasterKey));
+    }
+
+    /**
+     * An explicit {@code elepay.cards.network-token-key} is used as is. Without one, cryptograms are keyed with the
+     * network-token HKDF subkey of the current master key, and validation accepts any key in the ring (and the
+     * pre-ring derivation) so a rotation does not reject cryptograms issued just before it.
+     */
     @Autowired
     public NetworkTokenService(
             JdbcClient db,
             @Value("${elepay.cards.network-token-key:}") String networkTokenKey,
-            @Value("${elepay.vault.master-key:}") String vaultMasterKey
+            MasterKeyRing ring
     ) {
         this.db = db;
-        this.tokenCryptogramKey = deriveCryptogramKey(networkTokenKey, vaultMasterKey);
-    }
-
-    private static byte[] deriveCryptogramKey(String networkTokenKey, String vaultMasterKey) {
         if (networkTokenKey != null && !networkTokenKey.isBlank()) {
-            return parseOrHashKey(networkTokenKey.trim());
+            byte[] key = parseOrHashKey(networkTokenKey.trim());
+            this.cryptogramMac = data -> hmacSha256(key, data);
+            this.acceptedCryptogramMacs = data -> List.of(hmacSha256(key, data));
+        } else if (ring != null) {
+            this.cryptogramMac = data -> ring.hmac(MasterKeyRing.Purpose.NETWORK_TOKEN, data);
+            this.acceptedCryptogramMacs = data -> {
+                List<byte[]> macs = new ArrayList<>(ring.hmacAll(MasterKeyRing.Purpose.NETWORK_TOKEN, data));
+                macs.addAll(ring.mapLegacy(root -> hmacSha256(
+                        hmacSha256(root.getEncoded(), "elepay:network-token:tck:v1".getBytes(StandardCharsets.UTF_8)), data)));
+                return macs;
+            };
+        } else {
+            throw new IllegalStateException("elepay.cards.network-token-key or elepay.vault.master-key is required");
         }
-        if (vaultMasterKey != null && !vaultMasterKey.isBlank()) {
-            byte[] masterBytes = parseOrHashKey(vaultMasterKey.trim());
-            return hmacSha256(masterBytes, "elepay:network-token:tck:v1".getBytes(StandardCharsets.UTF_8));
-        }
-        throw new IllegalStateException("elepay.cards.network-token-key or elepay.vault.master-key is required");
     }
 
     private static byte[] parseOrHashKey(String key) {
@@ -194,7 +212,7 @@ public class NetworkTokenService {
         String cryptogramInput = token.tokenPan() + ":" + amountPesewas + ":" + (currency != null ? currency : "GHS")
                 + ":" + atc + ":" + nonceHex;
 
-        byte[] hmac = hmacSha256(tokenCryptogramKey, cryptogramInput.getBytes(StandardCharsets.UTF_8));
+        byte[] hmac = cryptogramMac.apply(cryptogramInput.getBytes(StandardCharsets.UTF_8));
         // EMVCo TAVV 20-byte base64 encoded cryptogram (28 chars)
         byte[] cryptogramBytes = Arrays.copyOf(hmac, 20);
         String cryptogram = Base64.getEncoder().encodeToString(cryptogramBytes);
@@ -241,13 +259,14 @@ public class NetworkTokenService {
             String nonceHex = unpredictableNumber != null ? HexFormat.of().formatHex(unpredictableNumber) : "00000000";
             String cryptogramInput = locked.tokenPan + ":" + amountPesewas + ":" + (currency != null ? currency : "GHS")
                     + ":" + atc + ":" + nonceHex;
-            byte[] hmac = hmacSha256(tokenCryptogramKey, cryptogramInput.getBytes(StandardCharsets.UTF_8));
-            String expectedCryptogram = Base64.getEncoder().encodeToString(Arrays.copyOf(hmac, 20));
-
-            boolean match = MessageDigest.isEqual(
-                    expectedCryptogram.getBytes(StandardCharsets.UTF_8),
-                    submittedCryptogram.getBytes(StandardCharsets.UTF_8)
-            );
+            boolean match = false;
+            for (byte[] hmac : acceptedCryptogramMacs.apply(cryptogramInput.getBytes(StandardCharsets.UTF_8))) {
+                String expectedCryptogram = Base64.getEncoder().encodeToString(Arrays.copyOf(hmac, 20));
+                match |= MessageDigest.isEqual(
+                        expectedCryptogram.getBytes(StandardCharsets.UTF_8),
+                        submittedCryptogram.getBytes(StandardCharsets.UTF_8)
+                );
+            }
             if (match) {
                 db.sql("UPDATE network_card_token SET last_atc = ?, updated_at = now() WHERE id = ?")
                         .params(atc, tokenId).update();

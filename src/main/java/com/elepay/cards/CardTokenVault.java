@@ -2,20 +2,14 @@ package com.elepay.cards;
 
 import com.elepay.common.ApiException;
 import com.elepay.security.EnvelopeEncryption;
+import com.elepay.security.MasterKeyRing;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.*;
-import javax.crypto.Mac;
-import javax.crypto.SecretKey;
-import javax.crypto.spec.SecretKeySpec;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,8 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>Enforces strict PCI DSS 4.0.1 tokenization and data protection invariants:
  * <ul>
- *   <li>Primary Account Numbers (PANs) and Network Tokens are encrypted using {@link EnvelopeEncryption}
- *       (AES-GCM-256 with per-record DEKs wrapped by master KEKs).</li>
+ *   <li>Primary Account Numbers (PANs) and Network Tokens are encrypted with AES-256-GCM under per-purpose HKDF
+ *       subkeys of the current {@link MasterKeyRing} key ({@code ENC:v2:...}), bound to their token. Pre-ring
+ *       {@link EnvelopeEncryption} values ({@code ENC:v1:...}) still decrypt.</li>
  *   <li>Card Verification Values (CVV/CVC) are NEVER retained in persistent storage.</li>
  *   <li>Keyed HMAC-SHA256 blind indexing ensures deduplication without exposing plaintext PANs.</li>
  *   <li>Only masked representations and opaque tokens ({@code tok_card_...}, {@code tok_net_...})
@@ -36,62 +31,32 @@ import org.springframework.transaction.annotation.Transactional;
 @Service("cardsCardTokenVault")
 public class CardTokenVault {
     private static final Logger log = LoggerFactory.getLogger(CardTokenVault.class);
-    private static final String KEY_ID = "elepay-kms-card-vault";
-    private static final int KEY_VERSION = 1;
 
     private final JdbcClient db;
-    private final SecretKey masterKek;
-    private final byte[] fingerprintKey;
-    private final SecureRandom rng = new SecureRandom();
+    private final MasterKeyRing ring;
 
     public CardTokenVault(String masterKey) {
-        this(null, masterKey);
+        this(null, MasterKeyRing.fromBase64(masterKey));
     }
 
     @Autowired
-    public CardTokenVault(
-            @Autowired(required = false) JdbcClient db,
-            @Value("${elepay.vault.master-key:${elepay.cards.master-key:}}") String masterKey
-    ) {
+    public CardTokenVault(@Autowired(required = false) JdbcClient db, MasterKeyRing ring) {
         this.db = db;
-        byte[] kekBytes = deriveMasterKey(masterKey);
-        this.masterKek = new SecretKeySpec(kekBytes, "AES");
-        this.fingerprintKey = hmac(kekBytes, "elepay:card-fingerprint:v2".getBytes(StandardCharsets.UTF_8));
+        this.ring = ring;
     }
 
-    private static byte[] deriveMasterKey(String configured) {
-        if (configured == null || configured.isBlank()) {
-            throw new IllegalStateException("elepay.vault.master-key (or elepay.cards.master-key) is required");
-        }
-        String key = configured.trim();
-        try {
-            byte[] decoded = Base64.getDecoder().decode(key);
-            if (decoded.length == 32) return decoded;
-        } catch (IllegalArgumentException ignored) {
-            // fall back to string hashing
-        }
-        if (key.length() < 32) {
-            throw new IllegalStateException("elepay.vault.master-key must be base64 of 32 bytes or at least 32 characters");
-        }
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
-    }
-
-    private static byte[] hmac(byte[] key, byte[] data) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(key, "HmacSHA256"));
-            return mac.doFinal(data);
-        } catch (Exception e) {
-            throw new IllegalStateException("HMAC failure", e);
-        }
-    }
-
+    /** Same keyed fingerprint as the rails vault: HMAC-SHA256 under the current card-fingerprint subkey. */
     public String fingerprint(String pan) {
-        return HexFormat.of().formatHex(hmac(fingerprintKey, pan.getBytes(StandardCharsets.UTF_8)));
+        return HexFormat.of().formatHex(ring.hmac(MasterKeyRing.Purpose.CARD_FINGERPRINT, pan.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** Ring context for a card number, identical to the rails vault so either module can read the row. */
+    private static String cardContext(String token) {
+        return "card_token:" + token;
+    }
+
+    private static String networkContext(UUID networkTokenId, UUID cardId) {
+        return "network_token:" + networkTokenId + ":" + cardId;
     }
 
     public record CardInput(
@@ -143,7 +108,7 @@ public class CardTokenVault {
     ) {}
 
     /**
-     * Tokenizes a payment card, encrypting the PAN via {@link EnvelopeEncryption}.
+     * Tokenizes a payment card, encrypting the PAN under the master key ring.
      */
     @Transactional
     public TokenizedCard tokenize(CardInput input) {
@@ -180,12 +145,8 @@ public class CardTokenVault {
         UUID id = UUID.randomUUID();
         String token = "tok_card_" + UUID.randomUUID().toString().replace("-", "");
 
-        // Field-Level Envelope Encryption (Algorithm 075)
-        String aad = "card:" + id + ":pan";
-        EnvelopeEncryption.EncryptedField encryptedField = EnvelopeEncryption.encrypt(
-                cleanPan, aad, KEY_ID, KEY_VERSION, masterKek
-        );
-        String serializedEnvelope = encryptedField.serialize();
+        // Card number under the current master key (card-token subkey), bound to its token.
+        String serializedEnvelope = ring.encrypt(MasterKeyRing.Purpose.CARD_TOKEN, cleanPan, cardContext(token));
 
         if (db != null) {
             db.sql("""
@@ -193,7 +154,7 @@ public class CardTokenVault {
                                         issuer_bank, expiry_month, expiry_year, cardholder_name,
                                         encrypted_pan, status, owner_subject, fingerprint_version)
                 VALUES (:id, :tok, :cust, :masked, :fp, :scheme, :ctype, :bank, :month, :year,
-                        :name, :enc, 'active', :owner, 2)
+                        :name, :enc, 'active', :owner, 3)
                 ON CONFLICT (token) DO NOTHING""")
                     .param("id", id).param("tok", token).param("cust", input.customerId())
                     .param("masked", maskedPan).param("fp", fp).param("scheme", scheme)
@@ -210,14 +171,35 @@ public class CardTokenVault {
     }
 
     /**
-     * Decrypts the Primary Account Number strictly using the master KEK to unwrap the per-record DEK.
+     * Decrypts a pre-ring {@code ENC:v1} envelope (its KEK was a root key, tried across the ring). Values written now
+     * are bound to their token: use {@link #decryptPan(String, String)}.
      */
     public String decryptPan(String serializedEnvelope) {
-        if (serializedEnvelope == null || !serializedEnvelope.startsWith("ENC:v1:")) {
-            throw ApiException.badRequest("invalid_envelope", "Ciphertext must be serialized EnvelopeEncryption format");
+        if (serializedEnvelope != null && MasterKeyRing.isV2(serializedEnvelope)) {
+            throw ApiException.badRequest("token_required", "This ciphertext is bound to its card token");
         }
-        EnvelopeEncryption.EncryptedField field = EnvelopeEncryption.EncryptedField.deserialize(serializedEnvelope);
-        return EnvelopeEncryption.decrypt(field, masterKek);
+        return decryptLegacyEnvelope(serializedEnvelope, "Ciphertext must be serialized EnvelopeEncryption format");
+    }
+
+    /** Decrypts a stored card number of either format, checking it belongs to {@code token}. */
+    public String decryptPan(String stored, String token) {
+        if (stored != null && MasterKeyRing.isV2(stored)) {
+            try {
+                return ring.decrypt(MasterKeyRing.Purpose.CARD_TOKEN, stored, cardContext(token));
+            } catch (IllegalStateException e) {
+                throw ApiException.badRequest("decryption_failed", "Card number could not be decrypted for this token");
+            }
+        }
+        return decryptPan(stored);
+    }
+
+    private String decryptLegacyEnvelope(String serialized, String invalidMessage) {
+        if (serialized == null || !serialized.startsWith("ENC:v1:")) {
+            throw ApiException.badRequest("invalid_envelope", invalidMessage);
+        }
+        EnvelopeEncryption.EncryptedField field = EnvelopeEncryption.EncryptedField.deserialize(serialized);
+        return ring.firstLegacy(root -> EnvelopeEncryption.decrypt(field, root))
+                .orElseThrow(() -> ApiException.badRequest("decryption_failed", "Failed to decrypt envelope ciphertext"));
     }
 
     /**
@@ -228,11 +210,11 @@ public class CardTokenVault {
         String envelope = db.sql("SELECT encrypted_pan FROM card_token WHERE token = :t AND status = 'active'")
                 .param("t", token).query(String.class).optional()
                 .orElseThrow(() -> ApiException.notFound("token_not_found", "Active card token not found: " + token));
-        return decryptPan(envelope);
+        return decryptPan(envelope, token);
     }
 
     /**
-     * Tokenizes a network token (EMVCo token PAN) using envelope encryption.
+     * Tokenizes a network token (EMVCo token PAN) under the network-token subkey.
      */
     public TokenizedNetworkCard tokenizeNetworkToken(NetworkTokenInput input) {
         if (input.networkTokenPan() == null || input.networkTokenPan().isBlank()) {
@@ -240,13 +222,8 @@ public class CardTokenVault {
         }
         UUID id = UUID.randomUUID();
         String maskedToken = maskPan(input.networkTokenPan());
-        String aad = "network_token:" + id + ":" + input.cardId();
-
-        EnvelopeEncryption.EncryptedField enc = EnvelopeEncryption.encrypt(
-                input.networkTokenPan(), aad, KEY_ID, KEY_VERSION, masterKek
-        );
-        // Envelope ciphertext is retained within the vault boundary, not returned in public DTO
-        enc.serialize();
+        // Ciphertext is retained within the vault boundary, not returned in the public DTO.
+        ring.encrypt(MasterKeyRing.Purpose.NETWORK_TOKEN, input.networkTokenPan(), networkContext(id, input.cardId()));
 
         return new TokenizedNetworkCard(
                 id, input.cardId(), maskedToken, input.tokenRequesterId(),
@@ -254,15 +231,21 @@ public class CardTokenVault {
         );
     }
 
-    /**
-     * Decrypts a network token from its envelope ciphertext.
-     */
+    /** Decrypts a pre-ring {@code ENC:v1} network token envelope. */
     public String decryptNetworkToken(String serializedEnvelope) {
-        if (serializedEnvelope == null || !serializedEnvelope.startsWith("ENC:v1:")) {
-            throw ApiException.badRequest("invalid_envelope", "Invalid network token ciphertext");
+        return decryptLegacyEnvelope(serializedEnvelope, "Invalid network token ciphertext");
+    }
+
+    /** Decrypts a network token of either format, checking it belongs to that token and card. */
+    public String decryptNetworkToken(String stored, UUID networkTokenId, UUID cardId) {
+        if (stored != null && MasterKeyRing.isV2(stored)) {
+            try {
+                return ring.decrypt(MasterKeyRing.Purpose.NETWORK_TOKEN, stored, networkContext(networkTokenId, cardId));
+            } catch (IllegalStateException e) {
+                throw ApiException.badRequest("decryption_failed", "Network token could not be decrypted");
+            }
         }
-        EnvelopeEncryption.EncryptedField field = EnvelopeEncryption.EncryptedField.deserialize(serializedEnvelope);
-        return EnvelopeEncryption.decrypt(field, masterKek);
+        return decryptNetworkToken(stored);
     }
 
     public static boolean passesLuhn(String pan) {

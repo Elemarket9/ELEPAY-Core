@@ -100,9 +100,9 @@ public class CardInfrastructureTest extends PostgresTestBase {
                 )).single();
         assertThat(rowSecrets.get("cvv2")).isEqualTo("NULL");
 
-        // B. AES-256-GCM Envelope Encryption (begins with v1:env:, does not use pseudo ENC:)
+        // B. AES-256-GCM under the master key ring: the header names key, purpose and algorithm
         String encryptedPan = rowSecrets.get("encrypted_pan");
-        assertThat(encryptedPan).startsWith("v1:env:").doesNotContain("ENC:").doesNotContain(card.fullPan());
+        assertThat(encryptedPan).startsWith("ENC:v2:mk-1:card-pan:A256GCM:").doesNotContain(card.fullPan());
 
         // C. Decryption succeeds and matches fullPan
         String decryptedPan = issuingService.decryptPan(card.id(), encryptedPan);

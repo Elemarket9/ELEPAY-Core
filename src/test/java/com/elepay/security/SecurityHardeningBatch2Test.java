@@ -33,7 +33,7 @@ class SecurityHardeningBatch2Test {
         });
 
         String wrapped = kms.wrapSecret("sec_super_secret", "api_credential:123");
-        assertThat(wrapped).startsWith("ENC:v1:");
+        assertThat(wrapped).startsWith("ENC:v2:");
         assertThat(kms.unwrapSecretStrict(wrapped, "api_credential:123")).isEqualTo("sec_super_secret");
 
         assertThatThrownBy(() -> kms.unwrapSecretStrict("sec_plaintext", "api_credential:123"))
