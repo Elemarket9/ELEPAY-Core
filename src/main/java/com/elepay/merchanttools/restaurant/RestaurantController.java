@@ -15,6 +15,7 @@ public class RestaurantController {
     private final RestaurantTableService tableService;
     private final ModifierService modifierService;
     private final KdsService kdsService;
+    private final KitchenCancellation cancellation;
     private final KitchenStationService stationService;
     private final KdsPrintService printService;
     private final KitchenDeviceService deviceService;
@@ -26,6 +27,7 @@ public class RestaurantController {
             RestaurantTableService tableService,
             ModifierService modifierService,
             KdsService kdsService,
+            KitchenCancellation cancellation,
             RecipeCostingService recipeService,
             RestaurantSplitBillService splitBillService,
             KitchenStationService stationService,
@@ -40,6 +42,7 @@ public class RestaurantController {
         this.tableService = tableService;
         this.modifierService = modifierService;
         this.kdsService = kdsService;
+        this.cancellation = cancellation;
         this.recipeService = recipeService;
         this.splitBillService = splitBillService;
     }
@@ -231,7 +234,7 @@ public class RestaurantController {
     public KdsService.BumpResult cancelTicket(@PathVariable UUID ticketId, @RequestBody CancelRequest req) {
         var caller = access.operateAccess(KDS_TICKET, ticketId);
         access.requireTicketBranch(caller, ticketId);
-        return kdsService.cancel(ticketId, req.actionId(), req.reason());
+        return cancellation.cancel(ticketId, req.actionId(), req.reason());
     }
 
     @PostMapping("/kds/tickets/{ticketId}/reprint")

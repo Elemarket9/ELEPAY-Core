@@ -15,14 +15,18 @@ RUN npm run build
 FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /src
 COPY pom.xml ./
-RUN mvn -B -q dependency:go-offline
+# Downloads are retried: one dropped connection should not fail the whole build.
+RUN for i in 1 2 3; do mvn -B -q dependency:go-offline && exit 0; sleep 10; done; exit 1
 COPY src ./src
 COPY --from=web /web/dist ./src/main/resources/static
 RUN mvn -B -q -DskipTests package && cp target/elepay-core-*.jar /app.jar
 
 FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 # curl is used only by the container HEALTHCHECK below.
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
+RUN for i in 1 2 3 4 5; do \
+      apt-get update && apt-get install -y --no-install-recommends curl && break; \
+      [ "$i" = 5 ] && exit 1; rm -rf /var/lib/apt/lists/*; sleep 15; \
+    done \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system elepay && useradd --system --gid elepay --uid 10001 --no-create-home elepay
 WORKDIR /app

@@ -177,6 +177,12 @@ public class PosCheckoutGateway {
 
     public String payUrl(String reference) { return publicBaseUrl + "/pay/" + reference; }
 
+    /** The address in a table's QR code. */
+    public String tableUrl(String token) { return publicBaseUrl + "/table/" + token; }
+
+    /** The address of a receipt shared with a customer. */
+    public String receiptUrl(String token) { return publicBaseUrl + "/receipt/" + token; }
+
     /** The address written on a till's NFC tag. */
     public String tapUrl(String token) { return publicBaseUrl + "/pay/t/" + token; }
 }

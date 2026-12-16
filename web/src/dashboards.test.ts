@@ -83,3 +83,13 @@ describe("POS terminal cashier list helper", () => {
     expect(afterUpdate[0].name).toBe("Ama Mensah");
   });
 });
+
+describe("merchant account status notice", () => {
+  it("explains pending, suspended and rejected accounts and stays silent when active", async () => {
+    const { merchantStatusNotice } = await import("./Merchant");
+    expect(merchantStatusNotice("active")).toBeNull();
+    expect(merchantStatusNotice("pending_review")).toContain("being reviewed");
+    expect(merchantStatusNotice("suspended")).toContain("suspended");
+    expect(merchantStatusNotice("rejected")).toContain("not approved");
+  });
+});
