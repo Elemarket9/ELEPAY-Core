@@ -42,7 +42,7 @@ export interface MobileConfig {
   /** Maximum number of settled offline POS sync records retained locally. */
   posOfflineMaxHistory: number;
 
-  /** POS digital tender (MoMo/GhQR/Card) status polling interval (ms). */
+  /** POS digital tender (mobile money/GhQR/Card) status polling interval (ms). */
   tenderPollIntervalMs: number;
   /** Maximum time to poll a pending digital tender before prompting manual verification (ms). */
   tenderPollMaxMs: number;

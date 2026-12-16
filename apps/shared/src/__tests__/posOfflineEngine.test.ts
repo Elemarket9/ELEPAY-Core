@@ -130,7 +130,7 @@ describe("posOfflineEngine (Phase 8 POS Offline Queue + Phases 2 & 5 helpers)", 
     expect(updated.catalogCachedAt).toBe(1_700_000_005_000);
   });
 
-  it("allows ONLY CASH offline and blocks MoMo, Card, GhQR, and Bank Transfer", () => {
+  it("allows ONLY CASH offline and blocks mobile money, Card, GhQR, and Bank Transfer", () => {
     expect(isTenderAllowedOffline("CASH")).toBe(true);
     expect(isTenderAllowedOffline("cash")).toBe(true);
     expect(isTenderAllowedOffline("  Cash  ")).toBe(true);

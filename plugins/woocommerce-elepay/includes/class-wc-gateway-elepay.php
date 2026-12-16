@@ -26,7 +26,7 @@ class WC_Gateway_Elepay extends WC_Payment_Gateway {
         $this->id                 = 'elepay';
         $this->icon               = apply_filters('woocommerce_elepay_icon', WC_ELEPAY_PLUGIN_URL . 'assets/elepay-icon.svg');
         $this->has_fields         = false;
-        $this->method_title       = __('ELEPAY Direct Rails (MoMo, GhQR & Card)', 'woocommerce-elepay');
+        $this->method_title       = __('ELEPAY Direct Rails (mobile money, GhQR & Card)', 'woocommerce-elepay');
         $this->method_description = __('Pay using an available ELEPAY checkout method.', 'woocommerce-elepay');
 
         $this->supports = array(

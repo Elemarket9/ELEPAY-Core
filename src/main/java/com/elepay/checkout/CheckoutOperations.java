@@ -55,7 +55,7 @@ class CheckoutOperations {
         if (request.note() != null) payload.put("note", request.note()); // never persist the literal "null"
         dualControl.hold("DISPUTE_RESOLUTION", "dispute", id.toString(), null, payload, request.note(), actor);
         var dispute = txRetry.execute(() -> checkouts.resolveDispute(actor.subject(), id, request.outcome(), request.note()));
-        // A customer-won dispute paid by MoMo or card goes back through the original rail, only
+        // A customer-won dispute paid by mobile money or card goes back through the original rail, only
         // after the resolution commits so the rail intent is durable before the network call.
         checkouts.disputeRefundRailTx(id).ifPresent(tx -> AfterCommit.run(() -> rails.submit(tx)));
         return dispute;

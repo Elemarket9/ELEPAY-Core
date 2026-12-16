@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
  * USSD wallet services, FX, recurring mandates or the dormant credit/settlement modules by accident.
  *
  * <p>The runtime side of the same rule lives in {@code KillSwitchService}: in a non-custodial deployment
- * checkout, card and MoMo rails, payouts and every custodial module report off and cannot be re-enabled.
+ * checkout, card and mobile money rails, payouts and every custodial module report off and cannot be re-enabled.
  */
 @Component
 public class NonCustodialSafetyCheck {

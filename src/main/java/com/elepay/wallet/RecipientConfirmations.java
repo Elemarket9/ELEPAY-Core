@@ -111,7 +111,7 @@ class RecipientConfirmations {
     record Preview(UUID confirmationId, String rail, String destination, String verifiedName, long amount, long fee,
                    long total, String currency, OffsetDateTime expiresAt) {}
 
-    /** {@code status}: completed for wallet transfers; submitted, succeeded or failed for MoMo and bank payouts. */
+    /** {@code status}: completed for wallet transfers; submitted, succeeded or failed for mobile money and bank payouts. */
     record ConfirmedReceipt(UUID transactionId, String reference, long amount, long fee, long total, String currency,
                             String verifiedName, String destination, String status, UUID payoutBatch) {}
 
@@ -322,7 +322,7 @@ class RecipientConfirmations {
                         r.currency(), maskName(c.name()), display(c), "completed", null);
             }
             limits.check(sender, request.amount());
-            // MoMo and bank transfers leave ELEPAY as a payout to the confirmed account.
+            // Mobile money and bank transfers leave ELEPAY as a payout to the confirmed account.
             var batch = payouts.create("customer", sender, java.util.List.of(new Payouts.Item("transfer-" + key,
                     request.amount(), new Payouts.Destination(c.rail(), c.network(), c.destination(), c.name()), null,
                     c.name())), "Transfer to " + c.name(), actorSubject);

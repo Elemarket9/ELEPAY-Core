@@ -144,7 +144,7 @@ public class MerchantAccess {
                 .param("m", marketplace).param("s", seller).query(String.class).optional();
     }
 
-    /** A merchant's own bank or MoMo account for settlement and withdrawals. */
+    /** A merchant's own bank or mobile money account for settlement and withdrawals. */
     public record SettlementDestination(UUID id, String type, String network, String accountNumber, String accountName,
                                         String verification, String verifiedName,
                                         java.time.OffsetDateTime coolingOffUntil, String oobVerificationStatus) {

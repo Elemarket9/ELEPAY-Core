@@ -21,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Payouts from merchant or customer balances to MoMo or bank destinations.
+ * Payouts from merchant or customer balances to mobile money or bank destinations.
  *
  * <p>Each item reserves its amount (available to reserved) before anything is
  * sent and carries its own rail reference, so items in a batch succeed, fail

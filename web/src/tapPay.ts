@@ -28,7 +28,7 @@ function store(): Store | null {
   try { return window.localStorage; } catch { return null; }
 }
 
-/** The MoMo number this customer chose to keep on this phone, so the next tap needs only a PIN. */
+/** The mobile money number this customer chose to keep on this phone, so the next tap needs only a PIN. */
 export function readPayer(s: Store | null = store()): RememberedPayer | null {
   try {
     const raw = JSON.parse(s?.getItem(PAYER_KEY) ?? "null") as Partial<RememberedPayer> | null;
@@ -47,7 +47,7 @@ export function savePayer(payer: RememberedPayer | null, s: Store | null = store
   } catch { /* private browsing: nothing is kept */ }
 }
 
-/** A signed-in wallet customer pays from the wallet; everyone else starts on MoMo, which needs no account. */
+/** A signed-in wallet customer pays from the wallet; everyone else starts on mobile money, which needs no account. */
 export function tapMethod(methods: { method: string }[], signedIn: boolean): string {
   const offered = methods.map((m) => m.method);
   const order = signedIn ? ["wallet", "momo"] : ["momo", "ghqr", "card"];

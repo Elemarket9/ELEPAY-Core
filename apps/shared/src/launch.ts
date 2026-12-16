@@ -31,11 +31,11 @@ export function accraDaysAgo(days: number, now: Date = new Date()): string {
 
 export const TENDER_LABELS: Record<string, string> = {
   CASH: "Cash",
-  EXTERNAL_MOMO: "Own MoMo",
+  EXTERNAL_MOMO: "Own mobile money",
   EXTERNAL_CARD: "Card machine",
   EXTERNAL_POS: "Other terminal",
   BANK_TRANSFER: "Bank transfer",
-  MOMO: "ELEPAY MoMo",
+  MOMO: "ELEPAY mobile money",
   CARD: "ELEPAY Card",
   GHQR: "ELEPAY GhQR",
   WALLET: "ELEPAY Wallet",

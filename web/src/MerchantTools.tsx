@@ -1665,7 +1665,7 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
               <option value="momo">Mobile money</option><option value="bank">Bank account</option></select></label>
             {form.payBy === "momo" ? <>
               <label>Network<input required value={form.network} onChange={e => setForm({ ...form, network: e.target.value.trim().toUpperCase() })} /></label>
-              <label>MoMo number<input value={form.momo} onChange={(e) => setForm({ ...form, momo: e.target.value })} required /></label>
+              <label>Mobile money number<input value={form.momo} onChange={(e) => setForm({ ...form, momo: e.target.value })} required /></label>
             </> : <>
               <label>Bank code<input value={form.bankCode} onChange={(e) => setForm({ ...form, bankCode: e.target.value.toUpperCase() })} required placeholder="Bank code" /></label>
               <label>Account number<input value={form.account} onChange={(e) => setForm({ ...form, account: e.target.value })} required /></label>

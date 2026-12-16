@@ -222,7 +222,7 @@ export function formatTenderLabel(tenderType: string): string {
     case "BANK_TRANSFER":
       return "Bank Transfer";
     case "EXTERNAL_MOMO":
-      return "Own MoMo (External)";
+      return "Own mobile money (External)";
     case "EXTERNAL_CARD":
       return "External Card POS";
     case "EXTERNAL_POS":

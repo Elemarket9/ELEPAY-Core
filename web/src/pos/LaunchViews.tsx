@@ -7,7 +7,7 @@ import { formatTenderLabel, todayInAccra, type BranchView, type DailyReport } fr
 
 // -------------------------------------------------------------------------------------------------
 // Custody mode: whether ELEPAY may collect and hold this merchant's funds (licensed) or only records
-// sales paid in cash or through the restaurant's own MoMo, card machine or bank account.
+// sales paid in cash or through the restaurant's own mobile money, card machine or bank account.
 // -------------------------------------------------------------------------------------------------
 
 export type CustodyMode = "NON_CUSTODIAL" | "CUSTODIAL";
@@ -43,7 +43,7 @@ export function NonCustodialNotice() {
       <div>
         <h3 style={{ margin: "0 0 0.25rem" }}>Payments go straight to your business</h3>
         <p className="small muted" style={{ margin: 0 }}>
-          Take cash, or use your own MoMo number, card machine or bank account. ELEPAY records every sale and its
+          Take cash, or use your own mobile money number, card machine or bank account. ELEPAY records every sale and its
           reference, but never collects or holds your money, so there are no ELEPAY balances, settlements or
           withdrawals. Check your takings each night under <strong>End of Day</strong>.
         </p>
@@ -61,7 +61,7 @@ type DeclarableTender = (typeof DECLARABLE_TENDERS)[number];
 
 const DECLARE_HINT: Record<DeclarableTender, string> = {
   CASH: "Counted cash in the drawer",
-  EXTERNAL_MOMO: "Your MoMo merchant statement",
+  EXTERNAL_MOMO: "Your mobile money merchant statement",
   EXTERNAL_CARD: "Card machine batch / settlement report",
   EXTERNAL_POS: "Other terminal's end-of-day report",
   BANK_TRANSFER: "Bank statement credits",
@@ -505,7 +505,7 @@ export function TractionReportView({ merchantId, platform = false }: { merchantI
             <div className="kpi-card">
               <div className="kpi-label">With reference</div>
               <div className="kpi-value">{s.referencedSharePercent}%</div>
-              <div className="kpi-meta">of MoMo, card and bank value</div>
+              <div className="kpi-meta">of mobile money, card and bank value</div>
             </div>
             <div className="kpi-card">
               <div className="kpi-label">Reconciled</div>
@@ -642,7 +642,7 @@ export function DeploymentCustodyBanner({ isOpsAdmin = false, isMainAdmin = fals
       <span style={{ flex: 1 }}>
         <strong>Payment custody {on ? "ON" : "OFF"}.</strong>{" "}
         {on
-          ? "ELEPAY checkout, MoMo and card rails, wallets and payouts are available."
+          ? "ELEPAY checkout, mobile money and card rails, wallets and payouts are available."
           : d.allowedByDeployment
             ? "ELEPAY records sales only: checkout, rails, wallets and payouts are locked off."
             : "This deployment is fixed as non-custodial and cannot be switched on here."}
@@ -720,7 +720,7 @@ export function MerchantCustodyPanel({ merchantId, canEdit, canEnable = false, a
             <p className="small muted" style={{ margin: "0.2rem 0 0" }}>
               {c.effectiveMode === "CUSTODIAL"
                 ? "ELEPAY may collect and settle this merchant's payments."
-                : "Paid directly (cash and own MoMo, card machine or bank); ELEPAY records sales only."}
+                : "Paid directly (cash and own mobile money, card machine or bank); ELEPAY records sales only."}
               {c.storedMode ? ` Pinned ${c.storedMode.replace("_", "-").toLowerCase()} by ${c.updatedBy}: ${c.reason}` : " Follows the deployment setting."}
             </p>
           )}

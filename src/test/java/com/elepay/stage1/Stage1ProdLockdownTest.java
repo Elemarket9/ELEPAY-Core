@@ -112,8 +112,8 @@ class Stage1ProdLockdownTest {
 
         for (String launchSwitch : List.of(
                 KillSwitchService.CARD_PAYMENTS,
-                KillSwitchService.MTN_COLLECTIONS,
-                KillSwitchService.MTN_PAYOUTS,
+                KillSwitchService.MOBILE_MONEY_COLLECTIONS,
+                KillSwitchService.MOBILE_MONEY_PAYOUTS,
                 KillSwitchService.CHECKOUT)) {
             assertThat(ks.isModuleEnabled(launchSwitch))
                     .as("Launch switch %s must stay enabled in prod", launchSwitch)

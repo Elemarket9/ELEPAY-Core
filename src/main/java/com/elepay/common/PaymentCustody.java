@@ -162,7 +162,7 @@ public class PaymentCustody {
         if (!isCustodial(merchantId)) {
             throw ApiException.unprocessable(ERROR_CODE, capability + " is not available: ELEPAY runs in "
                     + "non-custodial mode for this merchant and does not collect or hold funds. Record the payment "
-                    + "as cash or through the restaurant's own MoMo number, card machine or bank account.");
+                    + "as cash or through the restaurant's own mobile money number, card machine or bank account.");
         }
     }
 

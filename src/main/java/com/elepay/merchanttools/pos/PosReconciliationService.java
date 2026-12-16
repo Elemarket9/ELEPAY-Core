@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * End-of-day reconciliation: the restaurant compares what ELEPAY recorded for a business day with what it
- * actually holds - counted cash, its own MoMo merchant statement, its card machine's batch report, its bank
+ * actually holds - counted cash, its own mobile money merchant statement, its card machine's batch report, its bank
  * statement - and ELEPAY stores the per-tender variance.
  *
  * <p>Only directly settled tenders (cash and the restaurant's own external rails) are declared here. ELEPAY
@@ -125,7 +125,7 @@ public class PosReconciliationService {
         }
         if (declared.isEmpty()) {
             throw ApiException.badRequest("declaration_required",
-                    "Declare at least one total (counted cash, MoMo statement, card batch or bank statement)");
+                    "Declare at least one total (counted cash, mobile money statement, card batch or bank statement)");
         }
 
         // One granularity per merchant-day: either the whole merchant or individual branches, never both.

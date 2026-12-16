@@ -145,7 +145,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
           <Text style={styles.brandMark}>E</Text>
         </View>
         <Text style={styles.title}>ELEPAY Merchant</Text>
-        <Text style={styles.subtitle}>Live balances, MoMo &amp; GhQR collections, and instant payouts.</Text>
+        <Text style={styles.subtitle}>Live balances, mobile money &amp; GhQR collections, and instant payouts.</Text>
 
         <View style={styles.card}>
           <Text style={styles.label}>ELEPAY API Server URL</Text>

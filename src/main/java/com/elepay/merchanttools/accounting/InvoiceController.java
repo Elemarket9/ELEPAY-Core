@@ -82,7 +82,7 @@ public class InvoiceController {
 
     public record PaymentRequest(long amountPesewas, PaymentMethod method) {}
 
-    /** Records money the merchant already received outside ELEPAY (cash, bank transfer, MoMo to their own number). */
+    /** Records money the merchant already received outside ELEPAY (cash, bank transfer, mobile money to their own number). */
     @PostMapping("/invoices/{invoiceId}/payments")
     public InvoiceAndQuoteService.InvoiceSummary recordPayment(@PathVariable UUID invoiceId, @RequestBody PaymentRequest req) {
         UUID merchantId = access.manage(INVOICE, invoiceId);

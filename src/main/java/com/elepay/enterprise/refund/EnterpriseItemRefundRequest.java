@@ -6,7 +6,7 @@ import java.util.UUID;
 
 /**
  * Top-level enterprise refund request, supporting full and item-level refunds,
- * multi-merchant simultaneous refunds, and destination routing (external wallet, MoMo, bank, internal).
+ * multi-merchant simultaneous refunds, and destination routing (external wallet, mobile money, bank, internal).
  */
 public record EnterpriseItemRefundRequest(
         String idempotencyKey,

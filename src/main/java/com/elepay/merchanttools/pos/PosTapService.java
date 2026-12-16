@@ -24,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Tap to pay by phone: the customer taps their own phone on the till's NFC tag and the till's live bill opens in
- * ELEPAY checkout, where they approve it with MoMo, wallet or any other enabled method.
+ * ELEPAY checkout, where they approve it with mobile money, wallet or any other enabled method.
  *
  * <p>A plain tag is a web address and is not a secret or a credential. Reading (or copying) it only ever lets
  * someone open the bill the till is showing at that moment and pay it. A signed tag (NTAG 424 DNA) also proves each

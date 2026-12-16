@@ -134,7 +134,7 @@ export function CollectScreen({ client, merchant }: Props) {
         ) : (
           <Text style={styles.mutedText}>Shop QR unavailable</Text>
         )}
-        <Text style={styles.mutedText}>Customers can scan with any Ghana bank or MoMo app.</Text>
+        <Text style={styles.mutedText}>Customers can scan with any Ghana bank or mobile money app.</Text>
       </View>
     </ScrollView>
   );

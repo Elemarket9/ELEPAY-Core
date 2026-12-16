@@ -1168,8 +1168,8 @@ const PAYMENT_SWITCHES: Record<string, [string, string]> = {
   "card-payments": ["Card payments", "New card payments and card tokenisation (online checkout and in-store)."],
   "mtn-collections": ["Mobile money payments in", "Customers paying by mobile money."],
   "mtn-payouts": ["Mobile money payouts", "Paying merchants and customers out to mobile money."],
-  "pos-elepay-tenders": ["ELEPAY payments at the till", "MoMo push, GhQR, card and tap-to-pay processed by ELEPAY at POS tills. Needs a payments licence; cash is always allowed."],
-  "pos-recorded-tenders": ["Non-cash records at the till", "Recording payments the restaurant receives directly: its own MoMo number, card machine or POS, and bank transfers."],
+  "pos-elepay-tenders": ["ELEPAY payments at the till", "Mobile money prompts, GhQR, card and tap-to-pay processed by ELEPAY at POS tills. Needs a payments licence; cash is always allowed."],
+  "pos-recorded-tenders": ["Non-cash records at the till", "Recording payments the restaurant receives directly: its own mobile money number, card machine or POS, and bank transfers."],
 };
 
 const FEATURE_SWITCHES: Record<string, [string, string]> = {

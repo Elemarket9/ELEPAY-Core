@@ -12,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Domain 6: Payroll Management Service.
  * Handles employee master records, monthly payroll batch computation,
- * itemized digital payslips, maker-checker approvals, batch execution to MoMo/Bank,
+ * itemized digital payslips, maker-checker approvals, batch execution to mobile money/Bank,
  * and General Ledger wage expense & statutory liability postings.
  */
 @Service

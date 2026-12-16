@@ -490,7 +490,7 @@ public class InvoiceAndQuoteService {
                 .params(newPaid, newStatus, invoiceId).update();
 
         // GL Posting for payment collection:
-        // Debit: Cash (1010) or Bank (1020) or MoMo Float (1030)
+        // Debit: Cash (1010) or Bank (1020) or mobile money Float (1030)
         // Credit: Accounts Receivable (1040)
         String cashCode = paymentMethodAccountCode != null ? paymentMethodAccountCode : "1020"; // default operating bank
         var cashAcc = glService.getAccountByCode(merchantId, cashCode);

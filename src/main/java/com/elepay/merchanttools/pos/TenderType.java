@@ -7,7 +7,7 @@ public enum TenderType {
     WALLET,
     GHQR,
     BANK_TRANSFER,
-    /** Restaurant's own external MoMo merchant SIM — recorded on POS only; ELEPAY never touches funds. */
+    /** Restaurant's own external mobile money merchant SIM — recorded on POS only; ELEPAY never touches funds. */
     EXTERNAL_MOMO,
     /** Restaurant's own external bank card terminal — recorded on POS only; ELEPAY never touches funds. */
     EXTERNAL_CARD,
@@ -32,7 +32,7 @@ public enum TenderType {
         return !isDirectPosTender();
     }
 
-    /** True when the cashier must enter the processor's reference (MoMo transaction ID, card slip number...). */
+    /** True when the cashier must enter the processor's reference (mobile money transaction ID, card slip number...). */
     public boolean requiresReference() {
         return isExternalRecorded();
     }
@@ -40,12 +40,12 @@ public enum TenderType {
     public String displayLabel() {
         return switch (this) {
             case CASH -> "Cash";
-            case MOMO -> "ELEPAY MoMo";
+            case MOMO -> "ELEPAY mobile money";
             case CARD -> "ELEPAY Card";
             case WALLET -> "ELEPAY Wallet";
             case GHQR -> "ELEPAY GhQR";
             case BANK_TRANSFER -> "Bank transfer";
-            case EXTERNAL_MOMO -> "Own MoMo";
+            case EXTERNAL_MOMO -> "Own mobile money";
             case EXTERNAL_CARD -> "External card";
             case EXTERNAL_POS -> "External POS";
         };

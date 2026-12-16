@@ -19,7 +19,7 @@ public interface NameVerification {
     String rail();
 
     /**
-     * @param network MoMo network or bank code
+     * @param network mobile money network or bank code
      * @param account normalized MSISDN or bank account number
      */
     Result verify(String network, String account);

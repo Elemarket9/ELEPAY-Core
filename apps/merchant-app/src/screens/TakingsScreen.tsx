@@ -24,7 +24,7 @@ interface Props {
 
 const HINTS: Record<DeclarableTender, string> = {
   CASH: "Counted cash in the drawer",
-  EXTERNAL_MOMO: "From your MoMo merchant statement",
+  EXTERNAL_MOMO: "From your mobile money merchant statement",
   EXTERNAL_CARD: "From the card machine batch report",
   EXTERNAL_POS: "From the other terminal's report",
   BANK_TRANSFER: "From your bank statement",

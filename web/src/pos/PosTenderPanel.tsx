@@ -35,9 +35,9 @@ const EXTERNAL_TENDER_META: Record<ExternalTenderMode, { label: string; placehol
     hint: "Record a confirmed bank transfer (excluded from shift cash drawer; not settled by ELEPAY).",
   },
   EXTERNAL_MOMO: {
-    label: "Own MoMo",
+    label: "Own mobile money",
     placeholder: "e.g. TXN-8841209",
-    hint: "Record payment received on your own MoMo merchant SIM (excluded from cash drawer; ELEPAY never touches funds).",
+    hint: "Record payment received on your own mobile money merchant SIM (excluded from cash drawer; ELEPAY never touches funds).",
   },
   EXTERNAL_POS: {
     label: "External POS",
@@ -584,7 +584,7 @@ export function PosTenderPanel({
     if (!availableTenders.momoNetworks?.includes(momoNetwork)) { setError("Choose an available mobile money network."); return; }
     const msisdn = normalizeGhanaPhone(momoPhone);
     if (!msisdn) {
-      setError("Enter a valid Ghana MoMo number, e.g. 024 123 4567");
+      setError("Enter a valid Ghana mobile money number, e.g. 024 123 4567");
       return;
     }
     setBusy(true);
@@ -616,7 +616,7 @@ export function PosTenderPanel({
           return;
         }
         if (isTerminalStatusFailed(normalized.paymentStatus)) {
-          throw new Error(normalized.prompt ?? `MoMo payment ${normalized.paymentStatus?.toLowerCase()}.`);
+          throw new Error(normalized.prompt ?? `Mobile money payment ${normalized.paymentStatus?.toLowerCase()}.`);
         }
       } catch (tenderErr) {
         if (isFeatureNotEnabled(tenderErr)) { onModuleDisabled(); return; }
@@ -640,7 +640,7 @@ export function PosTenderPanel({
       startPolling(ord, ref, usedFallback);
     } catch (err) {
       if (isFeatureNotEnabled(err)) { onModuleDisabled(); return; }
-      setError(`MoMo push failed: ${err instanceof ApiError ? err.message : String(err)}`);
+      setError(`Mobile money payment failed: ${err instanceof ApiError ? err.message : String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -842,7 +842,7 @@ export function PosTenderPanel({
         {showTender("EXTERNAL_MOMO") && (
           <button type="button" className={mode === "EXTERNAL_MOMO" ? "active" : ""} onClick={() => { setMode("EXTERNAL_MOMO"); setError(null); }}>
             <IconSmartphone size={17} />
-            Own MoMo
+            Own mobile money
           </button>
         )}
         {showTender("EXTERNAL_POS") && (
@@ -872,7 +872,7 @@ export function PosTenderPanel({
         {elepayTendersAllowed && showTender("MOMO") && (
           <button type="button" className={mode === "MOMO" ? "active" : ""} onClick={() => { setMode("MOMO"); setError(null); }}>
             <IconSmartphone size={17} />
-            ELEPAY MoMo
+            ELEPAY mobile money
           </button>
         )}
         {elepayTendersAllowed && showTender("GHQR") && (
@@ -907,8 +907,8 @@ export function PosTenderPanel({
           <p className="small muted" style={{ marginBottom: "0.65rem" }}>Auto-polling every 3 seconds…</p>
           {mode === "MOMO" && (
             <p className="notice warn" style={{ margin: "0 0 0.65rem" }}>
-              <strong>Customer approval required:</strong> Ask customer to enter MoMo PIN, or dial{" "}
-              <strong className="mono">*170# → 6 (My Wallet) → 3 (My Approvals)</strong> if no prompt appeared.
+              <strong>Customer approval required:</strong> Ask the customer to enter their mobile money PIN. If no prompt appeared, they can look for
+              pending approvals in their mobile money menu or app.
             </p>
           )}
           {mode === "TAP" && !tapStatus.tapped && (
@@ -1066,7 +1066,7 @@ export function PosTenderPanel({
                   </select>
                 </label>
                 <label style={{ marginTop: 0 }}>
-                  Customer MoMo Phone
+                  Customer mobile money number
                   <input
                     className="mono"
                     inputMode="tel"
@@ -1077,14 +1077,14 @@ export function PosTenderPanel({
                 </label>
               </div>
               <button type="button" className="large full-width" onClick={() => void startMomoPush()} disabled={busy} style={{ marginTop: "0.5rem" }}>
-                {busy ? "Sending Prompt…" : `Send MoMo Push (${formatMoney(remainingPesewas)})`}
+                {busy ? "Sending Prompt…" : `Send payment prompt (${formatMoney(remainingPesewas)})`}
               </button>
             </div>
           )}
 
           {mode === "GHQR" && (
             <div>
-              <p className="small muted">Generate a dynamic EMVCo GhQR code for the customer to scan with any Ghana bank or MoMo app.</p>
+              <p className="small muted">Generate a dynamic EMVCo GhQR code for the customer to scan with any Ghana bank or mobile money app.</p>
               <button type="button" className="large full-width" onClick={() => void startGhQr()} disabled={busy}>
                 <IconQrCode size={17} />
                 {busy ? "Generating GhQR…" : `Display GhQR (${formatMoney(remainingPesewas)})`}
