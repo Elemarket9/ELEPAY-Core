@@ -97,6 +97,11 @@ public class ZeroTrustTransportCheck {
                 p.add(property + " sets sslfactory=" + factory + "; certificate validation must use the default "
                         + "factory with sslrootcert");
             }
+            String hostnameVerifier = params.get("sslhostnameverifier");
+            if (hostnameVerifier != null
+                    && !"org.postgresql.ssl.PGjdbcHostnameVerifier".equals(hostnameVerifier)) {
+                p.add(property + " must use PgJDBC's default TLS hostname verifier");
+            }
         }
         return p;
     }
