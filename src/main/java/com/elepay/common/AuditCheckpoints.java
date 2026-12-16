@@ -215,9 +215,20 @@ public class AuditCheckpoints {
         return pinnedKeys.contains(fingerprint) || pinnedKeys.contains(keyId);
     }
 
+    private void requireTrustedWriter() {
+        if (!requirePinnedKeys) return;
+        if (keys.suites().signatureSuite() != SignatureSuite.HYBRID_MLDSA65_ED25519) {
+            throw new IllegalStateException("Production audit checkpoint signing requires the hybrid signature suite");
+        }
+        if (!isPinned(keys.signingKeyId(), IntegrityKeys.fingerprint(keys.publicKeys()))) {
+            throw new IllegalStateException("Production audit checkpoint signing key must be pinned in " + PINS_PROPERTY);
+        }
+    }
+
     /** Signs the current chain head. Returns empty when nothing new has been logged since the last checkpoint. */
     @Transactional
     public Optional<Checkpoint> create() {
+        requireTrustedWriter();
         keys.register(db);
         record Head(long id, String hash, long count) {}
         var head = db.sql("""
