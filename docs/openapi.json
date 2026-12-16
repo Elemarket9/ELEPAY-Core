@@ -435,6 +435,9 @@
               "type" : "string"
             },
             "type" : "array"
+          },
+          "status" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -22331,6 +22334,13 @@
           "schema" : {
             "type" : "string"
           }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "requestBody" : {
           "content" : {
@@ -22367,6 +22377,13 @@
           "in" : "path",
           "name" : "code",
           "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
           "schema" : {
             "type" : "string"
           }
