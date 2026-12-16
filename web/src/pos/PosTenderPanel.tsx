@@ -236,6 +236,7 @@ export function PosTenderPanel({
   const [nfcResult, setNfcResult] = useState<NormalizedNfcTapResult | null>(null);
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [partialNotice, setPartialNotice] = useState<string | null>(null);
+  const [tapArmed, setTapArmed] = useState(false);
   const [tapStatus, setTapStatus] = useState({ waiting: false, tapped: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -539,10 +540,10 @@ export function PosTenderPanel({
   }
 
   /** Shows this bill on the till's NFC tag. Repeating it reuses the same checkout, so it can never charge twice. */
-  async function startTap() {
+  async function startTap(qrOnly = false) {
     setError(null);
     setPartialNotice(null);
-    if (!terminalId) {
+    if (!qrOnly && !terminalId) {
       setError("Choose this till's terminal first.");
       return;
     }
@@ -550,9 +551,27 @@ export function PosTenderPanel({
     try {
       const ord = await ensureOrder();
       setActiveOrder(ord);
+      if (qrOnly) {
+        const checkout = normalizeTenderResult(await api<TenderInitiation>(`/v1/pos/orders/${ord.id}/tenders`, {
+          idempotencyKey: newKey(),
+          body: { tenderType: "WALLET", ...(splitKey ? { splitKey: splitKey } : {}) },
+        }));
+        if (!checkout.checkoutRef || !checkout.payUrl) throw new Error("No checkout link was returned.");
+        const url = new URL(checkout.payUrl);
+        if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) {
+          throw new Error("The checkout link is invalid.");
+        }
+        setTapArmed(false);
+        setPendingRef(checkout.checkoutRef);
+        setCheckoutRef(checkout.checkoutRef);
+        setQrPayload(url.toString());
+        startPolling(ord, checkout.checkoutRef, false, true);
+        return;
+      }
       const shown = await api<{ checkoutRef: string; payUrl: string }>(`/v1/pos/orders/${ord.id}/tap`, {
         body: { terminalId, ...(splitKey ? { splitKey } : {}) },
       });
+      setTapArmed(true);
       setTapStatus({ waiting: true, tapped: false });
       setPendingRef(shown.checkoutRef);
       setCheckoutRef(shown.checkoutRef);
@@ -566,7 +585,7 @@ export function PosTenderPanel({
     }
   }
 
-  const tapOrderId = mode === "TAP" && pendingRef ? activeOrder?.id ?? null : null;
+  const tapOrderId = mode === "TAP" && tapArmed && pendingRef ? activeOrder?.id ?? null : null;
   useEffect(() => {
     if (!tapOrderId) return;
     let stopped = false;
@@ -863,7 +882,7 @@ export function PosTenderPanel({
             Bank
           </button>
         )}
-        {elepayTendersAllowed && terminalId && showTender("TAP") && (
+        {elepayTendersAllowed && showTender("TAP") && (
           <button type="button" className={mode === "TAP" ? "active" : ""} onClick={() => { setMode("TAP"); setError(null); }}>
             <IconSmartphone size={17} />
             Tap phone
@@ -897,7 +916,7 @@ export function PosTenderPanel({
           <div className="flex-row" style={{ marginBottom: "0.5rem" }}>
             <span className="spinner" />
             <div>
-              <strong>{mode === "TAP" ? tapHeadline(tapStatus) : "Awaiting live rail confirmation"}</strong>
+              <strong>{mode === "TAP" ? (tapArmed ? tapHeadline(tapStatus) : "Checkout QR ready. Waiting for payment") : "Awaiting live rail confirmation"}</strong>
               <div className="small">
                 Ref <span className="mono">{pendingRef}</span>
                 {pollStatus && <> · Status: <strong>{pollStatus}</strong></>}
@@ -911,14 +930,14 @@ export function PosTenderPanel({
               pending approvals in their mobile money menu or app.
             </p>
           )}
-          {mode === "TAP" && !tapStatus.tapped && (
+          {mode === "TAP" && tapArmed && !tapStatus.tapped && (
             <p className="notice" style={{ margin: "0 0 0.65rem" }}>
               {tapStatus.waiting
                 ? "Ask the customer to unlock their phone and hold it to the tag. If it has no NFC, they can scan the code below."
                 : "The tag has stopped showing this bill. Show it again when the customer is ready."}
             </p>
           )}
-          {mode === "TAP" && !tapStatus.waiting && !tapStatus.tapped && (
+          {mode === "TAP" && tapArmed && !tapStatus.waiting && !tapStatus.tapped && (
             <button type="button" className="small" style={{ marginBottom: "0.65rem" }} onClick={() => void startTap()} disabled={busy}>
               Show bill again
             </button>
@@ -1046,9 +1065,14 @@ export function PosTenderPanel({
           {mode === "TAP" && (
             <div>
               <p className="small muted">The customer taps their own phone on this till's tag, and this bill opens for them to approve.</p>
-              <button type="button" className="large full-width" onClick={() => void startTap()} disabled={busy}>
-                <IconSmartphone size={17} />
-                {busy ? "Sending bill to the tag…" : `Ready to tap (${formatMoney(remainingPesewas)})`}
+              {terminalId && (
+                <button type="button" className="large full-width" onClick={() => void startTap()} disabled={busy}>
+                  <IconSmartphone size={17} />
+                  {busy ? "Preparing checkout…" : `Ready to tap (${formatMoney(remainingPesewas)})`}
+                </button>
+              )}
+              <button type="button" className="secondary" onClick={() => void startTap(true)} disabled={busy}>
+                <IconQrCode size={17} /> Show checkout QR without NFC
               </button>
             </div>
           )}

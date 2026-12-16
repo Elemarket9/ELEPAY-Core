@@ -40,7 +40,7 @@ Leaving key 0 at its factory value lets anyone reprogram the tag. Tap once after
 3. The customer approves, and the till shows the order paid.
 
 A customer who taps before the bill is ready sees the shop's name and a waiting screen, and the bill appears by itself.
-A phone without NFC can scan the code on the till, which opens the same checkout.
+A phone without NFC can scan the code on the till, which opens the same checkout. On the web or Android POS, choose **Show checkout QR without NFC** to show a checkout without arming a tag. This works for the selected bill or sub-bill and does not initiate a charge.
 
 ## API
 
