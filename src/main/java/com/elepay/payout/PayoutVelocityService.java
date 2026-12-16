@@ -130,6 +130,7 @@ public class PayoutVelocityService {
 
     @Transactional
     public void resetWindowsForTesting() {
+        com.elepay.common.RuntimeMode.requireTestClasspath("resetWindowsForTesting");
         db.sql("DELETE FROM payout_global_velocity_window").update();
         db.sql("""
                 UPDATE payout_safety_control

@@ -39,6 +39,7 @@ class Stage1ProdLockdownTest {
     private static Map<String, Object> requiredProdSecrets() {
         Map<String, Object> secrets = new LinkedHashMap<>();
         secrets.put("ELEPAY_OIDC_ISSUER", "https://id.elepay.example/realms/elepay");
+        secrets.put("ELEPAY_PUBLIC_BASE_URL", "https://pay.platform.example");
         secrets.put("ELEPAY_OIDC_AUDIENCE", "elepay-api");
         secrets.put("ELEPAY_VAULT_MASTER_KEY", "o3Hc0gWk0Gk2cJ7Vq0r9b2p8Yz1mN4tE6aS5dF7gH8k=");
         secrets.put("ELEPAY_INTEGRITY_MAC_KEY", Base64.getEncoder().encodeToString(new byte[64]));

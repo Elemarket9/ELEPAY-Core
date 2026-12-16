@@ -39,7 +39,7 @@ public class PosDukptKeyManagementService {
     private final JdbcClient db;
     private final KmsSecretProvider kmsSecretProvider;
     private final String bdkHex;
-    private final String ephemeralSandboxBdkHex;
+    private final String ephemeralTestBdkHex;
 
     public PosDukptKeyManagementService(
             JdbcClient db,
@@ -57,40 +57,13 @@ public class PosDukptKeyManagementService {
         this.db = db;
         this.kmsSecretProvider = kmsSecretProvider;
         this.bdkHex = bdkHex == null ? "" : bdkHex.trim();
-        if (this.bdkHex.isBlank() && isNonProductionContext(env)) {
+        if (this.bdkHex.isBlank() && !com.elepay.common.RuntimeMode.isProduction(env)) {
             byte[] ephemeral = new byte[16];
             new SecureRandom().nextBytes(ephemeral);
-            this.ephemeralSandboxBdkHex = HEX_UPPER.formatHex(ephemeral);
+            this.ephemeralTestBdkHex = HEX_UPPER.formatHex(ephemeral);
         } else {
-            this.ephemeralSandboxBdkHex = "";
+            this.ephemeralTestBdkHex = "";
         }
-    }
-
-    /**
-     * True only in an explicit non-production/sandbox context, never in production/live mode.
-     * Mirrors {@link KmsSecretProvider} fail-closed semantics: no hardcoded key is ever used.
-     */
-    private static boolean isNonProductionContext(Environment env) {
-        if (env == null) return false;
-        String declaredEnv = env.getProperty("elepay.environment", "");
-        if ("production".equalsIgnoreCase(declaredEnv) || "prod".equalsIgnoreCase(declaredEnv)) {
-            return false;
-        }
-        for (String profile : env.getActiveProfiles()) {
-            if (profile.equalsIgnoreCase("prod") || profile.equalsIgnoreCase("production")) {
-                return false;
-            }
-        }
-        if (env.getProperty("elepay.rails.sandbox.enabled", Boolean.class, false)) {
-            return true;
-        }
-        for (String profile : env.getActiveProfiles()) {
-            if (profile.equalsIgnoreCase("test") || profile.equalsIgnoreCase("sandbox")
-                    || profile.equalsIgnoreCase("dev")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private String bdk() {
@@ -101,8 +74,8 @@ public class PosDukptKeyManagementService {
         if (!bdkHex.isBlank()) {
             return bdkHex;
         }
-        if (!ephemeralSandboxBdkHex.isBlank()) {
-            return ephemeralSandboxBdkHex;
+        if (!ephemeralTestBdkHex.isBlank()) {
+            return ephemeralTestBdkHex;
         }
         throw ApiException.unprocessable("dukpt_key_missing",
                 "The POS base derivation key must be supplied from a KMS or HSM");

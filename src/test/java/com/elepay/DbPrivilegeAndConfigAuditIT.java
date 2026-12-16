@@ -180,7 +180,7 @@ class DbPrivilegeAndConfigAuditIT extends PostgresTestBase {
 
         // Base application.properties: fail-safe defaults
         assertThat(base.getProperty("spring.profiles.default")).isEqualTo("prod");
-        assertThat(base.getProperty("elepay.rails.sandbox.enabled")).isEqualTo("${ELEPAY_SANDBOX_ENABLED:false}");
+        assertThat(base.getProperty("elepay.rails.sandbox.enabled")).isEqualTo("false");
         assertThat(base.getProperty("elepay.dormant-modules.enabled")).isEqualTo("${ELEPAY_DORMANT_MODULES_ENABLED:false}");
         assertThat(base.getProperty("elepay.outbound.allow-http")).isEqualTo("false");
         assertThat(base.getProperty("elepay.outbound.allow-private-hosts")).isEqualTo("false");

@@ -66,7 +66,7 @@ class TableOwnershipTest {
             for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
                 Path rel = SOURCES.relativize(file);
                 String relStr = rel.toString().replace('\\', '/');
-                if ("SandboxApplication.java".equals(relStr) || "common/DormantModules.java".equals(relStr)) {
+                if ("ElepayApplication.java".equals(relStr) || "common/DormantModules.java".equals(relStr)) {
                     continue; // Module bootstrap wiring & dormant package registry only
                 }
                 String ownerModule = rel.getNameCount() > 1 ? rel.getName(0).toString() : "app";

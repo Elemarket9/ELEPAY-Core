@@ -92,10 +92,11 @@ public class CardAcquiringRail implements PaymentRail {
             @Value("${elepay.rails.card.acquirer-id:}") String acquirerId,
             @Value("${elepay.rails.card.acquirer-secret:}") String acquirerSecret,
             @Value("${elepay.rails.card.webhook-secret:}") String webhookSecret,
-            @Value("${elepay.rails.card.connect-timeout-seconds:5}") long connectTimeoutSeconds
+            @Value("${elepay.rails.card.connect-timeout-seconds:5}") long connectTimeoutSeconds,
+            org.springframework.core.env.Environment env
     ) {
         this(
-                ExecutionMode.parse(mode),
+                permitted(ExecutionMode.parse(mode), env),
                 parseAcquirerUri(acquirerUrl, ExecutionMode.parse(mode)),
                 acquirerId,
                 acquirerSecret,
@@ -112,7 +113,15 @@ public class CardAcquiringRail implements PaymentRail {
         );
     }
 
-    public CardAcquiringRail(
+    /** Test modes authorise cards without moving money, so production accepts only live. */
+    static ExecutionMode permitted(ExecutionMode mode, org.springframework.core.env.Environment env) {
+        if (mode != ExecutionMode.LIVE && com.elepay.common.RuntimeMode.isProduction(env)) {
+            throw new IllegalStateException("Card rail mode " + mode + " is forbidden in production");
+        }
+        return mode;
+    }
+
+    CardAcquiringRail(
             ObjectMapper json,
             NetworkHealthDetector health,
             CardTokenVault cardTokenVault,
@@ -125,7 +134,7 @@ public class CardAcquiringRail implements PaymentRail {
             String webhookSecret
     ) {
         this(json, health, cardTokenVault, networkTokenService, custodianBackstop,
-                mode, acquirerUrl, acquirerId, acquirerSecret, webhookSecret, 5L);
+                mode, acquirerUrl, acquirerId, acquirerSecret, webhookSecret, 5L, null);
     }
 
     public CardAcquiringRail(

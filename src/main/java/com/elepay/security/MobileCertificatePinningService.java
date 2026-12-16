@@ -76,7 +76,7 @@ public class MobileCertificatePinningService {
     /**
      * Seeds the in-memory pin store from configuration. Each entry is
      * {@code host|SPKI_SHA256_BASE64|PRIMARY|BACKUP|<ISO-8601 expiry>}, entries separated by {@code ;}.
-     * Example: {@code api.elepay.com|abc...=|PRIMARY|2027-12-31T00:00:00Z}. Malformed entries fail
+     * Example: {@code <host>|abc...=|PRIMARY|2027-12-31T00:00:00Z}. Malformed entries fail
      * closed at startup rather than being silently skipped. No database writes happen here, so restarts
      * do not duplicate rows and a database outage never blocks startup.
      */

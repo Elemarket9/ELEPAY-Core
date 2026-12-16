@@ -696,6 +696,7 @@ public class KillSwitchService {
     /** Reset helper for test isolation so global/merchant kill switches don't leak across tests. */
     @Transactional
     public void resetForTesting() {
+        com.elepay.common.RuntimeMode.requireTestClasspath("resetForTesting");
         globalFrozen.set(false);
         globalFreezeReason = null;
         globalFrozenBy = null;

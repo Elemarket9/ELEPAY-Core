@@ -140,6 +140,7 @@ public class HmacWebhookVerifier {
     }
 
     public void clearNonceCacheForTesting() {
+        com.elepay.common.RuntimeMode.requireTestClasspath("clearNonceCacheForTesting");
         nonceStore.clear();
     }
 }

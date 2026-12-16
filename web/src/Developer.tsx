@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, newKey } from "./api";
+import { config } from "./config";
 
 interface MerchantView { id: string; tradingName: string; kind: string; status: string; merchantCode: string; role: string }
 
@@ -203,7 +204,7 @@ function ApiKeysView({ merchantId }: { merchantId: string }) {
             <select value={envFilter} onChange={(e) => setEnvFilter(e.target.value)} style={{ width: "auto", display: "inline" }}>
               <option value="all">All Environments</option>
               <option value="live">Live Keys</option>
-              <option value="test">Test / Sandbox Keys</option>
+              <option value="test">Test Keys</option>
             </select>
           </label>
         </div>
@@ -289,7 +290,7 @@ function ApiKeysView({ merchantId }: { merchantId: string }) {
             <label>Environment
               <select value={env} onChange={(e) => setEnv(e.target.value as "live" | "test")}>
                 <option value="live">Live (Production transactions)</option>
-                <option value="test">Test / Sandbox (Simulation)</option>
+                {config.testKeysEnabled && <option value="test">Test (no real money)</option>}
               </select>
             </label>
             <label>Key Label / Application Name
@@ -510,7 +511,7 @@ function WebhooksView({ merchantId }: { merchantId: string }) {
               <label>Environment
                 <select value={env} onChange={(e) => setEnv(e.target.value as "live" | "test")}>
                   <option value="live">Live (Production)</option>
-                  <option value="test">Test / Sandbox</option>
+                  {config.testKeysEnabled && <option value="test">Test</option>}
                 </select>
               </label>
               <label>Description / Name
@@ -865,7 +866,8 @@ function WooCommerceView({ merchantId }: { merchantId: string }) {
         <table className="grid">
           <tbody>
             <tr><td><strong>Merchant UUID</strong></td><td className="mono">{merchantId}</td></tr>
-            <tr><td><strong>Test / Live Mode</strong></td><td>Select Test for Sandbox, Live for Production.</td></tr>
+            <tr><td><strong>API Base URL</strong></td><td className="mono">{config.apiBaseUrl || window.location.origin}</td></tr>
+            <tr><td><strong>Test Mode</strong></td><td>Leave off. Live payments need a live API key.</td></tr>
             <tr><td><strong>Request Signing Secret</strong></td><td>Your HMAC-SHA256 v2 signing secret for outbound API requests.</td></tr>
             <tr><td><strong>Webhook Notification URL</strong></td><td className="mono">https://YOUR_DOMAIN.com/wc-api/wc_gateway_elepay</td></tr>
           </tbody>

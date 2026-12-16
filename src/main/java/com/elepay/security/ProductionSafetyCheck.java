@@ -249,7 +249,7 @@ public class ProductionSafetyCheck {
             return p;
         }
         if ("localhost".equals(rpId) || rpId.contains("/") || rpId.contains(":")) {
-            p.add("ELEPAY_SECURITY_KEY_RP_ID must be the production console domain (e.g. elepay.com.gh), not " + rpId);
+            p.add("ELEPAY_SECURITY_KEY_RP_ID must be the production console domain, not " + rpId);
         }
         if (origins.isEmpty()) {
             p.add("ELEPAY_SECURITY_KEY_ORIGINS must list the https origin(s) of the ELEPAY console");
@@ -314,6 +314,7 @@ public class ProductionSafetyCheck {
         if (env.getProperty("elepay.rails.sandbox.enabled", Boolean.class, false)) {
             p.add("elepay.rails.sandbox.enabled must be false (simulated money)");
         }
+        p.addAll(testEndpointProblems(env));
         if (has(env, "elepay.security.dev-jwt-secret")) {
             p.add("elepay.security.dev-jwt-secret must not be set (development tokens)");
         }
@@ -482,6 +483,61 @@ public class ProductionSafetyCheck {
             }
         }
         return p;
+    }
+
+    /** Every address the platform sends money or customer messages to. */
+    static final List<String> PARTNER_URLS = List.of(
+            "elepay.rails.mtn.base-url", "elepay.rails.telecel.base-url", "elepay.rails.airteltigo.base-url",
+            "elepay.rails.ghipss.base-url", "elepay.rails.card.acquirer-url", "elepay.custodian.h2h.base-url",
+            "elepay.notifications.sms.api-url", "elepay.notifications.email.api-url");
+    static final Set<String> TEST_HOST_WORDS = Set.of("sandbox", "test", "testing", "uat", "staging", "stg", "dev",
+            "demo", "mock", "preprod", "simulator", "localhost");
+
+    /**
+     * A partner's test system approves payments without moving money, so a production deployment pointed at one
+     * would credit customers and merchants with money that does not exist.
+     */
+    static List<String> testEndpointProblems(Environment env) {
+        List<String> p = new ArrayList<>();
+        if (env.getProperty("elepay.rails.mtn.sandbox-enabled", Boolean.class, false)
+                || "sandbox".equalsIgnoreCase(env.getProperty("elepay.rails.mtn.target-environment", "").trim())) {
+            p.add("MTN must use its live environment: sandbox-enabled must be false and target-environment not sandbox");
+        }
+        String cardMode = env.getProperty("elepay.rails.card.mode", "live").trim();
+        if (!cardMode.isEmpty() && !"live".equalsIgnoreCase(cardMode)) {
+            p.add("elepay.rails.card.mode must be live (current value: " + cardMode + ")");
+        }
+        for (String property : PARTNER_URLS) {
+            String url = env.getProperty(property, "").trim();
+            if (!url.isEmpty() && isTestHost(url)) {
+                p.add(property + " points at a partner's test system: " + url);
+            }
+        }
+        String publicUrl = env.getProperty("elepay.public-base-url", "").trim();
+        java.net.URI uri = uri(publicUrl);
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                || "localhost".equalsIgnoreCase(uri.getHost()) || uri.getHost().startsWith("127.")) {
+            p.add("elepay.public-base-url (ELEPAY_PUBLIC_BASE_URL) must be the platform's public https address: it is "
+                    + "written into payment links, receipts and tap to pay tags");
+        }
+        return p;
+    }
+
+    static boolean isTestHost(String url) {
+        java.net.URI uri = uri(url);
+        if (uri == null || uri.getHost() == null) return false; // Malformed addresses are refused by each connection.
+        for (String word : uri.getHost().toLowerCase(java.util.Locale.ROOT).split("[.-]")) {
+            if (TEST_HOST_WORDS.contains(word)) return true;
+        }
+        return false;
+    }
+
+    private static java.net.URI uri(String value) {
+        try {
+            return value.isEmpty() ? null : java.net.URI.create(value);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private static CustodyMode custodyMode(Environment env, List<String> problems) {

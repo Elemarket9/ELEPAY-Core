@@ -6,7 +6,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -41,8 +40,7 @@ class ApiExceptionHandler {
     }
 
     private boolean isProd() {
-        return env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
-                && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
+        return RuntimeMode.isProduction(env);
     }
 
     private static String defaultReasonPhrase(HttpStatusCode status) {

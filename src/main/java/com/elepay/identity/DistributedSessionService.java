@@ -1,12 +1,12 @@
 package com.elepay.identity;
 
+import com.elepay.common.RuntimeMode;
 import com.elepay.common.ApiException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -70,8 +70,7 @@ public class DistributedSessionService {
             @Value("${elepay.sessions.default-revocation-ttl-seconds:86400}") long defaultRevocationTtlSeconds,
             @Value("${elepay.sessions.revocation-cache-ttl-seconds:15}") long revocationCacheTtlSeconds) {
         this(db, redisTemplate, objectMapper,
-                sharedRequired || (env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
-                        && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"))),
+                sharedRequired || RuntimeMode.isProduction(env),
                 Duration.ofSeconds(Math.max(60L, defaultRevocationTtlSeconds)),
                 Duration.ofSeconds(Math.max(1L, revocationCacheTtlSeconds)));
     }

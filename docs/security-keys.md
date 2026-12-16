@@ -24,8 +24,8 @@
 
 | Variable | Example | Meaning |
 | --- | --- | --- |
-| `ELEPAY_SECURITY_KEY_RP_ID` | `elepay.com.gh` | Domain the keys are bound to: the console host or a parent domain. Empty keeps the feature off. Changing it later invalidates every registered key. |
-| `ELEPAY_SECURITY_KEY_ORIGINS` | `https://console.elepay.com.gh` | Exact https origin(s) of the ELEPAY console, comma-separated |
+| `ELEPAY_SECURITY_KEY_RP_ID` | the console domain | Domain the keys are bound to: the console host or a parent domain. Empty keeps the feature off. Changing it later invalidates every registered key. |
+| `ELEPAY_SECURITY_KEY_ORIGINS` | `https://` + the console domain | Exact https origin(s) of the ELEPAY console, comma-separated |
 | `ELEPAY_SECURITY_KEY_RP_NAME` | `ELEPAY` | Name shown by the browser |
 | `ELEPAY_ADMIN_SECURITY_KEY_REQUIRED` | `false` | `true` = keys mandatory for `ops_admin` / `finance_ops` |
 

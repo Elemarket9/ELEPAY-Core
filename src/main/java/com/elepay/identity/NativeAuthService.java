@@ -1,5 +1,6 @@
 package com.elepay.identity;
 
+import com.elepay.common.RuntimeMode;
 import com.elepay.common.ApiException;
 import com.elepay.common.Audit;
 import com.elepay.common.Idempotency;
@@ -26,7 +27,6 @@ import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -841,8 +841,7 @@ public class NativeAuthService {
             }
             return bytes;
         }
-        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
-                && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
+        boolean isProd = RuntimeMode.isProduction(env);
         if (!isProd && env != null) {
             String devSecret = env.getProperty("elepay.security.dev-jwt-secret", "");
             if (!devSecret.isBlank()) {

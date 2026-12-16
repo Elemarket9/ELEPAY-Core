@@ -72,7 +72,7 @@ cd web && npm ci && npm run typecheck && npm test && npm run build
 For local sandbox development, configure a test PostgreSQL 18 database and Redis, then run:
 
 ```bash
-mvn -B -Dspring-boot.run.profiles=sandbox,dev -Dspring-boot.run.main-class=com.elepay.SandboxApplication spring-boot:test-run
+mvn -B -Dspring-boot.run.profiles=sandbox,dev -Dspring-boot.run.main-class=com.elepay.ElepayApplication spring-boot:test-run
 ```
 
 From a separate terminal, run the smoke and acceptance suites:

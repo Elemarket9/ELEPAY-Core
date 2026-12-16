@@ -27,7 +27,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -564,8 +563,7 @@ public class FirebasePushService {
     }
 
     private void recordNonProdDispatch(String token, String title, String body, Map<String, String> data) {
-        boolean isProd = env != null && env.acceptsProfiles(Profiles.of("prod", "production", "pilot"))
-                && !env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"));
+        boolean isProd = RuntimeMode.isProduction(env);
         if (!isProd) {
             if (capturedDispatches.size() >= MAX_CAPTURED_DISPATCHES) {
                 capturedDispatches.remove(0);

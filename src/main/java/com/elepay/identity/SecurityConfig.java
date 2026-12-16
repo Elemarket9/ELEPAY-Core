@@ -20,7 +20,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -146,9 +145,7 @@ class SecurityConfig {
                             @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri:}") String issuerUri,
                             @Value("${elepay.security.hsts-max-age-seconds:31536000}") long hstsMaxAgeSeconds)
             throws Exception {
-        boolean allowDevSandbox = env != null
-                && env.acceptsProfiles(Profiles.of("test", "dev", "sandbox"))
-                && !env.acceptsProfiles(Profiles.of("prod", "production", "pilot"));
+        boolean testSignIn = !com.elepay.common.RuntimeMode.isProduction(env);
         String issuerOrigin = extractOrigin(issuerUri);
         String connectSrc = issuerOrigin != null ? "connect-src 'self' " + issuerOrigin : "connect-src 'self'";
 
@@ -179,10 +176,10 @@ class SecurityConfig {
                                 "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(self)")))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> {
-                    if (!allowDevSandbox) {
-                        auth.requestMatchers("/sandbox/**", "/dev/token").denyAll();
+                    if (!testSignIn) {
+                        auth.requestMatchers("/dev/token").denyAll();
                     } else {
-                        auth.requestMatchers("/sandbox/**", "/dev/token").permitAll();
+                        auth.requestMatchers("/dev/token").permitAll();
                     }
                     auth
                             .requestMatchers("/actuator/health/**", "/actuator/health", "/actuator/info").permitAll()

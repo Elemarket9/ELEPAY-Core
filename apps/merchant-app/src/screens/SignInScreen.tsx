@@ -95,7 +95,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
         setSmsCode("");
         setNotice("Account created. Enter both your email and SMS codes to activate.");
       } else if (mode === "dev") {
-        if (!subject.trim()) throw new Error("Enter a subject (e.g. merchant-owner@elepay.gh).");
+        if (!subject.trim()) throw new Error("Enter a subject.");
         const token = await client.signInDev(subject.trim());
         onSignedIn(client.getBaseUrl(), token);
       } else {
