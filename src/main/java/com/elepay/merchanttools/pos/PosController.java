@@ -197,6 +197,15 @@ public class PosController {
                 req.discountPinThresholdBps());
     }
 
+    public record TableTaxRequest(Integer taxBps) {}
+
+    @PutMapping("/settings/{merchantId}/table-tax")
+    public PosVoidDiscountService.MerchantPosSettings updateTableTax(@PathVariable UUID merchantId,
+                                                                     @RequestBody TableTaxRequest req) {
+        access.manage(merchantId);
+        return voidDiscountService.setTableTax(merchantId, req.taxBps());
+    }
+
     public record AuthenticateCashierRequest(UUID merchantId, String badgeNumber, String pin) {}
 
     @PostMapping("/cashiers/auth")
