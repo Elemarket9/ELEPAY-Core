@@ -104,7 +104,7 @@ class SecurityConfig {
         config.setAllowedHeaders(List.of(
                 "Authorization", "Content-Type", "Accept", "Idempotency-Key",
                 "X-Elepay-Api-Key", "X-Elepay-Signature", "X-Elepay-Signature-Version",
-                "X-Elepay-Timestamp", "X-Elepay-Nonce", "X-Elepay-Channel", "X-Trace-Id"
+                "X-Elepay-Timestamp", "X-Elepay-Nonce", "X-Elepay-Channel", "X-Elepay-Check", "X-Trace-Id"
         ));
         config.setExposedHeaders(List.of("X-Trace-Id", "X-Span-Id", "Retry-After"));
         config.setAllowCredentials(false);

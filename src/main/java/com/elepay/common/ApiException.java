@@ -16,6 +16,9 @@ public class ApiException extends RuntimeException {
     public HttpStatus status() { return status; }
     public String code() { return code; }
 
+    /** Extra fields for the problem response, for errors the caller can act on. */
+    public java.util.Map<String, Object> details() { return java.util.Map.of(); }
+
     public static ApiException badRequest(String code, String message) {
         return new ApiException(HttpStatus.BAD_REQUEST, code, message);
     }

@@ -63,6 +63,24 @@ Network permissions, credentials, endpoint settings and timeouts are deployment-
 
 Production deployment: build with `docker build --build-arg VITE_OIDC_ISSUER=… --build-arg VITE_OIDC_CLIENT_ID=… -t elepay .`. Run at least two replicas behind TLS against one PostgreSQL primary. The outbox dispatcher, webhook sender, rail recovery and settlement jobs are safe to run on every replica because they claim rows with `SKIP LOCKED` and post idempotently.
 
+## Payment limits and extra checks (ops console)
+
+Risk and Compliance proposes these under **Settings > Risk: payment limits**, and an administrator approves. Going over a limit refuses the payment and tells the payer which limit it was.
+
+| Who | Hour | Day | Week |
+| --- | --- | --- | --- |
+| One wallet customer | 10 payments, GHS 5,000 | 30, GHS 20,000 | 100, GHS 100,000 |
+| One merchant paying out (a batch counts as one) | 30, GHS 50,000 | 100, GHS 200,000 | 500, GHS 1,000,000 |
+| One payer at one merchant's checkout | 25, GHS 20,000 | 100, GHS 100,000 | 500, GHS 500,000 |
+
+These are the defaults. Payouts a second person has approved are not held to the merchant limits.
+
+**Extra check.** When the rules ask for more verification, for example at or above `risk.rules.high_value_amount` (GHS 2,000), the payer gets an SMS code naming the amount. The API answers `403 verification_required` with `check` and a masked `phone`. The client posts the code to `POST /v1/payment-checks/{check}/confirm` and repeats the same request, same `Idempotency-Key`, with the header `X-Elepay-Check: {check}`. A check works once, for exactly that payment, for 10 minutes: three tries, five codes an hour. The web app and merchant app do this already.
+
+No code is asked for when the payer is already checked another way: mobile money, card and GhQR checkouts (approved with their network or bank), USSD (PIN), API keys, automatic payouts, approved payouts, and staff who sign in through a company identity provider. `risk.extra_check.enabled` turns it off. It needs working SMS delivery.
+
+Every stopped payment and extra check is recorded with its reason. Support sees them under **Customer Support** and **Merchant Controls** (`GET /v1/ops/payment-stops`).
+
 ## Payment routes (ops console)
 
 **Payment Routes** in the ops console decides which installed connection carries each mobile money network, and cards, bank transfers and GhQR. `technical_ops` (or an administrator) proposes a route, a different person who is an `ops_admin` approves it, and every version is kept.

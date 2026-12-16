@@ -162,10 +162,10 @@ class AdversarialWalletRiskCheckoutRegressionTest extends PostgresTestBase {
         assertThat(blockedTransfer.status()).isEqualTo(403);
         assertThat(blockedTransfer.body().get("code").asString()).isEqualTo("risk_blocked");
 
-        // Merchant payout exceeding 1h velocity amount cap (500,000 pesewas) is blocked by RiskEngineService
+        // Merchant payout over the hourly limit for merchants (GHS 50,000 by default, a console setting) is blocked
         String ownerToken = api.token("risk-owner-" + s);
         UUID merchantId = createApprovedMerchant(ownerToken);
-        fundMerchant(merchantId, 700_000L);
+        fundMerchant(merchantId, 6_000_000L);
         db.sql("""
                 INSERT INTO settlement_destination
                     (id, owner_type, owner_id, type, network, account_number, account_name, verification, verified_name, status, created_by, cooling_off_until)
@@ -176,13 +176,25 @@ class AdversarialWalletRiskCheckoutRegressionTest extends PostgresTestBase {
                 ownerToken, UUID.randomUUID().toString(),
                 Map.of("description", "Excessive payout", "items", List.of(Map.of(
                         "reference", "po-risk-high",
-                        "amount", 600_000L,
+                        "amount", 5_100_000L,
                         "type", "momo",
                         "network", "mtn",
                         "accountNumber", "0245550005",
                         "accountName", "Merchant Owner"))));
         assertThat(blockedPayout.status()).isEqualTo(409);
         assertThat(blockedPayout.body().get("code").asString()).isEqualTo("risk_blocked");
+
+        // GHS 6,000 of wages used to be refused by a limit meant for one customer's wallet.
+        var wages = api.call("POST", "/v1/merchants/" + merchantId + "/payout-batches",
+                ownerToken, UUID.randomUUID().toString(),
+                Map.of("description", "Wages", "items", List.of(Map.of(
+                        "reference", "po-wages",
+                        "amount", 600_000L,
+                        "type", "momo",
+                        "network", "mtn",
+                        "accountNumber", "0245550005",
+                        "accountName", "Merchant Owner"))));
+        assertThat(wages.status()).as(wages.body().toString()).isEqualTo(200);
 
         // Normal low-risk merchant payout still passes cleanly
         var okPayout = api.call("POST", "/v1/merchants/" + merchantId + "/payout-batches",

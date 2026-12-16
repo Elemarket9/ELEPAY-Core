@@ -99,6 +99,23 @@ public class RiskEngineService {
 
     @Transactional
     public ComprehensiveRiskAssessment assessTransaction(AssessmentRequest req) {
+        return assess(req, true);
+    }
+
+    /** For {@link PaymentGate}, which sends its own code to the payer when one is needed. */
+    @Transactional
+    ComprehensiveRiskAssessment assessPayment(AssessmentRequest req) {
+        return assess(req, false);
+    }
+
+    private com.elepay.common.SettingValues settings = com.elepay.common.SettingValues.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPlatformSettings(com.elepay.common.PlatformSettings platformSettings) {
+        this.settings = com.elepay.common.SettingValues.orDefaults(platformSettings);
+    }
+
+    private ComprehensiveRiskAssessment assess(AssessmentRequest req, boolean issueChallenge) {
         // 1. Velocity evaluation
         // Public rail checkouts (CHECKOUT_MOMO, CHECKOUT_CARD, CHECKOUT_GHQR, etc.) identify unauthenticated
         // payers by msisdn/email rather than a wallet customer UUID. Scope their velocity per merchant
@@ -115,9 +132,9 @@ public class RiskEngineService {
         if (velocityEntityId != null && velocityEntityId.length() > 128) {
             velocityEntityId = velocityEntityId.substring(0, 128);
         }
-        VelocityService.VelocityLimit velocityLimits = isPublicCheckout
-                ? VelocityService.VelocityLimit.publicCheckoutLimits()
-                : VelocityService.VelocityLimit.standardCustomerLimits();
+        boolean isMerchantPayout = "PAYOUT".equals(req.actionType()) && req.actorId() != null && req.actorId().startsWith("merchant:");
+        VelocityService.VelocityLimit velocityLimits = RiskSettings.limits(settings, isPublicCheckout
+                ? RiskSettings.CHECKOUT_LIMITS : isMerchantPayout ? RiskSettings.PAYOUT_LIMITS : RiskSettings.WALLET_LIMITS);
         var velEvent = new VelocityService.VelocityEvent(
                 velocityEntityType, velocityEntityId, req.amountMinorUnits(), req.currency(), req.actionType()
         );
@@ -204,7 +221,7 @@ public class RiskEngineService {
 
         // 9. Adaptive Step-up challenge issuance if decision is STEP_UP
         StepUpAuthService.StepUpChallenge challenge = null;
-        if (ruleResult.decision() == RiskDecision.STEP_UP) {
+        if (issueChallenge && ruleResult.decision() == RiskDecision.STEP_UP) {
             var actionPayload = new StepUpAuthService.ActionPayload(
                     req.actorId(),
                     req.actionType(),

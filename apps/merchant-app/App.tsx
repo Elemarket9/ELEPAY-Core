@@ -11,6 +11,7 @@ import { CollectScreen } from "./src/screens/CollectScreen";
 import { WithdrawScreen } from "./src/screens/WithdrawScreen";
 import { RestaurantHomeScreen } from "./src/screens/RestaurantHomeScreen";
 import { TakingsScreen } from "./src/screens/TakingsScreen";
+import { PaymentCheckPrompt } from "./src/PaymentCheckPrompt";
 import { onPushTokenRefresh, registerForPush, unregisterPush } from "./src/push";
 
 const KEY_URL = "elepay_merchant_base_url";
@@ -220,6 +221,7 @@ export default function App() {
           ))}
         </View>
       </SafeAreaView>
+      <PaymentCheckPrompt />
     </SafeAreaProvider>
   );
 }

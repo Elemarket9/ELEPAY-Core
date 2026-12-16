@@ -166,6 +166,44 @@ public class RiskSettings implements SettingDefinitions {
         WINDOW_AMOUNT = java.util.Collections.unmodifiableMap(amounts);
     }
 
+    private static final String LIMITS = "Risk: payment limits";
+
+    /** Hour, day and week: payments then amount. Going over one refuses the payment. */
+    static final List<SettingDefinition> WALLET_LIMITS = limitSet("wallet", "Wallet",
+            "one customer can send from their wallet", 10, 500_000, 30, 2_000_000, 100, 10_000_000);
+    static final List<SettingDefinition> PAYOUT_LIMITS = limitSet("merchant_payout", "Merchant payouts",
+            "one merchant can pay out without a second person's approval (a batch counts as one payout)",
+            30, 5_000_000, 100, 20_000_000, 500, 100_000_000);
+    static final List<SettingDefinition> CHECKOUT_LIMITS = limitSet("checkout", "Checkout",
+            "one payer can pay one merchant by mobile money, card or GhQR", 25, 2_000_000, 100, 10_000_000, 500, 50_000_000);
+
+    public static final SettingDefinition EXTRA_CHECK = SettingDefinition.flag("risk.extra_check.enabled", RULES,
+            "Ask for a code on risky payments", "Send the payer a code when a payment needs extra verification, for example at or "
+                    + "above the high-value amount (true/false).", true);
+
+    private static List<SettingDefinition> limitSet(String key, String who, String what, long... dflt) {
+        String[] codes = {"1h", "24h", "7d"}, names = {"an hour", "a day", "a week"};
+        List<SettingDefinition> out = new java.util.ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            for (int amount = 0; amount < 2; amount++) {
+                String kind = amount == 1 ? "max_amount" : "max_count", base = "risk.limits." + key + ".";
+                SettingDefinition.Validator v = SettingDefinition.longBetween(1, amount == 1 ? 100_000_000_000_000L : 1_000_000L);
+                if (i > 0) v = SettingDefinition.and(v, atLeast(base + codes[i - 1] + "." + kind, "the limit for " + names[i - 1]));
+                if (i < 2) v = SettingDefinition.and(v, atMost(base + codes[i + 1] + "." + kind, "the limit for " + names[i + 1]));
+                out.add(new SettingDefinition(base + codes[i] + "." + kind, LIMITS,
+                        who + ": " + (amount == 1 ? "amount" : "payments") + " in " + names[i],
+                        "Most " + what + " in " + names[i] + ".",
+                        amount == 1 ? "pesewas" : "count", Long.toString(dflt[i * 2 + amount]), v));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    static VelocityService.VelocityLimit limits(com.elepay.common.SettingValues values, List<SettingDefinition> set) {
+        return new VelocityService.VelocityLimit((int) values.getLong(set.get(0)), values.getLong(set.get(1)),
+                (int) values.getLong(set.get(2)), values.getLong(set.get(3)), (int) values.getLong(set.get(4)), values.getLong(set.get(5)));
+    }
+
     private static SettingDefinition score(String key, String area, String label, String description, long dflt,
                                            String aboveKey, String belowKey) {
         SettingDefinition.Validator v = SettingDefinition.longBetween(1, 100);
@@ -189,6 +227,10 @@ public class RiskSettings implements SettingDefinitions {
                 MULE_SUSPECT_SCORE, RULE_GEO_VPN, RULE_SIM_AGING, RULE_SIM_UNAVAILABLE, RULE_DEVICE_COMPROMISE,
                 RULE_HIGH_VALUE, SIM_RECENT_WINDOW, SIM_AGING_WINDOW, SIM_RECENT_REJECT, SIM_AGING_STEP_UP,
                 VELOCITY_REJECT, VELOCITY_REVIEW));
+        all.add(EXTRA_CHECK);
+        all.addAll(WALLET_LIMITS);
+        all.addAll(PAYOUT_LIMITS);
+        all.addAll(CHECKOUT_LIMITS);
         all.addAll(WINDOW_COUNT.values());
         all.addAll(WINDOW_AMOUNT.values());
         return List.copyOf(all);

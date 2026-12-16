@@ -35,7 +35,7 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
     private final TransferLimits limits;
     private final Outbox outbox;
     private final KillSwitchService killSwitch;
-    private com.elepay.risk.RiskEngineService riskEngine;
+    private com.elepay.risk.PaymentGate riskEngine;
 
     @org.springframework.beans.factory.annotation.Value("${elepay.wallet.require-recipient-confirmation:true}")
     private boolean requireRecipientConfirmation = true;
@@ -47,7 +47,7 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
     private int statementMaxDays = 31;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setRiskEngine(com.elepay.risk.RiskEngineService riskEngine) {
+    void setRiskEngine(com.elepay.risk.PaymentGate riskEngine) {
         this.riskEngine = riskEngine;
     }
 
@@ -79,7 +79,7 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
     public java.util.List<String> missingMoneyControls() {
         java.util.List<String> missing = new java.util.ArrayList<>();
         if (killSwitch == null) missing.add("KillSwitchService");
-        if (riskEngine == null) missing.add("RiskEngineService");
+        if (riskEngine == null) missing.add("PaymentGate");
         return missing;
     }
 
@@ -280,13 +280,10 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
 
         // Fraud & Risk Engine evaluation before posting (Algorithms 023-024)
         if (riskEngine != null) {
-            var assessment = riskEngine.assessTransaction(new com.elepay.risk.RiskEngineService.AssessmentRequest(
+            riskEngine.admit(new com.elepay.risk.RiskEngineService.AssessmentRequest(
                     sender.toString(), reference, "WALLET_TRANSFER", amount, Ledger.GHS,
-                    recipient.toString(), null, null, null, null, null, false, false, false, false, false, null));
-            if (assessment.decision() == com.elepay.risk.RiskDecision.REJECT) {
-                throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN,
-                        "risk_blocked", "Transfer blocked by risk engine: " + assessment.explanation());
-            }
+                    recipient.toString(), null, null, null, null, null, false, false, false, false, false, null),
+                    Actor.optional().map(Actor::subject).orElse(null), recipient.toString(), false);
         }
 
         // Atomic double-entry posting with account row locks and funds check (Algorithm 001)

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api } from "./api";
 import { COMPLAINT_TYPES } from "./Complaints";
+import { PaymentStops } from "./PaymentStops";
 
 interface FoundCustomer { id: string; name: string; phone: string; status: string; kycTier: number }
 
@@ -133,6 +134,7 @@ export function CustomerSupport({ canSupport, canFreeze, describeOutcome }: {
               <button type="button" className="secondary" disabled={busy} onClick={() => setTask(null)}>Cancel</button>
             </form>
           )}
+          <PaymentStops query={`customerId=${customer.id}&phone=${encodeURIComponent(customer.phone)}`} />
         </section>
       )}
     </div>
