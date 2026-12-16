@@ -22093,6 +22093,31 @@
         "tags" : [ "pos-tap-controller" ]
       }
     },
+    "/v1/public/auth/jwks.json" : {
+      "get" : {
+        "operationId" : "jwks",
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              },
+              "application/jwk-set+json" : {
+                "schema" : {
+                  "additionalProperties" : { },
+                  "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "native-jwks-controller" ]
+      }
+    },
     "/v1/public/checkouts/{reference}" : {
       "get" : {
         "operationId" : "view",

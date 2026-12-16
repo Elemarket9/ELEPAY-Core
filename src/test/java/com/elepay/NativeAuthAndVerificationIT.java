@@ -19,7 +19,7 @@ class NativeAuthAndVerificationIT extends PostgresTestBase {
     @Autowired JdbcClient db;
 
     @Test
-    void registerVerifyBothEmailAndSmsLoginAndResetPasswordWorkEndToEnd() {
+    void registerVerifyBothEmailAndSmsLoginAndResetPasswordWorkEndToEnd() throws Exception {
         var http = RestClient.create("http://127.0.0.1:" + port);
         String unique = UUID.randomUUID().toString().substring(0, 8);
         String email = "founder-" + unique + "@elepay.gh";
@@ -71,6 +71,10 @@ class NativeAuthAndVerificationIT extends PostgresTestBase {
         assertThat(verified.get("smsVerified").asBoolean()).isTrue();
         String token = verified.get("accessToken").asString();
         assertThat(token).isNotBlank();
+        // FIX 8: native sign-in tokens are ES256 with a key id published in the JWKS.
+        var header = com.nimbusds.jwt.SignedJWT.parse(token).getHeader();
+        assertThat(header.getAlgorithm().getName()).isEqualTo("ES256");
+        assertThat(http.get().uri("/.well-known/jwks.json").retrieve().body(String.class)).contains(header.getKeyID());
 
         // 5. Issued JWT authenticates against protected API (/v1/merchants returns 200 [])
         int merchantsStatus = http.get().uri("/v1/merchants")

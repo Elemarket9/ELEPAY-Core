@@ -80,10 +80,9 @@ public class SecurityKeyController {
 
     static java.util.Optional<UUID> nativeAccountId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        // Only ELEPAY-native tokens (HS256, verified by NativeJwtDecoderConfig) carry a trusted uid claim;
-        // OIDC tokens are RS256/ES256 and are never treated as native accounts here.
-        if (auth instanceof JwtAuthenticationToken jwt
-                && "HS256".equals(String.valueOf(jwt.getToken().getHeaders().get("alg")))) {
+        // Only ELEPAY-native tokens (marked by NativeJwtDecoderConfig after verifying them against the native key
+        // ring) carry a trusted uid claim; OIDC tokens are never treated as native accounts here.
+        if (auth instanceof JwtAuthenticationToken jwt && NativeJwtDecoderConfig.isNativeToken(jwt.getToken())) {
             String uid = jwt.getToken().getClaimAsString("uid");
             if (uid != null) {
                 try {
