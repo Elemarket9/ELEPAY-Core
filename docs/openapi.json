@@ -46,41 +46,6 @@
         },
         "type" : "object"
       },
-      "AccountBalance" : {
-        "properties" : {
-          "available" : {
-            "type" : "boolean"
-          },
-          "availableBalancePesewas" : {
-            "format" : "int64",
-            "type" : "integer"
-          },
-          "currency" : {
-            "type" : "string"
-          },
-          "message" : {
-            "type" : "string"
-          }
-        },
-        "type" : "object"
-      },
-      "AccountValidation" : {
-        "properties" : {
-          "active" : {
-            "type" : "boolean"
-          },
-          "checked" : {
-            "type" : "boolean"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "msisdn" : {
-            "type" : "string"
-          }
-        },
-        "type" : "object"
-      },
       "AddItemsRequest" : {
         "properties" : {
           "items" : {
@@ -467,9 +432,14 @@
       },
       "AvailableTenders" : {
         "properties" : {
-          "momoNetworks" : { "type" : "array", "items" : { "type" : "string" } },
           "elepayPayments" : {
             "type" : "boolean"
+          },
+          "momoNetworks" : {
+            "items" : {
+              "type" : "string"
+            },
+            "type" : "array"
           },
           "recordedPayments" : {
             "type" : "boolean"
