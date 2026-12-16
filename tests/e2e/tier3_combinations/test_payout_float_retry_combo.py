@@ -54,8 +54,8 @@ class TestPayoutFloatRetryCombo(OpaqueTestCase):
         self.assertGreaterEqual(avail_start, 50000)
 
         # Submit batch of 2 payouts:
-        # Item 1: 10000 pesewas to MTN (succeeds)
-        # Item 2: 20000 pesewas to Telecel ending in 1 (declined)
+        # Item 1: 10000 pesewas to Demo (succeeds)
+        # Item 2: 20000 pesewas to Demo alternate ending in 1 (declined)
         batch_key = unique_uuid()
         batch_body = {
             "description": "Weekly driver payouts",
@@ -64,7 +64,7 @@ class TestPayoutFloatRetryCombo(OpaqueTestCase):
                     "reference": f"DRV-OK-{unique_id()}",
                     "amount": 10000,
                     "type": "momo",
-                    "network": "mtn",
+                    "network": "demo",
                     "accountNumber": "0245550005",
                     "accountName": "Driver Kwame",
                     "platform": "bolt",
@@ -73,7 +73,7 @@ class TestPayoutFloatRetryCombo(OpaqueTestCase):
                     "reference": f"DRV-FAIL-{unique_id()}",
                     "amount": 20000,
                     "type": "momo",
-                    "network": "telecel",
+                    "network": "demo-alt",
                     "accountNumber": "0205550001",
                     "accountName": "Driver Kofi",
                     "platform": "bolt",

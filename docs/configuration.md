@@ -25,8 +25,8 @@ agree, so one wrong or tampered address cannot redirect money or customer data.
 | `ELEPAY_PARTNER_EGRESS_HOSTS` | Any address below is set. Comma-separated host names, without `https://` |
 | `ELEPAY_MOMO_NETWORKS` | Comma-separated network codes. Empty by default. Only installed adapters can process payments. |
 | `ELEPAY_CUSTODIAN_H2H_BASE_URL` | The custodian bank connection is enabled |
-| `ELEPAY_SMS_API_URL`, `ELEPAY_EMAIL_API_URL` | An SMS or email provider is chosen. The full address to send to. For Twilio it includes your account ID |
-| `ELEPAY_FCM_BASE_URL`, `ELEPAY_FCM_TOKEN_URI` | Push notifications are enabled. The token address may come from the service account file |
+| `ELEPAY_SMS_API_URL`, `ELEPAY_EMAIL_API_URL` | Full endpoint for each verification channel set to `webhook`. |
+| `ELEPAY_CUSTODIAN_TRUST_RAILS` | Additional verified rail codes to include in trust accounting. Sandbox balances are excluded in production. |
 
 These stay in the deployment's settings, not the ops console, so a console account cannot redirect payments.
 
@@ -63,3 +63,11 @@ To add a setting, declare a `SettingDefinition` in the owning module and registe
 Network permissions, credentials, endpoint settings and timeouts are deployment-specific.
 
 Production deployment: build with `docker build --build-arg VITE_OIDC_ISSUER=… --build-arg VITE_OIDC_CLIENT_ID=… -t elepay .`. Run at least two replicas behind TLS against one PostgreSQL primary. The outbox dispatcher, webhook sender, rail recovery and settlement jobs are safe to run on every replica because they claim rows with `SKIP LOCKED` and post idempotently.
+
+## Provider setup
+
+The mobile money network list starts empty. Each enabled code must identify a registered payment adapter that supports the requested operation. Checkout and POS query availability before showing networks. The test profile supplies isolated fixtures.
+
+Verification supports SMS and email webhooks. Logging is restricted to non-production profiles. For push notifications, supply one Spring bean implementing `PushService.Transport`. Without a transport, no message is marked as delivered.
+
+Migration V108 disables example routes, products, institutions and student records by their original IDs. Review any deployments that reused those IDs before upgrading. It also freezes the original unreconciled sample trust account. Configure and reconcile a real account before authorizing payouts. Existing payment and ledger records remain unchanged.

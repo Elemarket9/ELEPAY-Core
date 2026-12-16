@@ -151,7 +151,7 @@ class OpaqueTestCase(unittest.TestCase):
         customer_token: str,
         amount: int = 15000,
         phone_number: str = "0245550005",
-        network: str = "mtn",
+        network: str = "demo",
     ) -> None:
         """Fund customer wallet via simulated MoMo topup and rail recovery."""
         topup_key = f"topup-{unique_uuid()}"

@@ -8,7 +8,7 @@ def unique_phone(seed: Optional[int] = None) -> str:
     """Generate a valid Ghana E.164 phone string (e.g. '233241234567').
 
     Ghana mobile numbers begin with country code 233, followed by 9 digits
-    starting with 2 or 5 (MTN: 024, 054, 055; Telecel: 020, 050; AT: 027, 057).
+    starting with 2 or 5 (Demo: 024, 054, 055; Demo alternate: 020, 050; AT: 027, 057).
     """
     if seed is not None:
         rng = random.Random(seed)

@@ -77,7 +77,7 @@ class CheckoutNotifications implements OutboxConsumer {
                             )
                     );
                 } catch (Exception e) {
-                    log.warn("FCM push dispatch failed for merchant {} ref {}: {}", merchant, reference, e.getMessage());
+                    log.warn("Push dispatch failed for merchant {} ref {}: {}", merchant, reference, e.getMessage());
                 }
             }
         }

@@ -70,7 +70,7 @@ print("Name confirmation: local and +233 formats show the same verified name")
 
 # ---- fund GH₵150 through a top-up and confirm through rail recovery --------------------------
 topup = call("POST", "/v1/wallet/topups", sender, {"amount": 15000, "method": "momo", "phone": "0245550005",
-                                                   "network": "mtn"}, key=str(uuid.uuid4()))
+                                                   "network": "demo"}, key=str(uuid.uuid4()))
 assert topup["status"] == "pending"
 call("POST", "/v1/ops/rails/recover", ops)
 wallet = call("GET", "/v1/wallet", sender)
@@ -115,7 +115,7 @@ print("Refunded seller B's GH₵50, settled A (GH₵78.80 after agreed fee) and 
 # ---- withdraw settled proceeds ---------------------------------------------------------------
 for m, owner, amount in ((a, owners["a"], 7880), (d, owners["d"], 2000)):
     dest = call("POST", f"/v1/merchants/{m['id']}/settlement-destinations", owner,
-                {"type": "momo", "network": "mtn", "accountNumber": "0245550005", "accountName": m["tradingName"]})
+                {"type": "momo", "network": "demo", "accountNumber": "0245550005", "accountName": m["tradingName"]})
     call("POST", f"/v1/merchants/{m['id']}/withdrawals", owner, {"amount": amount, "destinationId": dest["id"]},
          key=str(uuid.uuid4()))
 call("POST", "/v1/ops/rails/recover", ops)

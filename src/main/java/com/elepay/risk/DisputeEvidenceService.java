@@ -74,13 +74,10 @@ public class DisputeEvidenceService {
         String carrierExternalTxId = null;
 
         if (carrierSessions != null) {
-            for (DirectCarrierSessionService.Carrier c : DirectCarrierSessionService.Carrier.values()) {
-                var sess = carrierSessions.findByCarrierAndReference(c, transactionReference);
-                if (sess.isPresent()) {
-                    railSessionId = sess.get().id().toString();
-                    carrierExternalTxId = sess.get().externalTransactionId();
-                    break;
-                }
+            var session = carrierSessions.findUnambiguousSession(transactionReference);
+            if (session.isPresent()) {
+                railSessionId = session.get().id().toString();
+                carrierExternalTxId = session.get().externalTransactionId();
             }
         }
 

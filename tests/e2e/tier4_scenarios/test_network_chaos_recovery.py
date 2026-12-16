@@ -34,7 +34,7 @@ class TestNetworkChaosRecoveryScenario(OpaqueTestCase):
         checkout_ref = order.body["reference"]
 
         # 1. Customer initiates MoMo checkout (phone ending in 3 stays pending until status query or callback)
-        pay_payload = {"method": "momo", "phone": "0245550003", "network": "mtn"}
+        pay_payload = {"method": "momo", "phone": "0245550003", "network": "demo"}
         first_attempt = self.client.call(
             "POST",
             f"/v1/public/checkouts/{checkout_ref}/pay",

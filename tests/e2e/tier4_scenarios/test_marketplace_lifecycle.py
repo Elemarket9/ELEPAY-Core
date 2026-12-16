@@ -156,7 +156,7 @@ class TestMarketplaceLifecycleScenario(OpaqueTestCase):
             token=seller_a["ownerToken"],
             body={
                 "type": "momo",
-                "network": "mtn",
+                "network": "demo",
                 "accountNumber": "0245550005",
                 "accountName": seller_a["tradingName"],
             },
@@ -177,7 +177,7 @@ class TestMarketplaceLifecycleScenario(OpaqueTestCase):
             token=delivery["ownerToken"],
             body={
                 "type": "momo",
-                "network": "mtn",
+                "network": "demo",
                 "accountNumber": "0245550005",
                 "accountName": delivery["tradingName"],
             },

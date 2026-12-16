@@ -328,7 +328,7 @@ export class ElepayClient {
     return res.accessToken;
   }
 
-  /** Register or refresh a Firebase Cloud Messaging (FCM) device token for push notifications. */
+  /** Register or refresh a device token for push notifications. */
   async registerPushDevice(input: PushDeviceRegistration): Promise<RegisteredPushDevice> {
     return this.call<RegisteredPushDevice>("/v1/notifications/devices", {
       method: "POST",
@@ -341,14 +341,14 @@ export class ElepayClient {
     });
   }
 
-  /** List the authenticated user's active registered FCM push devices (tokens are masked). */
+  /** List the authenticated user's active registered push devices (tokens are masked). */
   async listPushDevices(): Promise<PushDeviceListResponse> {
     return this.call<PushDeviceListResponse>("/v1/notifications/devices", {
       method: "GET",
     });
   }
 
-  /** Unregister an FCM device token on sign-out so this device stops receiving push alerts. */
+  /** Unregister a device token on sign-out so this device stops receiving push alerts. */
   async unregisterPushDevice(token: string): Promise<{ unregistered: boolean }> {
     return this.call<{ unregistered: boolean }>("/v1/notifications/devices", {
       method: "DELETE",

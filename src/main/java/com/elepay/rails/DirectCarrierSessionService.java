@@ -187,6 +187,16 @@ public class DirectCarrierSessionService {
                 .optional();
     }
 
+    /** Only attach evidence when the reference identifies a single carrier. */
+    public Optional<CarrierSessionRecord> findUnambiguousSession(String referenceId) {
+        var carriers = db.sql("""
+                SELECT DISTINCT carrier FROM direct_carrier_session
+                WHERE reference_id = :referenceId LIMIT 2
+                """).param("referenceId", referenceId).query(String.class).list();
+        if (carriers.size() != 1) return Optional.empty();
+        return findByCarrierAndReference(new Carrier(carriers.getFirst()), referenceId);
+    }
+
     public Optional<CarrierSessionRecord> findByCarrierAndReference(Carrier carrier, String referenceId) {
         return db.sql("""
             SELECT id, carrier, session_type, reference_id, external_transaction_id, channel,

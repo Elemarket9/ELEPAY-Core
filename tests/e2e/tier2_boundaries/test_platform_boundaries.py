@@ -56,7 +56,7 @@ class TestPlatformBoundaries(OpaqueTestCase):
             "POST",
             "/v1/wallet/topups",
             token=customer["token"],
-            body={"amount": 5000, "method": "momo", "phone": "0245550005", "network": "mtn"},
+            body={"amount": 5000, "method": "momo", "phone": "0245550005", "network": "demo"},
             expected_status=[200, 400],
         )
         self.assertIn(res.status, (200, 400))

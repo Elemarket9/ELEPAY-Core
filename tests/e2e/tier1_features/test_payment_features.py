@@ -33,7 +33,7 @@ class TestPaymentFeatures(OpaqueTestCase):
                 "amount": 25000,
                 "method": "momo",
                 "phone": "0245550005",
-                "network": "mtn",
+                "network": "demo",
             },
             idempotency_key=topup_key,
             expected_status=200,
@@ -69,7 +69,7 @@ class TestPaymentFeatures(OpaqueTestCase):
         pay_res = self.client.call(
             "POST",
             f"/v1/public/checkouts/{ref}/pay",
-            body={"method": "momo", "phone": "0245550003", "network": "mtn"},
+            body={"method": "momo", "phone": "0245550003", "network": "demo"},
             idempotency_key=unique_uuid(),
             expected_status=200,
         )

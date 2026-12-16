@@ -170,7 +170,7 @@ public class NotificationTimingService {
                     )
             );
         } catch (Exception e) {
-            log.warn("FCM push dispatch failed for notification {} customer {}: {}",
+            log.warn("Push dispatch failed for notification {} customer {}: {}",
                     notificationId, customerId, e.getMessage());
         }
     }
