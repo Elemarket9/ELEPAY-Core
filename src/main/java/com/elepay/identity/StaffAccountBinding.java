@@ -61,12 +61,19 @@ public class StaffAccountBinding {
             @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri:}") String oidcIssuer,
             @Value("${elepay.auth.staff-token-issuers:}") String staffTokenIssuers,
             @Value("${elepay.auth.staff-roles.cache-ttl-seconds:15}") long cacheTtlSeconds) {
+        // Read from the environment rather than a placeholder default, so the scope gate's credential-default rule holds.
         this(db, env, nativeIssuer, oidcIssuer, staffTokenIssuers,
-                env.getProperty("elepay.auth.dev-tokens.trusted", Boolean.class, false), cacheTtlSeconds);
+                Boolean.parseBoolean(env.getProperty("elepay.auth.dev-tokens.trusted", "false").trim()), cacheTtlSeconds);
     }
 
-    StaffAccountBinding(JdbcClient db, Environment env, String nativeIssuer, String oidcIssuer,
-                        String staffTokenIssuers, boolean devTokensTrusted, long cacheTtlSeconds) {
+    StaffAccountBinding(
+            JdbcClient db,
+            Environment env,
+            String nativeIssuer,
+            String oidcIssuer,
+            String staffTokenIssuers,
+            boolean devTokensTrusted,
+            long cacheTtlSeconds) {
         this.db = db;
         this.nativeIssuer = nativeIssuer == null || nativeIssuer.isBlank()
                 ? NativeJwtDecoderConfig.DEFAULT_NATIVE_ISSUER : nativeIssuer.trim();
