@@ -108,14 +108,14 @@ class WebhookDeliveryHardeningIT extends PostgresTestBase {
         webhooks.registerEndpoint(id, m, "https://d.example/hook", "whsec_secret123", "live", "d", List.of("*"));
         String stored = db.sql("SELECT secret FROM webhook_endpoint WHERE id = :id").param("id", id)
                 .query(String.class).single();
-        assertThat(stored).startsWith("ENC:v1:").doesNotContain("whsec_secret123");
+        assertThat(stored).startsWith("ENC:v2:").doesNotContain("whsec_secret123");
         assertThat(webhooks.endpoint(m, id).orElseThrow().secret()).isEqualTo("whsec_secret123");
 
         UUID legacy = endpoint(m, "https://e.example/hook", "*");
         webhooks.encryptLegacySecrets();
         String migrated = db.sql("SELECT secret FROM webhook_endpoint WHERE id = :id").param("id", legacy)
                 .query(String.class).single();
-        assertThat(migrated).startsWith("ENC:v1:");
+        assertThat(migrated).startsWith("ENC:v2:");
         assertThat(webhooks.endpoint(m, legacy).orElseThrow().secret()).isEqualTo("whsec_plain");
     }
 }

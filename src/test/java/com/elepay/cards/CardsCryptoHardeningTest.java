@@ -15,7 +15,7 @@ class CardsCryptoHardeningTest {
                 .hasMessageContaining("elepay.vault.master-key");
         assertThatThrownBy(() -> new CardTokenVault("too-short"))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("at least 32");
+                .hasMessageContaining("32 random bytes");
     }
 
     @Test
@@ -34,7 +34,7 @@ class CardsCryptoHardeningTest {
 
     @Test
     void cardTokenVaultHidesEnvelopeAndRawTokenPanFromPublicDtos() {
-        CardTokenVault vault = new CardTokenVault("0123456789abcdef0123456789abcdef");
+        CardTokenVault vault = new CardTokenVault("dGVzdC1vbmx5LWNhcmQtdmF1bHQta2V5LTMyLWJ5dGU=");
         var card = vault.tokenize(new CardTokenVault.CardInput(
                 "4111111111111111", 12, 2030, "Kwame Mensah", "123", UUID.randomUUID()
         ));

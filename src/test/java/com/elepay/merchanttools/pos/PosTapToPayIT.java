@@ -379,7 +379,7 @@ class PosTapToPayIT extends PostgresTestBase {
         assertThat(again.get("signingKey").isNull()).isTrue();
         String stored = db.sql("SELECT signing_key FROM pos_tap_point WHERE tag_token = :t").param("t", tag.token())
                 .query(String.class).single();
-        assertThat(stored).startsWith("ENC:v1:").doesNotContain(tag.key());
+        assertThat(stored).startsWith("ENC:v2:").doesNotContain(tag.key());
         assertThat(db.sql("SELECT count(*) FROM audit_log WHERE details::text LIKE :k").param("k", "%" + tag.key() + "%")
                 .query(Long.class).single()).isZero();
     }
