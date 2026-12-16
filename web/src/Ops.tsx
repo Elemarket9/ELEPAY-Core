@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { api, newKey } from "./api";
 import { useApiQuery } from "./useApiQuery";
 import { config as appConfig } from "./config";
+import { AuditIntegrityPanel } from "./AuditIntegrityPanel";
 import { SecurityKeysPanel } from "./SecurityKeysPanel";
 import { PlatformSettings } from "./PlatformSettings";
 import { PaymentRoutes, describeRoute } from "./PaymentRoutes";
@@ -72,7 +73,7 @@ function useOpsPrompt() {
 
 const ALL_TABS = [
   "Overview", "Customer Support", "Complaints", "Merchant Controls", "Maker-Checker", "Kill Switches", "Fraud", "Customer KYC", "Custodian Trust",
-  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings", "Help Centre", "Staff", "Security"
+  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings", "Help Centre", "Staff", "Security", "Audit Integrity"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
 
@@ -96,6 +97,7 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   "Help Centre": <IconSearch size={15} />,
   Staff: <IconUserCheck size={15} />,
   Security: <IconKey size={15} />,
+  "Audit Integrity": <IconShieldCheck size={15} />,
 };
 
 /** The duties that open each screen; any one is enough. A screen not listed here is open to all staff. */
@@ -117,6 +119,7 @@ const TAB_DUTIES: Partial<Record<OpsTab, Duty[]>> = {
   Staff: ["ADMINISTER"],
   // Offered to the roles that move money or grant access.
   Security: ["CHANGE_FINANCE_SETTINGS", "ADMINISTER"],
+  "Audit Integrity": ["VIEW_RISK"],
 };
 
 export function visibleTabsFor(duties: Duty[] | null): OpsTab[] {
@@ -311,6 +314,7 @@ export function OpsConsole() {
                     />
                   )}
                   {tab === "Security" && <SecurityKeysPanel adminTools={me.roles.includes("ops_admin")} />}
+                  {tab === "Audit Integrity" && can("VIEW_RISK") && <AuditIntegrityPanel canCreate={can("RISK")} />}
                 </>
               )}
             </section>

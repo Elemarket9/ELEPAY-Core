@@ -54,14 +54,14 @@ describe("Ops.tsx permissions and labels", () => {
       expect(tabs("support_supervisor")).toEqual([...tabs("support_agent"), "Help Centre"]);
       expect(tabs("technical_ops")).toEqual(["Overview", "Merchant Controls", "Maker-Checker", "Disputes", "Exceptions", "System Health", "Payment Routes"]);
       expect(tabs("finance_ops")).toEqual(["Overview", "Merchant Controls", "Maker-Checker", "Custodian Trust", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings", "Security"]);
-      expect(tabs("risk_compliance")).toEqual(["Overview", "Customer Support", "Complaints", "Merchant Controls", "Maker-Checker", "Kill Switches", "Fraud", "Customer KYC", "Onboarding", "Disputes", "Exceptions", "System Health", "Payment Routes", "Settings"]);
+      expect(tabs("risk_compliance")).toEqual(["Overview", "Customer Support", "Complaints", "Merchant Controls", "Maker-Checker", "Kill Switches", "Fraud", "Customer KYC", "Onboarding", "Disputes", "Exceptions", "System Health", "Payment Routes", "Settings", "Audit Integrity"]);
       expect(tabs("disputes_officer")).toEqual(["Overview", "Complaints", "Merchant Controls", "Maker-Checker", "Disputes", "Exceptions", "System Health"]);
       expect(tabs("help_editor")).toEqual(["Overview", "Exceptions", "System Health", "Help Centre"]);
-      expect(tabs("auditor")).toEqual(["Overview", "Complaints", "Merchant Controls", "Maker-Checker", "Fraud", "Custodian Trust", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings"]);
+      expect(tabs("auditor")).toEqual(["Overview", "Complaints", "Merchant Controls", "Maker-Checker", "Fraud", "Custodian Trust", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings", "Audit Integrity"]);
     });
 
     it("shows every screen to an administrator, and Staff to nobody else", () => {
-      expect(tabs("ops_admin")).toHaveLength(19);
+      expect(tabs("ops_admin")).toHaveLength(20);
       for (const role of Object.keys(DUTIES)) expect(tabs(role).includes("Staff")).toBe(role === "ops_admin");
     });
   });

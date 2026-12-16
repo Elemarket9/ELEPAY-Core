@@ -169,6 +169,7 @@ export function TenderModal({
   const [pollStatus, setPollStatus] = useState<string | null>(null);
   const [qrPayload, setQrPayload] = useState<string | null>(null);
   const [cardPayUrl, setCardPayUrl] = useState<string | null>(null);
+  const [tapArmed, setTapArmed] = useState(false);
   const [tapStatus, setTapStatus] = useState({ waiting: false, tapped: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -681,10 +682,10 @@ export function TenderModal({
   }
 
   /** Shows this bill on the till's NFC tag. Repeating it reuses the same checkout, so it can never charge twice. */
-  async function startTap() {
+  async function startTap(qrOnly = false) {
     setError(null);
     setNotice(null);
-    if (!terminalId) {
+    if (!qrOnly && !terminalId) {
       setError("Choose this till's terminal first.");
       return;
     }
@@ -692,9 +693,26 @@ export function TenderModal({
     try {
       const ord = await ensureOrder();
       setActiveOrder(ord);
+      if (qrOnly) {
+        const checkout = normalizeTenderResult(await client.call<TenderInitiation>(`/v1/pos/orders/${ord.id}/tenders`, {
+          idempotencyKey: newKey(),
+          body: { tenderType: "WALLET", ...(effectiveSplitKey ? { splitKey: effectiveSplitKey } : {}) },
+        }));
+        if (!checkout.checkoutRef || !checkout.payUrl) throw new Error("No checkout link was returned.");
+        const url = new URL(checkout.payUrl);
+        if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) {
+          throw new Error("The checkout link is invalid.");
+        }
+        setTapArmed(false);
+        setPendingRef(checkout.checkoutRef);
+        setQrPayload(url.toString());
+        startPolling(ord, checkout.checkoutRef, false, true);
+        return;
+      }
       const shown = await client.call<{ checkoutRef: string; payUrl: string }>(`/v1/pos/orders/${ord.id}/tap`, {
         body: { terminalId, ...(effectiveSplitKey ? { splitKey: effectiveSplitKey } : {}) },
       });
+      setTapArmed(true);
       setTapStatus({ waiting: true, tapped: false });
       setPendingRef(shown.checkoutRef);
       setQrPayload(shown.payUrl);
@@ -706,7 +724,7 @@ export function TenderModal({
     }
   }
 
-  const tapOrderId = mode === "TAP" && pendingRef ? activeOrder?.id ?? null : null;
+  const tapOrderId = mode === "TAP" && tapArmed && pendingRef ? activeOrder?.id ?? null : null;
   useEffect(() => {
     if (!tapOrderId) return;
     let stopped = false;
@@ -1068,7 +1086,6 @@ export function TenderModal({
 
             <View style={styles.modeRow}>
               {TENDER_BUTTONS.filter(([k]) =>
-                (k !== "TAP" || terminalId !== null) &&
                 (elepayTendersAllowed || (k !== "TAP" && k !== "MOMO" && k !== "GHQR" && k !== "CARD")) &&
                 allowedTenderModes([k], availableTenders).includes(k),
               ).map(([k, label]) => (
@@ -1093,7 +1110,9 @@ export function TenderModal({
               <View style={styles.pendingBox}>
                 <ActivityIndicator color={colors.info} />
                 <Text style={styles.pendingTitle}>
-                  {mode !== "TAP"
+                  {mode === "TAP" && !tapArmed
+                    ? "Checkout QR ready. Waiting for payment"
+                    : mode !== "TAP"
                     ? "Awaiting live rail confirmation"
                     : tapStatus.tapped
                       ? "Phone connected. Waiting for the customer to approve"
@@ -1101,14 +1120,14 @@ export function TenderModal({
                         ? "Ready. Tap the customer's phone on the tag"
                         : "Tap window closed"}
                 </Text>
-                {mode === "TAP" && !tapStatus.tapped && (
+                {mode === "TAP" && tapArmed && !tapStatus.tapped && (
                   <Text style={[styles.pendingMeta, { textAlign: "center" }]}>
                     {tapStatus.waiting
                       ? "Ask the customer to unlock their phone and hold it to the tag. If it has no NFC, they can scan the code below."
                       : "The tag has stopped showing this bill. Show it again when the customer is ready."}
                   </Text>
                 )}
-                {mode === "TAP" && !tapStatus.waiting && !tapStatus.tapped && (
+                {mode === "TAP" && tapArmed && !tapStatus.waiting && !tapStatus.tapped && (
                   <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => void startTap()}>
                     <Text style={styles.secondaryBtnText}>Show bill again</Text>
                   </Pressable>
@@ -1230,8 +1249,13 @@ export function TenderModal({
                 <Text style={styles.mutedText}>
                   The customer taps their own phone on this till's tag, and this bill opens for them to approve.
                 </Text>
-                <Pressable style={styles.primaryBtn} disabled={busy} onPress={() => void startTap()}>
-                  {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Ready to tap ({formatMoney(remainingDue)})</Text>}
+                {terminalId && (
+                  <Pressable style={styles.primaryBtn} disabled={busy} onPress={() => void startTap()}>
+                    {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Ready to tap ({formatMoney(remainingDue)})</Text>}
+                  </Pressable>
+                )}
+                <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => void startTap(true)}>
+                  <Text style={styles.secondaryBtnText}>Show checkout QR without NFC</Text>
                 </Pressable>
               </View>
             ) : mode === "MOMO" ? (
