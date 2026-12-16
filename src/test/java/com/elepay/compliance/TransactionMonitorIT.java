@@ -84,13 +84,13 @@ class TransactionMonitorIT extends PostgresTestBase {
     }
 
     @Test
-    void posPaymentsAreFedIntoMonitoring() {
+    void theTillEventDoesNotRecordTheCheckoutASecondTime() {
         UUID merchant = UUID.randomUUID();
         String reference = "POS-" + UUID.randomUUID();
         events.publishEvent(new PosCheckoutGateway.CheckoutPaidEvent(reference, merchant, null, "momo", 12_345L, UUID.randomUUID()));
-        long recorded = db.sql("SELECT count(*) FROM aml_monitoring_event WHERE source_ref = :r AND subject_id = :m")
-                .param("r", "pos:" + reference).param("m", merchant).query(Long.class).single();
-        assertThat(recorded).isEqualTo(1);
+        long recorded = db.sql("SELECT count(*) FROM aml_monitoring_event WHERE subject_id = :m")
+                .param("m", merchant).query(Long.class).single();
+        assertThat(recorded).as("the checkout's own event already recorded this payment").isZero();
     }
 
     @Test
