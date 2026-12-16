@@ -11,6 +11,7 @@ import java.security.Provider;
 import java.security.SecureRandom;
 import java.util.List;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import javax.net.ssl.*;
 import org.bouncycastle.jsse.provider.BouncyCastleJsseProvider;
 
@@ -63,6 +64,15 @@ public final class PostQuantumTlsContextFactory {
      * @param trustStore  the explicit trust anchors for the peer; required, the JDK default trust store is never used
      */
     public SSLContext create(KeyStore keyStore, char[] keyPassword, KeyStore trustStore) throws GeneralSecurityException {
+        return create(keyStore, keyPassword, trustStore, UnaryOperator.identity());
+    }
+
+    /**
+     * As {@link #create(KeyStore, char[], KeyStore)}, with {@code trustDecorator} wrapping the PKIX trust manager, for
+     * example to add SPKI pinning on top of normal chain validation. The decorator must call the wrapped manager.
+     */
+    public SSLContext create(KeyStore keyStore, char[] keyPassword, KeyStore trustStore,
+                             UnaryOperator<X509ExtendedTrustManager> trustDecorator) throws GeneralSecurityException {
         if (trustStore == null) throw new IllegalArgumentException("An explicit trust store is required");
         Provider jsse = new BouncyCastleJsseProvider(false, PqcKeys.BC);
         KeyManager[] keyManagers = null;
@@ -73,8 +83,12 @@ public final class PostQuantumTlsContextFactory {
         }
         TrustManagerFactory tmf = TrustManagerFactory.getInstance("PKIX", jsse);
         tmf.init(trustStore);
+        TrustManager[] trustManagers = tmf.getTrustManagers();
+        for (int i = 0; i < trustManagers.length; i++) {
+            if (trustManagers[i] instanceof X509ExtendedTrustManager x) trustManagers[i] = trustDecorator.apply(x);
+        }
         SSLContext delegate = SSLContext.getInstance(PROTOCOL, jsse);
-        delegate.init(keyManagers, tmf.getTrustManagers(), new SecureRandom());
+        delegate.init(keyManagers, trustManagers, new SecureRandom());
         return new ConfiguredContext(new ConfiguredSpi(delegate), jsse);
     }
 

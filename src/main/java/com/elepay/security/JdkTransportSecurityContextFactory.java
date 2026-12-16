@@ -81,11 +81,11 @@ public class JdkTransportSecurityContextFactory implements TransportSecurityCont
      * Runs normal PKIX validation and host name checks first, then requires at least one certificate of the
      * validated chain to match a configured pin (leaf or an intermediate/CA key, so a pin can survive renewals).
      */
-    static final class PinningTrustManager extends X509ExtendedTrustManager {
+    public static final class PinningTrustManager extends X509ExtendedTrustManager {
         private final X509ExtendedTrustManager delegate;
         private final Set<String> pins;
 
-        PinningTrustManager(X509ExtendedTrustManager delegate, Set<String> pins) {
+        public PinningTrustManager(X509ExtendedTrustManager delegate, Set<String> pins) {
             this.delegate = delegate;
             this.pins = pins;
         }
