@@ -14,6 +14,15 @@ public class RailRegistry {
     private final Map<String, PaymentRail> rails;
     private final String defaultName;
 
+    private PaymentRoutes routes;
+    private NetworkHealthDetector health;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRouting(PaymentRoutes routes, NetworkHealthDetector health) {
+        this.routes = routes;
+        this.health = health;
+    }
+
     RailRegistry(List<PaymentRail> adapters, @Value("${elepay.rails.default:}") String configuredDefault) {
         this.rails = adapters.stream().collect(Collectors.toMap(PaymentRail::name, Function.identity()));
         if (!configuredDefault.isBlank() && !rails.containsKey(configuredDefault))
@@ -28,9 +37,17 @@ public class RailRegistry {
         return rail;
     }
 
-    /** Select by explicit channel/network; never cross networks merely because one adapter is installed. */
+    /**
+     * The connection for a new payment: the approved route if there is one, otherwise the connection named after the
+     * network. Never crosses networks merely because one adapter is installed. Called once, before anything is sent;
+     * a payment already sent stays on its connection whatever happens, because sending it twice could pay twice.
+     */
     public String select(String direction, String channel, String network) {
         if ("sandbox".equals(defaultName)) return "sandbox"; // Only a test-classpath bean can supply this name.
+        if (routes != null && channel != null) {
+            var route = routes.active(channel.toLowerCase(java.util.Locale.ROOT), network);
+            if (route.isPresent()) return follow(route.get(), direction, channel, network);
+        }
         String name = switch (channel == null ? "" : channel.toLowerCase(java.util.Locale.ROOT)) {
             case "momo" -> network == null ? "" : network.toLowerCase(java.util.Locale.ROOT);
             case "bank" -> ("payout".equalsIgnoreCase(direction) && rails.containsKey(CustodianBankPaymentRail.RAIL_NAME))
@@ -45,6 +62,16 @@ public class RailRegistry {
         return name;
     }
 
+    /** Main first. The backup is used when the main is missing, cannot do this operation, or is down while it is not. */
+    private String follow(PaymentRoutes.Route route, String direction, String channel, String network) {
+        List<String> usable = java.util.stream.Stream.of(route.mainRail(), route.backupRail())
+                .filter(name -> name != null && rails.containsKey(name)
+                        && rails.get(name).supports(direction, channel, network)).toList();
+        if (usable.isEmpty())
+            throw ApiException.unprocessable("rail_unavailable", "No supported operational connection for this transaction");
+        return usable.stream().filter(name -> health == null || health.isRailHealthyForRouting(name)).findFirst()
+                .orElse(usable.getFirst());
+    }
 
     public String defaultName() {
         return defaultName;

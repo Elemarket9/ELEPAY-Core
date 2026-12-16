@@ -3,6 +3,7 @@ import { api, newKey } from "./api";
 import { config as appConfig } from "./config";
 import { SecurityKeysPanel } from "./SecurityKeysPanel";
 import { PlatformSettings } from "./PlatformSettings";
+import { PaymentRoutes, describeRoute } from "./PaymentRoutes";
 import { formatMoney, parseMoney } from "./money";
 import { DeploymentCustodyBanner, MerchantCustodyPanel, TractionReportView } from "./pos/LaunchViews";
 import {
@@ -55,7 +56,7 @@ function useOpsPrompt() {
 
 const ALL_TABS = [
   "Overview", "Merchant Controls", "Maker-Checker", "Kill Switches", "Customer KYC", "Custodian Trust",
-  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Settings", "Security"
+  "Onboarding", "Disputes", "Reconciliation", "Exceptions", "System Health", "Payment Routes", "Settings", "Security"
 ] as const;
 export type OpsTab = (typeof ALL_TABS)[number];
 
@@ -71,6 +72,7 @@ const TAB_ICONS: Record<OpsTab, ReactNode> = {
   Reconciliation: <IconArrowLeftRight size={15} />,
   Exceptions: <IconAlertTriangle size={15} />,
   "System Health": <IconActivity size={15} />,
+  "Payment Routes": <IconArrowLeftRight size={15} />,
   Settings: <IconSliders size={15} />,
   Security: <IconKey size={15} />,
 };
@@ -84,8 +86,8 @@ export function visibleTabsFor(perms: OpsPermissions | null): OpsTab[] {
     if (t === "Customer KYC") return perms.canFreezeRisk;
     if (t === "Custodian Trust" || t === "Reconciliation") return perms.canManageFinance || perms.canApproveMakerChecker;
     if (t === "Onboarding") return perms.canOnboardMerchants;
-    // Business settings: visible to the roles that run money and risk; only ops_admin proposes and approves.
-    if (t === "Settings") return perms.canApproveMakerChecker || perms.canManageFinance || perms.canFreezeRisk;
+    // Routes and business settings: visible to the roles that run money and risk; only ops_admin proposes and approves.
+    if (t === "Settings" || t === "Payment Routes") return perms.canApproveMakerChecker || perms.canManageFinance || perms.canFreezeRisk;
     // Security keys are offered to ops_admin and finance_ops (the roles that move money or grant roles).
     if (t === "Security") return perms.canManageFinance || perms.canApproveMakerChecker;
     return true;
@@ -248,6 +250,13 @@ export function OpsConsole() {
                     />
                   )}
                   {tab === "Reconciliation" && <Reconciliation />}
+                  {tab === "Payment Routes" && (
+                    <PaymentRoutes
+                      canPropose={me.roles.includes("ops_admin")}
+                      canApprove={me.permissions.canApproveMakerChecker ?? false}
+                      me={me.subject}
+                    />
+                  )}
                   {tab === "Settings" && (
                     <PlatformSettings
                       canPropose={me.roles.includes("ops_admin")}
@@ -1014,6 +1023,7 @@ interface MakerCheckerProposal {
   resourceType: string;
   resourceId: string;
   merchantId: string | null;
+  payload?: Record<string, unknown> | null;
   reason: string | null;
   status: string;
   proposedBy: string;
@@ -1042,6 +1052,7 @@ export const ACTION_LABELS: Record<string, string> = {
   OPERATING_ACCOUNT_REGISTER: "Operating Bank Account Registration",
   KYC_TIER_CHANGE: "Customer KYC Tier Change",
   PLATFORM_SETTING_CHANGE: "Business Setting Change",
+  PAYMENT_ROUTE_CHANGE: "Payment Route Change",
 };
 
 function MakerChecker({ canApprove }: { canApprove: boolean }) {
@@ -1124,7 +1135,10 @@ function MakerChecker({ canApprove }: { canApprove: boolean }) {
             {proposals.map((p) => (
               <tr key={p.id}>
                 <td className="small"><strong>{ACTION_LABELS[p.actionType] ?? p.actionType}</strong></td>
-                <td className="mono small">{p.resourceType}:{p.resourceId}</td>
+                <td className="mono small">
+                  {p.resourceType}:{p.resourceId}
+                  {p.actionType === "PAYMENT_ROUTE_CHANGE" && p.payload && <div><strong>{describeRoute(p.payload)}</strong></div>}
+                </td>
                 <td className="small">{p.reason ?? "—"}</td>
                 <td className="small">{p.proposedBy}</td>
                 <td><span className={`tag ${p.status === "APPROVED" ? "active" : p.status === "PENDING" ? "pending" : "failed"}`}>{p.status}</span></td>

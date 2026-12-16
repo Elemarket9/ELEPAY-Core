@@ -63,6 +63,20 @@ Network permissions, credentials, endpoint settings and timeouts are deployment-
 
 Production deployment: build with `docker build --build-arg VITE_OIDC_ISSUER=… --build-arg VITE_OIDC_CLIENT_ID=… -t elepay .`. Run at least two replicas behind TLS against one PostgreSQL primary. The outbox dispatcher, webhook sender, rail recovery and settlement jobs are safe to run on every replica because they claim rows with `SKIP LOCKED` and post idempotently.
 
+## Payment routes (ops console)
+
+**Payment Routes** in the ops console decides which installed connection carries each mobile money network, and cards, bank transfers and GhQR. One `ops_admin` proposes a route, a different one approves it, and every version is kept.
+
+- A new payment uses the main connection. It uses the backup when the main one is down, not installed, or cannot do that operation (for example payouts).
+- "Down" is measured per replica from recent calls (`elepay.rails.health.*`). If both are down, the main one is tried.
+- The choice is made once, before anything is sent. A payment already sent stays on its connection and is confirmed there, because sending it again could charge or pay twice. Refunds go back over the original connection.
+- With no route, or with the route switched off, a payment uses the connection named after its network. To stop a kind of payment, use Kill Switches instead.
+- The off switches follow the kind of payment, whatever the connection is called.
+- The expected cost is used for fee estimates only; it does not charge anyone.
+- Connections included in trust accounting still have to be listed in `ELEPAY_CUSTODIAN_TRUST_RAILS`.
+
+API: `GET /v1/ops/payment-routes`, `POST /v1/ops/payment-routes/changes`, `GET /v1/ops/payment-routes/{channel}/{network}/history`. The old `rail_route_config` table is no longer read.
+
 ## Provider setup
 
 ELEPAY does not depend on, prefer or ship any mobile money network or payment company. The mobile money network list starts empty. Each enabled code must identify a registered payment adapter that supports the requested operation. Checkout and POS query availability before showing networks. The test profile supplies isolated fixtures.

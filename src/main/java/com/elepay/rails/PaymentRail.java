@@ -49,6 +49,9 @@ public interface PaymentRail {
     /** Provider capabilities are checked before creating or reserving a transaction. */
     default boolean supports(String direction, String channel, String network) { return true; }
 
+    /** True when the connection records its own health samples, so they are not counted twice. */
+    default boolean reportsOwnHealth() { return false; }
+
     Result charge(Charge charge);
 
     Result payout(Payout payout);
