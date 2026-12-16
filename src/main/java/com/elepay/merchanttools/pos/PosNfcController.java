@@ -1,11 +1,14 @@
 package com.elepay.merchanttools.pos;
 
+import com.elepay.common.ApiException;
 import com.elepay.common.PaymentCustody;
+import com.elepay.common.RuntimeMode;
 import com.elepay.identity.Actor;
 import com.elepay.merchanttools.MerchantToolAccess;
 import static com.elepay.merchanttools.MerchantToolAccess.Resource.ORDER;
 import static com.elepay.merchanttools.MerchantToolAccess.Resource.TERMINAL;
 import java.util.UUID;
+import org.springframework.core.env.Environment;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -23,6 +26,7 @@ public class PosNfcController {
     private final PosOrderService orderService;
     private final PosTenderPolicy tenderPolicy;
     private final PaymentCustody custody;
+    private final Environment environment;
 
     public PosNfcController(
             MerchantToolAccess access,
@@ -30,7 +34,9 @@ public class PosNfcController {
             PosNfcPaymentService nfcPaymentService,
             PosOrderService orderService,
             PosTenderPolicy tenderPolicy,
-            PaymentCustody custody) {
+            PaymentCustody custody,
+            Environment environment) {
+        this.environment = environment;
         this.custody = custody;
         this.tenderPolicy = tenderPolicy;
         this.access = access;
@@ -45,6 +51,7 @@ public class PosNfcController {
     public PosDukptKeyManagementService.TerminalDukptProfile provisionDukpt(
             @PathVariable UUID terminalId,
             @RequestBody(required = false) ProvisionDukptRequest req) {
+        requireLegacySandbox();
         UUID merchantId = access.manage(TERMINAL, terminalId);
         // DUKPT keys exist for ELEPAY to read cards itself (acquiring): licensed (custodial) merchants only.
         custody.requireCustodial(merchantId, "ELEPAY card terminal key provisioning");
@@ -56,6 +63,7 @@ public class PosNfcController {
             @PathVariable UUID orderId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestBody PosNfcPaymentService.NfcTapRequest req) {
+        requireLegacySandbox();
         var caller = access.operateAccess(ORDER, orderId);
         access.requireOrderBranch(caller, orderId);
         if (req != null && req.terminalId() != null) {
@@ -69,4 +77,12 @@ public class PosNfcController {
         tenderPolicy.requireElepay();
         return nfcPaymentService.processNfcTap(orderId, idempotencyKey, req, Actor.current().subject());
     }
+    private void requireLegacySandbox() {
+        // The legacy manual message falls back to generic card checkout: it is not a reader integration.
+        if (RuntimeMode.isProduction(environment)) {
+            throw ApiException.forbidden("direct_card_reader_unavailable",
+                    "In-person card reader processing is not enabled. Use online Card Checkout or record an external card payment.");
+        }
+    }
+
 }

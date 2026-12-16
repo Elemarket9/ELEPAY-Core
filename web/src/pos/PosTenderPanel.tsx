@@ -12,9 +12,6 @@ import {
   isTerminalStatusFailed,
   isTerminalStatusPaid,
   MomoNetwork,
-  NfcTapResult,
-  NormalizedNfcTapResult,
-  normalizeNfcTapResult,
   normalizeTenderResult,
   PaymentOptionsResponse,
   PosOrder,
@@ -24,6 +21,8 @@ import {
   CASH_ONLY_TENDERS,
   isTenderModeAllowed,
 } from "./posHelpers";
+
+type ReaderSale = { id: string; state: "WAITING" | "DECLINED" | "RECORDED" | "REVIEW"; amount: number; currency: string };
 
 export type ExternalTenderMode = "BANK_TRANSFER" | "EXTERNAL_MOMO" | "EXTERNAL_POS" | "EXTERNAL_CARD";
 export type PanelTenderMode = TenderMode | ExternalTenderMode;
@@ -222,9 +221,6 @@ export function PosTenderPanel({
   const [bankReference, setBankReference] = useState("");
   const [momoPhone, setMomoPhone] = useState("");
   const [momoNetwork, setMomoNetwork] = useState<MomoNetwork>("");
-  const [nfcKsn, setNfcKsn] = useState("");
-  const [nfcEmvTlvHex, setNfcEmvTlvHex] = useState("");
-  const [nfcMaskedPan, setNfcMaskedPan] = useState("");
   const [activeOrder, setActiveOrder] = useState<PosOrder | null>(externalOrder);
   const [pendingRef, setPendingRef] = useState<string | null>(null);
   const [checkoutRef, setCheckoutRef] = useState<string | null>(null);
@@ -233,7 +229,29 @@ export function PosTenderPanel({
   const [qrReference, setQrReference] = useState<string | null>(null);
   const [qrImage, setQrImage] = useState<string | null>(null);
   const [cardPayUrl, setCardPayUrl] = useState<string | null>(null);
-  const [nfcResult, setNfcResult] = useState<NormalizedNfcTapResult | null>(null);
+  const [readerAvailable, setReaderAvailable] = useState(false);
+  const [readerSale, setReaderSale] = useState<ReaderSale | null>(null);
+  const readerKey = useRef<{ order: string; id: string } | null>(null);
+  const readerPending = readerSale?.state === "WAITING" || readerSale?.state === "REVIEW";
+  useEffect(() => {
+    let canceled = false;
+    setReaderAvailable(false);
+    if (terminalId) api<{ available: boolean }>(`/v1/pos/terminals/${terminalId}/managed-card`)
+      .then((r) => { if (!canceled) setReaderAvailable(r.available); })
+      .catch(() => {});
+    return () => { canceled = true; };
+  }, [terminalId]);
+  const readerOrderId = activeOrder?.id;
+  useEffect(() => {
+    let canceled = false;
+    setReaderSale(null);
+    if (readerOrderId && readerAvailable) {
+      api<ReaderSale | null>(`/v1/pos/orders/${readerOrderId}/managed-card`)
+        .then((r) => { if (!canceled && r) setReaderSale(prior => prior ?? r); })
+        .catch(() => {});
+    }
+    return () => { canceled = true; };
+  }, [readerOrderId, readerAvailable]);
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [partialNotice, setPartialNotice] = useState<string | null>(null);
   const [tapArmed, setTapArmed] = useState(false);
@@ -726,7 +744,6 @@ export function PosTenderPanel({
   async function startCardCheckout() {
     setError(null);
     setPartialNotice(null);
-    setNfcResult(null);
     setBusy(true);
     try {
       const ord = await ensureOrder();
@@ -767,57 +784,45 @@ export function PosTenderPanel({
     }
   }
 
-  async function initiateNfcTap() {
+  async function promptCardReader() {
     setError(null);
-    setPartialNotice(null);
-    setNfcResult(null);
-    if (!terminalId) {
-      setError("Select or pair an active POS terminal before initiating an NFC tap.");
-      return;
-    }
-    const ksn = nfcKsn.trim();
-    const emvTlvHex = nfcEmvTlvHex.trim();
-    if (!ksn || !emvTlvHex) {
-      setError("Enter both KSN and redacted EMV TLV hex from the NFC reader, or use Card Checkout below.");
-      return;
-    }
     setBusy(true);
     try {
       const ord = await ensureOrder();
       setActiveOrder(ord);
-      const duePesewas = computeTargetTenderAmount({
-        order: ord,
-        totalPesewas,
-        splitAmountPesewas,
-      });
-
-      const res = await api<NfcTapResult>(`/v1/pos/orders/${ord.id}/nfc-tap`, {
-        body: {
-          terminalId,
-          ksn,
-          emvTlvHex,
-          maskedPan: nfcMaskedPan.trim() || null,
-          amountPesewas: duePesewas,
-          currency: config.defaultCurrency,
-          ...(splitKey ? { splitKey } : {}),
-        },
-        idempotencyKey: newKey(),
-      });
-      const normalized = normalizeNfcTapResult(res);
-      setNfcResult(normalized);
-      if (isTerminalStatusPaid(normalized.status) || isTerminalStatusPaid(normalized.order?.status)) {
-        await handleSettledOrder(normalized.order ?? (await api<PosOrder>(`/v1/pos/orders/${ord.id}`)));
-      } else if (normalized.checkoutRef && !isTerminalStatusFailed(normalized.status)) {
-        setPendingRef(normalized.checkoutRef);
-        setCheckoutRef(normalized.checkoutRef);
-        setCardPayUrl(safeRedirectUrl(normalized.payUrl));
-        startPolling(ord, normalized.checkoutRef, false);
-      } else if (isTerminalStatusFailed(normalized.status)) {
-        setError(normalized.message ?? `NFC card authorization ${normalized.status.toLowerCase()}.`);
+      const id = readerKey.current?.order === ord.id && readerSale?.state !== "DECLINED"
+        ? readerKey.current.id : newKey();
+      readerKey.current = { order: ord.id, id };
+      const path = `/v1/pos/orders/${ord.id}/managed-card`;
+      try {
+        const sale = await api<ReaderSale>(path, { method: "POST", idempotencyKey: id });
+        setReaderSale(sale);
+      } catch (e) {
+        const current = await api<ReaderSale | null>(path).catch(() => null);
+        if (current) setReaderSale(current);
+        throw e;
       }
-    } catch (err) {
-      if (isFeatureNotEnabled(err)) { onModuleDisabled(); return; }
-      setError(`NFC Tap-to-Pay error: ${err instanceof ApiError ? err.message : String(err)}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not start the reader. Check its status before retrying.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyCardReader() {
+    if (!activeOrder) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const sale = await api<ReaderSale>(`/v1/pos/orders/${activeOrder.id}/managed-card/verify`, { method: "POST" });
+      setReaderSale(sale);
+      if (sale.state === "DECLINED") readerKey.current = null;
+      if (sale.state === "RECORDED") {
+        const ord = await api<PosOrder>(`/v1/pos/orders/${activeOrder.id}`);
+        await handleSettledOrder(ord, "Card payment confirmed by reader provider");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Reader status could not be verified. Do not take payment again yet.");
     } finally {
       setBusy(false);
     }
@@ -837,7 +842,6 @@ export function PosTenderPanel({
     setQrPayload(null);
     setQrReference(null);
     setCardPayUrl(null);
-    setNfcResult(null);
     setVerifyNotice(null);
   }
 
@@ -1119,57 +1123,34 @@ export function PosTenderPanel({
           {mode === "NFC_CARD" && (
             <div>
               <p className="small muted">
-                Pay via online Card Checkout, or submit hardware DUKPT/EMV NFC tap data{terminalId ? ` (Terminal ${terminalId.slice(0, 8)})` : ""}.
+                Online card checkout and the contactless card reader are separate.
               </p>
-              <button type="button" className="large full-width" onClick={() => void startCardCheckout()} disabled={busy} style={{ marginBottom: "0.85rem" }}>
+              <button type="button" className="large full-width" onClick={() => void startCardCheckout()} disabled={busy || readerPending} style={{ marginBottom: "0.85rem" }}>
                 <IconCreditCard size={17} />
                 {busy ? "Creating Card Checkout…" : `Charge Card via Checkout (${formatMoney(remainingPesewas)})`}
               </button>
-              <details>
-                <summary className="small muted" style={{ cursor: "pointer", fontWeight: 600 }}>Hardware NFC Tap-to-Pay (DUKPT / EMV TLV)</summary>
-                <div style={{ marginTop: "0.6rem" }}>
-                  <div className="grid-2">
-                    <label>
-                      DUKPT KSN
-                      <input
-                        className="mono"
-                        value={nfcKsn}
-                        onChange={(e) => setNfcKsn(e.target.value)}
-                        placeholder="FFFF9876543210E00001"
-                      />
-                    </label>
-                    <label>
-                      Masked PAN (optional)
-                      <input
-                        className="mono"
-                        value={nfcMaskedPan}
-                        onChange={(e) => setNfcMaskedPan(e.target.value)}
-                        placeholder="411111******1111"
-                      />
-                    </label>
-                  </div>
-                  <label>
-                    Redacted EMV TLV Hex
-                    <input
-                      className="mono"
-                      value={nfcEmvTlvHex}
-                      onChange={(e) => setNfcEmvTlvHex(e.target.value)}
-                      placeholder="9F02060000000010005F2A020936..."
-                    />
-                  </label>
-                  <button type="button" className="secondary" onClick={() => void initiateNfcTap()} disabled={busy}>
-                    {busy ? "Authorizing Tap…" : `Initiate NFC Tap-to-Pay (${formatMoney(remainingPesewas)})`}
-                  </button>
-                </div>
-              </details>
-              {nfcResult && (
-                <p className="notice" style={{ marginTop: "0.6rem" }}>
-                  Backend Status: <strong>{nfcResult.status}</strong>
-                  {nfcResult.authCode && <> · Auth: <span className="mono">{nfcResult.authCode}</span></>}
-                  {nfcResult.cardScheme && <> · Scheme: {nfcResult.cardScheme}</>}
-                  {nfcResult.cvmMethod && <> · CVM: {nfcResult.cvmMethod}</>}
-                  {nfcResult.checkoutRef && <> · Ref: <span className="mono">{nfcResult.checkoutRef}</span></>}
-                </p>
+              {readerAvailable && !splitKey && (
+                <section aria-label="Managed card reader">
+                  {readerSale?.state === "WAITING" ? (
+                    <>
+                      <p role="status">Ask the customer to tap their card on the reader. Check the reader result before taking another payment.</p>
+                      <button type="button" className="secondary" onClick={() => void verifyCardReader()} disabled={busy}>
+                        Check reader payment
+                      </button>
+                    </>
+                  ) : readerSale?.state === "REVIEW" ? (
+                    <p role="alert">The reader reported a payment, but the bill changed. Reconcile it before charging again.</p>
+                  ) : readerSale?.state === "RECORDED" ? (
+                    <p role="status">Card payment recorded.</p>
+                  ) : (
+                    <>
+                      {readerSale?.state === "DECLINED" && <p role="status">The reader declined the payment. No payment was recorded.</p>}
+                      <button type="button" className="secondary" onClick={() => void promptCardReader()} disabled={busy}>
+                        Send {formatMoney(remainingPesewas)} to card reader
+                      </button>
+                    </>
+                  )}
+                </section>
               )}
             </div>
           )}

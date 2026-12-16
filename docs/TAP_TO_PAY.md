@@ -2,7 +2,7 @@
 
 The customer taps their **own phone** on an NFC tag at the till. The bill the cashier is showing opens in ELEPAY
 checkout and they approve it with MoMo, GhQR, card or ELEPAY wallet. They need no card, no app and no account
-(a wallet payment needs a wallet sign-in). This is separate from `/nfc-tap`, where a card terminal reads a contactless bank card.
+(a wallet payment needs a wallet sign-in). This does not read a bank card. Direct contactless card acceptance needs a provider-managed reader and is not enabled for live payments. See [Managed card terminals](MANAGED_CARD_TERMINALS.md).
 
 ## Set up a till
 
