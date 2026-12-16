@@ -26,7 +26,7 @@ New data is protected with the configured suite. Stored data records its own sui
 | `elepay.crypto.signature-suite` | `HYBRID_MLDSA65_ED25519` | `HYBRID_MLDSA65_ED25519`, `MLDSA65`, `ED25519` |
 | `elepay.crypto.kem-suite` | `HYBRID_X25519_MLKEM768` | `HYBRID_X25519_MLKEM768`, `MLKEM768`, `X25519` |
 | `elepay.crypto.tls.named-groups` | `X25519MLKEM768,X25519` | Ordered list. It must contain a hybrid group (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`); drop `X25519` to make PQ key exchange mandatory. |
-| `elepay.crypto.denied-suites` | empty | Suite ids that may no longer be used, not even to verify or open existing data |
+| `elepay.crypto.denied-suites` | empty | Suite ids that may no longer be used, not even to verify or open existing data. Denying `HYBRID_MLDSA65_ED25519` also disables verification of legacy dual-signature (v1) checkpoints. |
 | `elepay.integrity.trusted-checkpoint-keys` | empty | Comma-separated 64-hex fingerprints (recommended) or 16-hex key ids |
 
 To retire a suite:
@@ -69,7 +69,7 @@ Binding the X25519 ciphertext and public key follows the X-Wing analysis. Tests 
 - `IntegrityKeys.main` prints integrity keys and `ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS` (the fingerprint to pin).
 - `com.elepay.security.pqc.PqcKeyGenerator` prints a hybrid signing identity and an X25519 + ML-KEM-768 recipient key pair (private keys as base64 PKCS#8, public keys as base64 X.509), with key ids and fingerprints. Run it with `java -Dloader.main=com.elepay.security.pqc.PqcKeyGenerator -cp app.jar org.springframework.boot.loader.launch.PropertiesLauncher`.
 - Put private keys only in the secrets manager. Publish fingerprints out of band (runbook, auditor letter) as well as at `/v1/public/integrity/keys`.
-- **In production, set `ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS` before go-live.** Without it, `/v1/ops/audit/verify` reports `valid=false` and the app logs an error at startup. When you rotate the signing key, add the new fingerprint next to the old one. Keep the old one while old checkpoints must verify.
+- **In production, set `ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS` before go-live.** Production Compose requires this value. The checkpoint writer refuses unpinned keys or a non-hybrid signing suite in production; the verifier continues to support historical suites subject to policy. When you rotate the signing key, add the new fingerprint next to the old one. Keep the old one while old checkpoints must verify.
 
 ## Libraries and maturity
 

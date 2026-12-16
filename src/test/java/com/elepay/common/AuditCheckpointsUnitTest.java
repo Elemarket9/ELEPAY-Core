@@ -60,6 +60,10 @@ class AuditCheckpointsUnitTest {
         // 1. Valid checkpoint signature verification
         assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), checkpoint)).isTrue();
 
+        var retiredHybrid = new com.elepay.security.pqc.CryptoSuites("MLDSA65", null, null,
+                "HYBRID_MLDSA65_ED25519");
+        assertThat(AuditCheckpoints.verifyCheckpoint(retiredHybrid, keys.publicKeys(), checkpoint)).isFalse();
+
         // 2. Tampered last entry hash
         AuditCheckpoints.Checkpoint tamperedHash = new AuditCheckpoints.Checkpoint(
                 checkpoint.id(),
@@ -146,6 +150,9 @@ class AuditCheckpointsUnitTest {
                 AuditCheckpoints.message(1500L, hash, 1500L, at));
         assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), new AuditCheckpoints.Checkpoint(cp.id(), 1500L,
                 hash, 1500L, at, cp.keyId(), cp.algorithm(), null, null, 2, overV1Message))).isFalse();
+        // The database's algorithm field must agree with the signature envelope.
+        assertThat(AuditCheckpoints.verifyCheckpoint(keys.publicKeys(), new AuditCheckpoints.Checkpoint(cp.id(), 1500L,
+                hash, 1500L, at, cp.keyId(), "ED25519", null, null, 2, cp.signature()))).isFalse();
         // Signed by another key: fails against ours.
         var other = new IntegrityKeys(randomKey(64), "", pkcs8("Ed25519", null),
                 pkcs8("ML-DSA", MLDSAParameterSpec.ml_dsa_65), false);
@@ -154,6 +161,29 @@ class AuditCheckpointsUnitTest {
         // A denied suite no longer verifies.
         var retired = new com.elepay.security.pqc.CryptoSuites("MLDSA65", null, null, "HYBRID_MLDSA65_ED25519");
         assertThat(AuditCheckpoints.verifyCheckpoint(retired, keys.publicKeys(), cp)).isFalse();
+    }
+
+    @Test
+    void productionCheckpointWriterRejectsAnUnpinnedSignerBeforeDatabaseAccess() {
+        var checkpoints = new AuditCheckpoints(null, keys, null, false);
+        for (var pins : java.util.List.of(java.util.Set.<String>of(), java.util.Set.of("0123456789abcdef"))) {
+            checkpoints.configureTrust(pins, true, null);
+            org.assertj.core.api.Assertions.assertThatThrownBy(checkpoints::create)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(AuditCheckpoints.PINS_PROPERTY);
+        }
+    }
+
+    @Test
+    void productionCheckpointWriterRejectsClassicalOnlySigningEvenWithAPinnedKey() {
+        var classical = new com.elepay.security.pqc.CryptoSuites("ED25519", null, null, "");
+        var signer = new IntegrityKeys(randomKey(64), "", pkcs8("Ed25519", null),
+                pkcs8("ML-DSA", MLDSAParameterSpec.ml_dsa_65), false, classical);
+        var checkpoints = new AuditCheckpoints(null, signer, null, false);
+        checkpoints.configureTrust(java.util.Set.of(IntegrityKeys.fingerprint(signer.publicKeys())), true, classical);
+        org.assertj.core.api.Assertions.assertThatThrownBy(checkpoints::create)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("requires the hybrid signature suite");
     }
 
     @Test

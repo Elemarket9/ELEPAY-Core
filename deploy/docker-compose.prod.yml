@@ -196,6 +196,7 @@ services:
       ELEPAY_INTEGRITY_MAC_KEY: ${ELEPAY_INTEGRITY_MAC_KEY:?set me}
       ELEPAY_INTEGRITY_ED25519_KEY: ${ELEPAY_INTEGRITY_ED25519_KEY:?set me}
       ELEPAY_INTEGRITY_MLDSA65_KEY: ${ELEPAY_INTEGRITY_MLDSA65_KEY:?set me}
+      ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS: ${ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS:?pin the active checkpoint signing key}
       ELEPAY_AUTH_JWT_SECRET: ${ELEPAY_AUTH_JWT_SECRET:-}
       # Native sign-in tokens (FIX 8): ES256 PKCS#8 private key, base64 DER. Rotation: move the old key to
       # ELEPAY_AUTH_TOKEN_PREVIOUS_KEY for one token lifetime. Legacy HS256 tokens stay rejected unless
