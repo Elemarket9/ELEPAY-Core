@@ -65,7 +65,7 @@ class ComplaintApi {
     @PostMapping("/v1/ops/device-events")
     public DeviceEvents.Event deviceEvent(@RequestBody Map<String, String> body) {
         Actor.current().requireOps();
-        return events.record(null, null, body.get("deviceId"), body.get("health"), body.get("status"),
+        return events.record(null, body.get("deviceId"), body.get("health"), body.get("status"),
                 body.get("description"), null);
     }
 }

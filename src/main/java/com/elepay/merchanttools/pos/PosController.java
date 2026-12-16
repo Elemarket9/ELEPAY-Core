@@ -89,7 +89,7 @@ public class PosController {
         access.requireTerminal(caller, terminalId);
         var terminal = terminalService.getTerminal(terminalId).orElseThrow(() -> ApiException.notFound("Terminal not found"));
         access.requireBranch(caller, terminal.branchId());
-        return deviceEvents.record(terminalId, null, terminal.id().toString(), req.health(), req.status(),
+        return deviceEvents.record(terminalId, terminal.id().toString(), req.health(), req.status(),
                 req.description(), null);
     }
 

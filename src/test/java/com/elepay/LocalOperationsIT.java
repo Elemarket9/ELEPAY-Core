@@ -37,7 +37,7 @@ class LocalOperationsIT extends PostgresTestBase {
 
     @Test
     void deviceEventsAreAvailableLocally() {
-        var event = events.record(null, null, "device-1", "OPERATIONAL", "ONLINE", "Ready", null);
+        var event = events.record(null, "device-1", "OPERATIONAL", "ONLINE", "Ready", null);
         assertThat(db.sql("SELECT status FROM device_event WHERE id = :id")
                 .param("id", event.id()).query(String.class).single()).isEqualTo("ONLINE");
     }
