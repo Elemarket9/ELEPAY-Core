@@ -205,6 +205,7 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         if (killSwitchService != null) {
             killSwitchService.requirePayoutsAllowed("merchant".equalsIgnoreCase(ownerType) ? owner : null);
         }
+        requireNoLateSuccessHold(ownerType, owner);
         UUID batchId = UUID.randomUUID();
         if (riskEngine != null) {
             String riskActor = "merchant".equalsIgnoreCase(ownerType)
@@ -369,10 +370,17 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
         long already = db.sql("SELECT count(*) FROM payout WHERE retry_of = :id").param("id", original[0])
                 .query(Long.class).single();
         if (already > 0) throw ApiException.conflict("already_retried", "This payout was already retried");
+        UUID originalRailTx = db.sql("SELECT rail_tx FROM payout WHERE id = :id").param("id", original[0])
+                .query(UUID.class).optional().orElse(null);
+        if (originalRailTx != null && rails.paidAfterFailure(originalRailTx)) {
+            throw ApiException.conflict("payout_paid_late",
+                    "The network reported this payout paid after it had failed; it cannot be retried");
+        }
         requireActiveMerchant(ownerType, owner);
         if (killSwitchService != null) {
             killSwitchService.requirePayoutsAllowed("merchant".equalsIgnoreCase(ownerType) ? owner : null);
         }
+        requireNoLateSuccessHold(ownerType, owner);
         Destination d = json.readValue((String) original[3], Destination.class);
         UUID batchId = UUID.randomUUID();
         db.sql("""
@@ -441,6 +449,93 @@ public class Payouts implements PayoutMerchantResolver, com.elepay.common.MoneyC
             velocityService.releaseOutflow(p.amount(), p.createdAt());
         }
         publish(p, "payout.failed", event.reason());
+    }
+
+    /** Idempotency scope of the posting that takes back a late-settled payout; the key is the rail transaction. */
+    static final String LATE_SUCCESS_HOLD_SCOPE = "payout-late-success-hold";
+
+    /**
+     * The rail paid out a payout ELEPAY had recorded as failed, after its funds were released to the owner's
+     * available balance. Without this the owner could withdraw them again and be paid twice. In this transaction:
+     * the amount moves from available to the owner's {@code holding} bucket (any part available no longer covers
+     * is recorded against {@link Ledger#LATE_RAIL_SUCCESS_RECEIVABLE}), the owner's payouts stop while that hold
+     * stands (and a merchant's payouts are frozen by the kill switch), and operations get an item to resolve:
+     * release the hold to clearing if the payment stands, or back to available if the rail is wrong.
+     */
+    @EventListener
+    @Transactional
+    void onLateSucceeded(RailEvents.LateSucceeded event) {
+        if (!"payout".equals(event.purpose())) return;
+        var p = lock(event.purposeId()).orElse(null);
+        if (p == null) return;
+        String key = event.railTxId().toString();
+        if (ledger.findTransactionByIdempotency(LATE_SUCCESS_HOLD_SCOPE, key).isPresent()) return;
+        UUID[] txs = db.sql("SELECT rail_tx, completion_tx FROM payout WHERE id = :id").param("id", p.id())
+                .query((rs, i) -> new UUID[]{rs.getObject(1, UUID.class), rs.getObject(2, UUID.class)}).single();
+        UUID releaseTx = txs[1];
+        if (!"failed".equals(p.status()) || !event.railTxId().equals(txs[0]) || releaseTx == null) {
+            ops.raise("payout_late_success_unexpected", "high", "payout:" + p.reference(), Map.of(
+                    "status", p.status(), "railTx", key, "amount", p.amount(),
+                    "note", "The rail reported a failed transaction paid, but this payout was not released by it;"
+                            + " nothing was moved. Check the payout and the rail statement."));
+            return;
+        }
+        String available = bucket(p.ownerType(), p.owner(), "available");
+        String holding = ledger.open(p.ownerType(), p.owner(), "holding", Ledger.GHS);
+        long covered = Math.min(p.amount(), Math.max(0, ledger.lockBalance(available)));
+        long shortfall = p.amount() - covered;
+        List<Leg> legs = new ArrayList<>();
+        if (covered > 0) legs.add(Leg.debit(available, covered));
+        if (shortfall > 0) {
+            ledger.openSystem(Ledger.LATE_RAIL_SUCCESS_RECEIVABLE, "suspense", Ledger.GHS, true);
+            legs.add(Leg.debit(Ledger.LATE_RAIL_SUCCESS_RECEIVABLE, shortfall));
+        }
+        legs.add(Leg.credit(holding, p.amount()));
+        var posted = ledger.post(Ledger.Posting.of(LATE_SUCCESS_HOLD_SCOPE, key, "payout_late_success_hold", legs)
+                .describedAs(p.reference() + " paid by the rail after it failed: held for review")
+                .relatedTo(releaseTx)
+                .withMetadata(Map.of("payout", p.reference(), "railTx", key)));
+        db.sql("UPDATE payout SET failure_reason = :r WHERE id = :id")
+                .param("r", "The network reported this payout paid after it had failed; the amount is held for review")
+                .param("id", p.id()).update();
+        boolean frozen = false;
+        if ("merchant".equalsIgnoreCase(p.ownerType()) && killSwitchService != null
+                && !killSwitchService.isMerchantFrozen(p.owner())) {
+            killSwitchService.setMerchantFrozen(p.owner(), true,
+                    "Payout " + p.reference() + " was paid by the rail after it failed; funds held pending review",
+                    "system:late-rail-success");
+            frozen = true;
+        }
+        List<String> retries = db.sql("SELECT reference FROM payout WHERE retry_of = :id ORDER BY created_at")
+                .param("id", p.id()).query(String.class).list();
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("amount", p.amount());
+        details.put("owner", p.ownerType() + ":" + p.owner());
+        details.put("railTx", key);
+        details.put("reportedAmount", String.valueOf(event.reportedAmount()));
+        details.put("heldFromAvailable", covered);
+        details.put("shortfall", shortfall);
+        details.put("journalTx", posted.transactionId().toString());
+        details.put("retries", retries);
+        details.put("merchantFrozen", frozen);
+        details.put("note", "Moved to " + holding + (shortfall > 0 ? "; the owner's balance was short by "
+                + shortfall + ", recorded against " + Ledger.LATE_RAIL_SUCCESS_RECEIVABLE : "")
+                + ". The owner cannot pay out while the hold stands. If the payment stands, move the hold to the"
+                + " rail's clearing account; if not, back to available. Then lift any freeze.");
+        ops.raise("payout_late_success_held", "high", "payout:" + p.reference(), details);
+        audit.record("system:late-rail-success", "payout.late_success_held", p.ownerType() + ":" + p.owner(),
+                Map.of("payout", p.reference(), "amount", p.amount(), "shortfall", shortfall));
+    }
+
+    /**
+     * Payouts stop while an owner has funds on hold for a payout the rail paid after it failed: the owner may already
+     * have been paid twice, and nothing more should leave until operations resolve it.
+     */
+    private void requireNoLateSuccessHold(String ownerType, UUID owner) {
+        if (ledger.rawBalance(bucket(ownerType, owner, "holding")) > 0) {
+            throw ApiException.conflict("payouts_on_hold",
+                    "Payouts are on hold while operations review a payout the network paid after it had failed");
+        }
     }
 
     @EventListener
