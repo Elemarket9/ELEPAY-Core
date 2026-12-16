@@ -16,6 +16,8 @@ const WaiterWorkspace = lazy(() => import("./WaiterWorkspace").then(m=>({default
 
 // Dashboards load on demand so the checkout page stays small on slow connections.
 const MerchantDashboard = lazy(() => import("./Merchant").then((m) => ({ default: m.MerchantDashboard })));
+const GuestTable = lazy(() => import("./GuestTable").then((m) => ({ default: m.GuestTable })));
+const SharedReceipt = lazy(() => import("./SharedReceipt").then((m) => ({ default: m.SharedReceipt })));
 const HelpCentre = lazy(() => import("./HelpCentre").then((m) => ({ default: m.HelpCentre })));
 const OpsConsole = lazy(() => import("./Ops").then((m) => ({ default: m.OpsConsole })));
 const Wallet = lazy(() => import("./Wallet").then((m) => ({ default: m.Wallet })));
@@ -208,6 +210,8 @@ function App() {
   if ((m = path.match(/^\/pay\/([\w-]+)$/))) return <Checkout reference={m[1]} />;
 
   // Kitchen screens run full-screen on tablets, without the site header.
+  if ((m = path.match(/^\/table\/([\w-]+)$/))) return <Suspense fallback={null}><GuestTable token={m[1]} /></Suspense>;
+  if ((m = path.match(/^\/receipt\/([\w-]+)$/))) return <Suspense fallback={null}><SharedReceipt token={m[1]} /></Suspense>;
   if (path.startsWith("/kitchen")) return <Suspense fallback={null}><Kitchen /></Suspense>;
 
   const navItemClass = (prefix: string) => (path.startsWith(prefix) ? "nav-active" : undefined);

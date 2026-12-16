@@ -5,6 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import { ApiError, ElepayClient, MerchantView, defaultServerUrl, formatMoney, getMobileConfig, newKey, serverUrlProblem } from "@elepay/mobile-core";
 import {
   ColleagueOrder,
+  GuestRequest,
   WAITER_COURSES,
   WaiterCourse,
   WaiterDraft,
@@ -40,6 +41,8 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
   const [menu,setMenu] = useState<Menu[]>([]);
   const [orders,setOrders] = useState<Order[]>([]);
   const [others,setOthers] = useState<ColleagueOrder[]>([]);
+  const [guests,setGuests] = useState<GuestRequest[]>([]);
+  const asked = useRef(new Set<string>());
   const known = useRef(new Map<string,string>());
   const [table,setTable] = useState("");
   const [lines,setLines] = useState<Line[]>([]);
@@ -71,9 +74,12 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const [t,m,o,c] = await Promise.all([client.call<Table[]>(prefix+"/tables"),client.call<Menu[]>(prefix+"/menu"),client.call<Order[]>(prefix+"/orders"),client.call<ColleagueOrder[]>(prefix+"/colleague-orders")]);
+        const [t,m,o,c,g] = await Promise.all([client.call<Table[]>(prefix+"/tables"),client.call<Menu[]>(prefix+"/menu"),client.call<Order[]>(prefix+"/orders"),client.call<ColleagueOrder[]>(prefix+"/colleague-orders"),client.call<GuestRequest[]>(prefix+"/guest-requests")]);
         if (!alive) return;
-        setTables(t); setMenu(m); setOrders(o); setOthers(c);
+        setTables(t); setMenu(m); setOrders(o); setOthers(c); setGuests(g);
+        const fresh = g.filter(x=>!asked.current.has(x.id));
+        asked.current = new Set(g.map(x=>x.id));
+        if (fresh.length) setNotice("Guests want to order: " + fresh.map(x=>"Table "+x.tableNumber).join(", "));
         const gone = tablesNoLongerMine(known.current, o);
         known.current = new Map(o.map(x=>[x.orderId,x.tableNumber]));
         if (gone.length) setNotice("No longer yours: " + gone.map(x=>"Table "+x).join(", ") + ". The kitchen cancelled the order, or it was moved or taken over.");
@@ -160,6 +166,15 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
       setNotice(kind==="served"?"Marked served":kind==="bill"?"Bill requested from cashier":"Table closed; ready for cleaning");
     } catch(e){setError(message(e));} finally{sending.current=false;setBusy(false);}
   }
+  async function answerGuest(guest:GuestRequest,kind:"accept"|"decline") {
+    if(sending.current)return;
+    sending.current=true;setBusy(true);setError("");
+    try {
+      await client.call(prefix+"/guest-requests/"+guest.id+"/"+kind,{method:"POST"});
+      setGuests(old=>old.filter(x=>x.id!==guest.id));
+      setNotice("Table "+guest.tableNumber+(kind==="accept"?": sent to the kitchen":": declined"));
+    } catch(e){setError(message(e));} finally{sending.current=false;setBusy(false);}
+  }
   async function takeOver(order:ColleagueOrder) {
     if(sending.current)return;
     sending.current=true;setBusy(true);setError("");
@@ -209,6 +224,12 @@ function Waiter({client, merchant, logout}: {client: ElepayClient; merchant: Mer
         <Button label={pending?"Retry same submission":busy?"Sending…":activeAddOnOrderId?"Add to table":"Send to kitchen"} disabled={!booted||storageBlocked||busy||(!pending&&(!table||!lines.length||!selectedTable||!canSelectTable(selectedTable, orders)))} onPress={()=>void submit()}/>
         {!!pending&&<Button label="Discard pending order" disabled={busy} onPress={()=>void discardPending()}/>}
       </>:<>
+        {guests.length>0&&<Text style={s.title}>Guests want to order</Text>}
+        {guests.map(g=><View key={g.id} style={s.card}><Text style={s.title}>Table {g.tableNumber} · {formatMoney(g.totalPesewas)}</Text>
+          {g.items.map(i=><Text key={i.variantId}>{i.quantity} × {i.name}{i.notes?" ("+i.notes+")":""}</Text>)}
+          <Button label="Accept and send to kitchen" disabled={busy} onPress={()=>void answerGuest(g,"accept")}/>
+          <Button label="Decline" disabled={busy} onPress={()=>void answerGuest(g,"decline")}/>
+        </View>)}
         <Text style={s.title}>My active tables and orders</Text>
         {!orders.length&&<Text>No active orders.</Text>}
         {orders.map(o=><View key={o.orderId} style={s.card}><Text style={s.title}>Table {o.tableNumber} · {o.kitchenStatus}</Text><Text>{o.orderNumber} · {formatMoney(o.totalPesewas)} · {o.orderStatus}</Text>
