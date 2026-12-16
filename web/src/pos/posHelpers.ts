@@ -3,7 +3,7 @@ import { config } from "../config";
 
 export type OrderType = "STANDARD" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
 export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
-export type TenderMode = "CASH" | "MOMO" | "GHQR" | "NFC_CARD";
+export type TenderMode = "CASH" | "TAP" | "MOMO" | "GHQR" | "NFC_CARD";
 
 export const ORDER_TYPES: { value: OrderType; label: string }[] = [
   { value: "STANDARD", label: "Counter" },
@@ -131,7 +131,7 @@ export interface SeatSplitResult {
   seatGroups: SeatSplitGroup[];
 }
 
-export type BackendTenderType = TenderMode | "CARD" | "WALLET";
+export type BackendTenderType = Exclude<TenderMode, "TAP"> | "CARD" | "WALLET";
 
 export interface TenderInitiation {
   orderId?: string;
@@ -402,6 +402,7 @@ export const CASH_ONLY_TENDERS: AvailableTenders = { tenders: ["CASH"], elepayPa
 /** Whether a panel button may be shown. The panel's NFC_CARD button is the server's CARD tender; cash is always shown. */
 export function isTenderModeAllowed(mode: string, available: AvailableTenders | null): boolean {
   if (mode === "CASH") return true;
+  if (mode === "TAP") return (available ?? CASH_ONLY_TENDERS).elepayPayments;
   const serverType = mode === "NFC_CARD" ? "CARD" : mode;
   return (available ?? CASH_ONLY_TENDERS).tenders.includes(serverType);
 }

@@ -808,6 +808,18 @@ public class PosOrderService {
         db.sql("UPDATE pos_checkout_link SET status = 'cancelled' WHERE id = :id").param("id", l.id()).update();
     }
 
+    /** Clears a checkout that expired or was cancelled unpaid, so the till can open a new one for the same bill. */
+    @Transactional
+    void releaseLapsedCheckout(UUID orderId, String splitKey, String actor) {
+        PosOrder order = lockOrder(orderId);
+        linkForSplit(orderId, splitKey)
+                .filter(l -> "open".equals(l.status()) && checkout.hasLapsed(l.checkoutRef()))
+                .ifPresent(l -> {
+                    checkout.cancel(order.merchantId(), order.branchId(), l.checkoutRef(), actor);
+                    db.sql("UPDATE pos_checkout_link SET status = 'cancelled' WHERE id = :id").param("id", l.id()).update();
+                });
+    }
+
     @Transactional
     public PosOrder voidOrder(UUID orderId, String actor) {
         PosOrder order = lockOrder(orderId);
@@ -996,14 +1008,25 @@ public class PosOrderService {
         };
     }
 
+    /** Runs after the wallet payment commits, so it needs a transaction of its own. */
+    @EventListener
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void onWalletCheckoutPaid(PosCheckoutGateway.WalletCheckoutPaid event) {
+        applyPaidCheckout(event.reference(), event.method(), event.journalTx());
+    }
+
     @EventListener
     @Transactional
     public void onCheckoutPaid(PosCheckoutGateway.CheckoutPaidEvent event) {
+        applyPaidCheckout(event.reference(), event.method(), event.journalTx());
+    }
+
+    private void applyPaidCheckout(String reference, String method, UUID journalTx) {
         Optional<UUID> orderIdOpt = db.sql("""
                 SELECT order_id
                 FROM pos_checkout_link
                 WHERE checkout_ref = :ref
-                """).param("ref", event.reference()).query(UUID.class).optional();
+                """).param("ref", reference).query(UUID.class).optional();
         if (orderIdOpt.isEmpty()) {
             return; // Not a POS checkout
         }
@@ -1014,7 +1037,7 @@ public class PosOrderService {
                 FROM pos_checkout_link
                 WHERE checkout_ref = :ref
                 FOR UPDATE
-                """).param("ref", event.reference()).query(Link.class).optional();
+                """).param("ref", reference).query(Link.class).optional();
         if (linkOpt.isEmpty()) {
             return;
         }
@@ -1029,12 +1052,12 @@ public class PosOrderService {
                     "orderStatus", String.valueOf(order.status()),
                     "checkoutRef", l.checkoutRef(),
                     "amountPesewas", String.valueOf(l.amount()),
-                    "journalTx", String.valueOf(event.journalTx())));
+                    "journalTx", String.valueOf(journalTx)));
             return;
         }
-        TenderType tenderType = mapMethodToTenderType(event.method());
+        TenderType tenderType = mapMethodToTenderType(method);
         db.sql("UPDATE pos_checkout_link SET status = 'applied', journal_tx = :journal WHERE id = :id")
-                .param("journal", event.journalTx())
+                .param("journal", journalTx)
                 .param("id", l.id())
                 .update();
         recordTender(order, tenderType, l.amount(), l.checkoutRef(), l.splitKey());

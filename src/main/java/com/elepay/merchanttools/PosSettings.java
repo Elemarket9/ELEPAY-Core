@@ -20,8 +20,12 @@ public class PosSettings implements SettingDefinitions {
     public static final SettingDefinition KDS_RECEIPT_FOOTER = SettingDefinition.text("kds.receipt.footer", AREA,
             "Kitchen receipt footer", "Last line printed on kitchen-printed receipts.", "THANK YOU!", 120);
 
+    public static final SettingDefinition TAP_WINDOW_SECONDS = SettingDefinition.whole("pos.tap.window_seconds", AREA,
+            "Tap to pay window", "How long a till shows its bill to a phone that taps the tag before the cashier must "
+                    + "show it again.", "seconds", 180, 30, 1800);
+
     @Override
     public List<SettingDefinition> settings() {
-        return List.of(RECON_MAX_TOLERANCE, RECON_MAX_AGE_DAYS, POS_RECEIPT_FOOTER, KDS_RECEIPT_FOOTER);
+        return List.of(RECON_MAX_TOLERANCE, RECON_MAX_AGE_DAYS, POS_RECEIPT_FOOTER, KDS_RECEIPT_FOOTER, TAP_WINDOW_SECONDS);
     }
 }

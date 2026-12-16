@@ -490,7 +490,7 @@ public class KillSwitchService {
             return isModuleEnabled("fx") ? null : "fx-trading";
         }
         // 6. Physical POS Terminals
-        if (path.startsWith("/v1/pos")) {
+        if (path.startsWith("/v1/pos") || path.startsWith("/v1/public/tap/")) {
             return (isOptionalModuleLoaded("merchanttools") && isModuleEnabled("pos")) ? null : "pos";
         }
         // 6a. Card payments: new card tokenisation (charges are also stopped at the rail by isRailAllowed)
