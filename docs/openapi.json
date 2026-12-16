@@ -7926,51 +7926,6 @@
         },
         "type" : "object"
       },
-      "Row" : {
-        "properties" : {
-          "attempts" : {
-            "format" : "int32",
-            "type" : "integer"
-          },
-          "fact" : {
-            "type" : "string"
-          },
-          "id" : {
-            "format" : "uuid",
-            "type" : "string"
-          },
-          "idempotencyKey" : {
-            "type" : "string"
-          },
-          "lastCode" : {
-            "type" : "string"
-          },
-          "lastError" : {
-            "type" : "string"
-          },
-          "lastStatus" : {
-            "format" : "int32",
-            "type" : "integer"
-          },
-          "resource" : {
-            "type" : "string"
-          },
-          "sequence" : {
-            "format" : "int64",
-            "type" : "integer"
-          },
-          "sourceId" : {
-            "type" : "string"
-          },
-          "sourceType" : {
-            "type" : "string"
-          },
-          "status" : {
-            "type" : "string"
-          }
-        },
-        "type" : "object"
-      },
       "Rule" : {
         "properties" : {
           "minAmount" : {
@@ -11236,7 +11191,7 @@
             "description" : "OK"
           }
         },
-        "tags" : [ "emtech-complaint-api" ]
+        "tags" : [ "complaint-api" ]
       }
     },
     "/v1/complaints/{id}/status" : {
@@ -11273,7 +11228,7 @@
             "description" : "OK"
           }
         },
-        "tags" : [ "emtech-complaint-api" ]
+        "tags" : [ "complaint-api" ]
       }
     },
     "/v1/customers" : {
@@ -11388,7 +11343,7 @@
     },
     "/v1/customers/merchant/{merchantId}" : {
       "get" : {
-        "operationId" : "list_6",
+        "operationId" : "list_5",
         "parameters" : [ {
           "in" : "path",
           "name" : "merchantId",
@@ -15283,7 +15238,7 @@
     },
     "/v1/merchants/{merchantId}/payouts" : {
       "get" : {
-        "operationId" : "list_5",
+        "operationId" : "list_4",
         "parameters" : [ {
           "in" : "path",
           "name" : "merchantId",
@@ -16962,6 +16917,37 @@
         "tags" : [ "customer-admin" ]
       }
     },
+    "/v1/ops/device-events" : {
+      "post" : {
+        "operationId" : "deviceEvent",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "additionalProperties" : {
+                  "type" : "string"
+                },
+                "type" : "object"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Event"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "complaint-api" ]
+      }
+    },
     "/v1/ops/disputes" : {
       "get" : {
         "operationId" : "disputes",
@@ -17054,113 +17040,6 @@
           }
         },
         "tags" : [ "checkout-operations" ]
-      }
-    },
-    "/v1/ops/emtech/device-events" : {
-      "post" : {
-        "operationId" : "deviceEvent",
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "additionalProperties" : {
-                  "type" : "string"
-                },
-                "type" : "object"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/Event"
-                }
-              }
-            },
-            "description" : "OK"
-          }
-        },
-        "tags" : [ "emtech-complaint-api" ]
-      }
-    },
-    "/v1/ops/emtech/submissions" : {
-      "get" : {
-        "operationId" : "list_4",
-        "parameters" : [ {
-          "in" : "query",
-          "name" : "status",
-          "required" : false,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "in" : "query",
-          "name" : "limit",
-          "required" : false,
-          "schema" : {
-            "default" : 100,
-            "format" : "int32",
-            "type" : "integer"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "items" : {
-                    "$ref" : "#/components/schemas/Row"
-                  },
-                  "type" : "array"
-                }
-              }
-            },
-            "description" : "OK"
-          }
-        },
-        "tags" : [ "emtech-ops-controller" ]
-      }
-    },
-    "/v1/ops/emtech/submissions/{id}/replay" : {
-      "post" : {
-        "operationId" : "replay_1",
-        "parameters" : [ {
-          "in" : "path",
-          "name" : "id",
-          "required" : true,
-          "schema" : {
-            "format" : "uuid",
-            "type" : "string"
-          }
-        }, {
-          "in" : "query",
-          "name" : "sendNow",
-          "required" : false,
-          "schema" : {
-            "default" : false,
-            "type" : "boolean"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "additionalProperties" : {
-                    "type" : "string"
-                  },
-                  "type" : "object"
-                }
-              }
-            },
-            "description" : "OK"
-          }
-        },
-        "tags" : [ "emtech-ops-controller" ]
       }
     },
     "/v1/ops/fx/corridors" : {

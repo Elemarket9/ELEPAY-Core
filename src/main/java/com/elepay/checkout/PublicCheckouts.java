@@ -5,7 +5,6 @@ import com.elepay.common.Idempotency;
 import com.elepay.common.References;
 import com.elepay.common.qr.EmvcoQr;
 import com.elepay.merchant.MerchantAccess;
-import com.elepay.operations.EmtechCapture;
 import com.elepay.rails.RailTransactions;
 import com.elepay.wallet.CustomerDirectory;
 import jakarta.validation.Valid;
@@ -70,14 +69,12 @@ class PublicCheckouts {
             });
     private final String publicBaseUrl;
     private final com.elepay.identity.KillSwitchService killSwitchService;
-    private final EmtechCapture regulatory;
     private final long payAttemptWindowMs;
     private final int maxPayAttemptsPerWindow;
 
     @org.springframework.beans.factory.annotation.Autowired
     PublicCheckouts(CheckoutService checkouts, MerchantAccess merchants, RailTransactions rails,
                     CustomerDirectory customers, Idempotency idempotency, JdbcClient db, PlatformTransactionManager tm,
-                    EmtechCapture regulatory,
                     @Value("${elepay.public-base-url}") String publicBaseUrl,
                     @org.springframework.beans.factory.annotation.Autowired(required = false) com.elepay.identity.KillSwitchService killSwitchService,
                     @Value("${elepay.checkout.pay-attempt-window-ms:60000}") long payAttemptWindowMs,
@@ -92,7 +89,6 @@ class PublicCheckouts {
         this.txRetry = new com.elepay.common.FinancialTxRetry(tm);
         this.publicBaseUrl = publicBaseUrl;
         this.killSwitchService = killSwitchService;
-        this.regulatory = regulatory;
         this.payAttemptWindowMs = Math.max(1_000L, payAttemptWindowMs);
         this.maxPayAttemptsPerWindow = Math.max(1, maxPayAttemptsPerWindow);
     }
@@ -166,7 +162,6 @@ class PublicCheckouts {
         String phone = msisdn;
         String caller = httpRequest.getRemoteAddr() == null ? "unknown" : httpRequest.getRemoteAddr();
         String payChannel = payChannel(channel);
-        String coarseIp = "unknown".equals(caller) ? null : caller;
         String rateLimitKey = reference + ":" + caller;
         var started = txRetry.execute(() -> idempotency.execute("checkout-pay:" + reference, key, request,
                 CheckoutService.PaymentResult.class, () -> {
@@ -178,7 +173,6 @@ class PublicCheckouts {
                                 "checkout_rate_limited", "Too many payment attempts for this checkout");
                     }
                     checkouts.noteChannel(reference, payChannel);
-                    regulatory.rememberCheckout(checkouts.load(reference, false).id(), coarseIp);
                     return checkouts.startRailPayment(reference, request.method(), phone,
                         request.network(), request.email(), publicBaseUrl + "/pay/" + reference);
                 }));
@@ -192,15 +186,12 @@ class PublicCheckouts {
     @PostMapping("/v1/checkouts/{reference}/pay/wallet")
     public CheckoutService.PaymentResult payWithWallet(@PathVariable String reference,
                                                        @RequestHeader("Idempotency-Key") String key,
-                                                       @RequestHeader(value = "X-Elepay-Channel", required = false) String channel,
-                                                       HttpServletRequest http) {
+                                                       @RequestHeader(value = "X-Elepay-Channel", required = false) String channel) {
         UUID customer = customers.currentCustomer();
         String payChannel = payChannel(channel);
-        String coarseIp = http.getRemoteAddr();
         return txRetry.execute(() -> idempotency.execute("checkout-wallet:" + customer, key, Map.of("reference", reference),
                 CheckoutService.PaymentResult.class, () -> {
                     checkouts.noteChannel(reference, payChannel);
-                    regulatory.rememberCheckout(checkouts.load(reference, false).id(), coarseIp);
                     return checkouts.payWithWallet(reference, customer);
                 }));
     }

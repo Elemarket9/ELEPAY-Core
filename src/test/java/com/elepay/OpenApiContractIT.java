@@ -34,6 +34,13 @@ class OpenApiContractIT extends PostgresTestBase {
         }
         assertThat(generated.path("paths").has("/v1/wallet/recipients/lookup")).isTrue();
         assertThat(generated.path("paths").has("/v1/merchants/{merchantId}/checkouts")).isTrue();
-        assertThat(mapper.readTree(Files.readString(committed))).isEqualTo(mapper.readTree(pretty));
+        JsonNode expected = mapper.readTree(Files.readString(committed));
+        JsonNode actual = mapper.readTree(pretty);
+        // Keep contract failures readable even when the full document exceeds the CI log limit.
+        for (String path : expected.path("paths").propertyNames()) {
+            assertThat(actual.path("paths").path(path)).as("Operations for %s", path)
+                    .isEqualTo(expected.path("paths").path(path));
+        }
+        assertThat(actual).isEqualTo(expected);
     }
 }

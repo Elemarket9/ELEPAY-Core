@@ -1,8 +1,6 @@
 package com.elepay.operations;
 
 import com.elepay.common.ApiException;
-import com.elepay.emtech.ConsumerComplaints;
-import com.elepay.emtech.DeviceEvents;
 import com.elepay.identity.Actor;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -17,12 +15,12 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Customer and operations complaints. Coordinates are not collected. */
 @RestController
-class EmtechComplaintApi {
+class ComplaintApi {
     private final ConsumerComplaints complaints;
     private final DeviceEvents events;
     private final JdbcClient db;
 
-    EmtechComplaintApi(ConsumerComplaints complaints, DeviceEvents events, JdbcClient db) {
+    ComplaintApi(ConsumerComplaints complaints, DeviceEvents events, JdbcClient db) {
         this.complaints = complaints;
         this.events = events;
         this.db = db;
@@ -64,7 +62,7 @@ class EmtechComplaintApi {
         return complaints.transition(id, request.status(), request.resolution(), actor.subject());
     }
 
-    @PostMapping("/v1/ops/emtech/device-events")
+    @PostMapping("/v1/ops/device-events")
     public DeviceEvents.Event deviceEvent(@RequestBody Map<String, String> body) {
         Actor.current().requireOps();
         return events.record(null, null, body.get("deviceId"), body.get("health"), body.get("status"),

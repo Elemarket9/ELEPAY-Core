@@ -12,7 +12,6 @@ import com.elepay.common.References;
 import com.elepay.ledger.Ledger;
 import com.elepay.ledger.Ledger.Leg;
 import com.elepay.merchant.MerchantAccess;
-import com.elepay.operations.EmtechCapture;
 import com.elepay.outbox.Outbox;
 import com.elepay.rails.RailEvents;
 import com.elepay.wallet.CustomerDirectory;
@@ -35,7 +34,6 @@ class CheckoutRefundService {
     private final Audit audit;
     private final OpsQueue ops;
     private final CustomerDirectory customers;
-    private final EmtechCapture regulatory;
     private final CheckoutStore store;
     private com.elepay.identity.KillSwitchService killSwitch;
 
@@ -52,14 +50,13 @@ class CheckoutRefundService {
     }
 
     CheckoutRefundService(JdbcClient db, Ledger ledger, Outbox outbox, Audit audit, OpsQueue ops,
-                          CustomerDirectory customers, EmtechCapture regulatory, CheckoutStore store) {
+                          CustomerDirectory customers, CheckoutStore store) {
         this.db = db;
         this.ledger = ledger;
         this.outbox = outbox;
         this.audit = audit;
         this.ops = ops;
         this.customers = customers;
-        this.regulatory = regulatory;
         this.store = store;
     }
 
@@ -150,7 +147,6 @@ class CheckoutRefundService {
         outbox.publish("refund", refundRef, toWallet ? "refund.completed" : "refund.pending", Map.of(
                 "refund", refundRef, "checkout", c.reference(), "line", line, "amount", amount),
                 CheckoutStore.setOf(a.merchantId(), c.collectorId()));
-        if (toWallet) regulatory.refund(id);
         return new Refund(id, refundRef, c.reference(), line, amount, t.fee(), t.platform(),
                 toWallet ? "wallet" : "rail", toWallet ? "completed" : "pending", posted.transactionId());
     }
@@ -212,7 +208,6 @@ class CheckoutRefundService {
         outbox.publish("refund", reference, "refund.completed", Map.of(
                 "refund", reference, "checkout", refund.checkout(), "line", refund.line(), "amount", amount),
                 CheckoutStore.setOf(refund.merchant(), refund.collector()));
-        regulatory.refund(event.purposeId());
     }
 
     @EventListener
@@ -233,9 +228,8 @@ class CheckoutRefundService {
                     "currentRailTx", currentRailTx.toString(), "status", status));
             return;
         }
-        int failed = db.sql("UPDATE refund SET status = 'failed' WHERE id = :id AND status = 'pending' AND rail_tx = :rtx")
+        db.sql("UPDATE refund SET status = 'failed' WHERE id = :id AND status = 'pending' AND rail_tx = :rtx")
                 .param("id", event.purposeId()).param("rtx", event.railTxId()).update();
-        if (failed == 1) regulatory.refund(event.purposeId());
         ops.raise("refund_delivery_failed", "high", "refund:" + event.purposeId(), Map.of(
                 "amount", event.amount(), "reason", String.valueOf(event.reason()),
                 "note", "Funds are held in refunds_in_flight; retry or credit the customer's wallet"));
@@ -279,7 +273,6 @@ class CheckoutRefundService {
                 "amount", amount,
                 "reason", String.valueOf(event.reason()),
                 "note", "Returned refund funds restored to refunds_in_flight; retry from Custodian or credit customer wallet"));
-        regulatory.refund(event.purposeId());
     }
 
     /**

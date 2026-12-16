@@ -6,7 +6,6 @@ import com.elepay.common.Idempotency;
 import com.elepay.common.References;
 import com.elepay.identity.Actor;
 import com.elepay.identity.KillSwitchService;
-import com.elepay.operations.EmtechCapture;
 import com.elepay.ledger.Ledger;
 import com.elepay.outbox.Outbox;
 import jakarta.validation.Valid;
@@ -20,7 +19,6 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -36,7 +34,6 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
     private final Audit audit;
     private final TransferLimits limits;
     private final Outbox outbox;
-    private final EmtechCapture regulatory;
     private final KillSwitchService killSwitch;
     private com.elepay.risk.RiskEngineService riskEngine;
 
@@ -55,7 +52,6 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
     }
 
     Wallets(JdbcClient db, Ledger ledger, Idempotency idempotency, Audit audit, TransferLimits limits, Outbox outbox,
-            EmtechCapture regulatory,
             @org.springframework.beans.factory.annotation.Autowired(required = false) KillSwitchService killSwitch,
             @org.springframework.beans.factory.annotation.Autowired(required = false)
             org.springframework.context.ApplicationEventPublisher events) {
@@ -66,7 +62,6 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
         this.audit = audit;
         this.limits = limits;
         this.outbox = outbox;
-        this.regulatory = regulatory;
         this.killSwitch = killSwitch;
     }
 
@@ -181,15 +176,13 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
     @Transactional
     public Receipt transfer(@RequestHeader("Idempotency-Key") String key,
                             @RequestHeader(value = "X-Elepay-Channel", required = false) String channel,
-                            HttpServletRequest http,
                             @Valid @RequestBody Transfer request) {
         UUID sender = customer(Actor.current());
         String scope = "wallet-transfer:" + sender;
         String payChannel = "MOBILE_USSD".equals(channel) ? "MOBILE_USSD" : "MOBILE_APP".equals(channel) ? "MOBILE_APP" : "WEB";
-        String coarseIp = "MOBILE_USSD".equals(payChannel) ? null : http.getRemoteAddr();
         return idempotency.execute(scope, key, request, Receipt.class,
                 () -> send(sender, scope, key, request.recipient(), request.amount(), request.confirmationId(),
-                        payChannel, coarseIp, request.currency(), true));
+                        payChannel, null, request.currency(), true));
     }
 
     /** Posts a wallet-to-wallet transfer; callers own idempotency and authorization. */
@@ -326,15 +319,8 @@ public class Wallets implements com.elepay.common.MoneyControlsReport {
                 "transactionId", transaction.toString()
         ), List.of());
         String payChannel = channel == null ? "WEB" : channel;
-        var origin = regulatory.customerOrigin(sender, payChannel, ephemeralIp);
-        db.sql("""
-                UPDATE wallet_operation
-                SET channel = :channel, origin_city = :city, origin_region = :region,
-                    origin_country = :country, origin_source = :source
-                WHERE id = :id""")
-                .param("channel", payChannel).param("city", origin.city()).param("region", origin.region())
-                .param("country", origin.country()).param("source", origin.source()).param("id", outgoing).update();
-        regulatory.walletTransfer(outgoing, null);
+        db.sql("UPDATE wallet_operation SET channel = :channel WHERE id = :id")
+                .param("channel", payChannel).param("id", outgoing).update();
 
         long senderBalance = ledger.balance(available(sender));
         return new Receipt(transaction, reference, amount, Ledger.GHS, senderBalance);

@@ -1,7 +1,7 @@
 package com.elepay.merchanttools.pos;
 
 import com.elepay.common.ApiException;
-import com.elepay.emtech.DeviceEvents;
+import com.elepay.operations.DeviceEvents;
 import com.elepay.common.Idempotency;
 import com.elepay.merchant.MerchantAccess;
 import com.elepay.merchanttools.MerchantToolAccess;
