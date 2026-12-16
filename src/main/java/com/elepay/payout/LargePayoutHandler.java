@@ -29,7 +29,7 @@ class LargePayoutHandler implements ApprovedActionHandler {
             UUID merchant = UUID.fromString(String.valueOf(payload.get("merchantId")));
             String reference = String.valueOf(payload.get("reference"));
             String key = String.valueOf(payload.get("idempotencyKey"));
-            payouts.executeRetry(merchant, reference, key, proposal.reviewedBy());
+            payouts.executeRetry(merchant, reference, key, proposal.reviewedBy(), true);
             return;
         }
         if ("payout-batch".equals(proposal.resourceType()) || payload.containsKey("request")) {

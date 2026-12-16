@@ -1,6 +1,7 @@
 package com.elepay.common;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -53,13 +54,20 @@ public class AuditCheckpoints {
     private final OpsQueue ops;
     private final boolean scheduled;
     private ScheduledJobLock jobLock;
+    private org.springframework.transaction.support.TransactionTemplate scheduledTransaction;
     private Set<String> pinnedKeys = Set.of();
     private boolean requirePinnedKeys;
+    private Duration maxUnsignedAge = Duration.ofHours(2);
     private CryptoSuites suites = CryptoSuites.defaults();
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setJobLock(ScheduledJobLock jobLock) {
         this.jobLock = jobLock;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setTransactionManager(org.springframework.transaction.PlatformTransactionManager transactionManager) {
+        this.scheduledTransaction = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
     }
 
     public AuditCheckpoints(JdbcClient db, IntegrityKeys keys, Audit audit,
@@ -85,6 +93,15 @@ public class AuditCheckpoints {
     @org.springframework.beans.factory.annotation.Autowired
     void configureTrust(@Value("${" + PINS_PROPERTY + ":}") String trustedKeys, Environment env, CryptoSuites suites) {
         configureTrust(parsePins(trustedKeys), RuntimeMode.isProduction(env), suites);
+        if (requirePinnedKeys) {
+            requireTrustedWriter();
+            long intervalMs = env.getProperty("elepay.integrity.checkpoint-ms", Long.class, 3600000L);
+            long maxAgeMs = env.getProperty("elepay.integrity.checkpoint-max-unsigned-ms", Long.class, 7200000L);
+            if (!scheduled || intervalMs <= 0 || maxAgeMs <= intervalMs || maxAgeMs > Duration.ofDays(1).toMillis()) {
+                throw new IllegalStateException("Production requires scheduled audit checkpoints with a bounded signing interval");
+            }
+            maxUnsignedAge = Duration.ofMillis(maxAgeMs);
+        }
     }
 
     void configureTrust(Set<String> pins, boolean requirePins, CryptoSuites suites) {
@@ -133,15 +150,6 @@ public class AuditCheckpoints {
     @EventListener(ApplicationReadyEvent.class)
     void registerKeys() {
         keys.register(db);
-        if (pinnedKeys.isEmpty()) {
-            if (requirePinnedKeys) {
-                log.error("{} is empty: audit checkpoint verification will fail until the checkpoint signing key "
-                        + "fingerprint is pinned (printed by IntegrityKeys.main)", PINS_PROPERTY);
-            }
-        } else if (!isPinned(keys.signingKeyId(), IntegrityKeys.fingerprint(keys.publicKeys()))) {
-            log.error("The current integrity signing key {} is not in {}: new checkpoints will not verify",
-                    keys.signingKeyId(), PINS_PROPERTY);
-        }
     }
 
     public static byte[] message(long lastEntryId, String lastEntryHash, long entries, OffsetDateTime createdAt) {
@@ -255,13 +263,15 @@ public class AuditCheckpoints {
     }
 
     @Scheduled(fixedDelayString = "${elepay.integrity.checkpoint-ms:3600000}",
-            initialDelayString = "${elepay.integrity.checkpoint-ms:3600000}")
+            initialDelayString = "${elepay.integrity.checkpoint-initial-delay-ms:${elepay.integrity.checkpoint-ms:3600000}}")
     void scheduledCheckpoint() {
         if (!scheduled) return;
         Runnable run = () -> {
             try {
-                create();
+                if (scheduledTransaction == null) create();
+                else scheduledTransaction.execute(status -> create());
             } catch (Exception e) {
+                log.error("Audit checkpoint creation failed", e);
                 if (ops != null) {
                     try {
                         ops.raise("audit_checkpoint_failed", "critical", "audit:checkpoint",
@@ -304,6 +314,42 @@ public class AuditCheckpoints {
         return out;
     }
 
+    /** Supplies one signed anchor to an independently operated write-once checkpoint collector. */
+    public Optional<Checkpoint> latest() {
+        return db.sql("""
+                SELECT id, last_entry_id, last_entry_hash, entries, created_at, key_id, algorithm,
+                       ed25519_signature, mldsa65_signature, signature_version, signature
+                FROM audit_checkpoint ORDER BY last_entry_id DESC LIMIT 1""")
+                .query((rs, i) -> new Checkpoint(rs.getObject(1, UUID.class), rs.getLong(2), rs.getString(3),
+                        rs.getLong(4), rs.getObject(5, OffsetDateTime.class), rs.getString(6), rs.getString(7),
+                        rs.getString(8), rs.getString(9), rs.getInt(10), rs.getString(11))).optional();
+    }
+
+    /** Bounded readiness check; the full chain is verified separately through the operations API. */
+    public boolean productionReady() {
+        if (!requirePinnedKeys) return true;
+        var latest = latest();
+        if (latest.isEmpty()) {
+            return !db.sql("SELECT EXISTS (SELECT 1 FROM audit_log)").query(Boolean.class).single();
+        }
+        var cp = latest.get();
+        var key = db.sql("SELECT key_id, algorithm, ed25519_public, mldsa65_public FROM integrity_key WHERE key_id = :key")
+                .param("key", cp.keyId()).query((rs, i) -> new IntegrityKeys.PublicKeys(rs.getString(1),
+                        rs.getString(2), rs.getString(3), rs.getString(4))).optional().orElse(null);
+        return trusted(key) && verifyCheckpoint(suites, key, cp)
+                && db.sql("SELECT EXISTS (SELECT 1 FROM audit_log WHERE id = :id AND entry_hash = :hash)")
+                        .param("id", cp.lastEntryId()).param("hash", cp.lastEntryHash()).query(Boolean.class).single()
+                && !hasOverdueUnsignedEntries(cp.lastEntryId());
+    }
+
+    private boolean hasOverdueUnsignedEntries(long lastEntry) {
+        return db.sql("""
+                SELECT created_at FROM audit_log WHERE id > :id ORDER BY id LIMIT 1""")
+                .param("id", lastEntry).query(OffsetDateTime.class).optional()
+                .map(first -> first.toInstant().isBefore(Instant.now().minus(maxUnsignedAge)))
+                .orElse(false);
+    }
+
     /**
      * Verifies the whole chain and every checkpoint's hybrid signature against the recorded public keys, trusting
      * only pinned keys (see the class comment). Not wrapped in one transaction: a detected tampering must produce a
@@ -334,6 +380,10 @@ public class AuditCheckpoints {
                     + "pinned (" + PINS_PROPERTY + "); keys stored in the database are not trusted on their own",
                     untrusted);
         }
+        if (requirePinnedKeys && all.isEmpty() && chain.entriesVerified() > 0) {
+            return new Report(false, chain.entriesVerified(), chain.latestHash(),
+                    "No signed audit checkpoint exists", List.of());
+        }
         List<CheckpointCheck> checks = new ArrayList<>();
         boolean ok = true;
         for (Checkpoint cp : all) {
@@ -347,6 +397,10 @@ public class AuditCheckpoints {
             boolean matches = cp.lastEntryHash().equals(stored) && count == cp.entries();
             checks.add(new CheckpointCheck(cp.id(), cp.lastEntryId(), cp.signatureVersion(), trusted, sig, matches));
             ok &= sig && matches;
+        }
+        if (ok && requirePinnedKeys && !all.isEmpty() && hasOverdueUnsignedEntries(all.getLast().lastEntryId())) {
+            return new Report(false, chain.entriesVerified(), chain.latestHash(),
+                    "Audit entries remain unsigned beyond the allowed checkpoint interval", checks);
         }
         return new Report(ok, chain.entriesVerified(), chain.latestHash(), ok ? null : "A checkpoint does not verify",
                 checks);

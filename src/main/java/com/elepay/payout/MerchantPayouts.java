@@ -338,6 +338,11 @@ public class MerchantPayouts {
     }
 
     public Payouts.Batch executeRetry(UUID merchantId, String reference, String key, String actor) {
+        return executeRetry(merchantId, reference, key, actor, false);
+    }
+
+    Payouts.Batch executeRetry(UUID merchantId, String reference, String key, String actor,
+                              boolean makerCheckerApproved) {
         record RetryRow(String clientRef, String type, String network, String accountNumber, String accountName) {}
         var row = db.sql("""
                 SELECT client_reference, destination->>'type', destination->>'network',
@@ -354,7 +359,7 @@ public class MerchantPayouts {
         }
         Payouts.Batch batch = tx.execute(s -> idempotency.execute("payout-retry:" + merchantId, key,
                 java.util.Map.of("reference", reference), Payouts.Batch.class,
-                () -> payouts.retry("merchant", merchantId, reference, actor)));
+                () -> payouts.retry("merchant", merchantId, reference, actor, makerCheckerApproved)));
         submitAfterCommit(batch.id());
         return payouts.batch(batch.id());
     }
