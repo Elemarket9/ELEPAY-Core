@@ -1,8 +1,12 @@
 # syntax=docker/dockerfile:1
 # Multi-stage build: web assets, then the Spring Boot service with the assets embedded, then a JRE-only runtime.
 
+# Where the Docker official images are pulled from. CI passes public.ecr.aws/docker/library, Docker's own copy on
+# AWS, because anonymous Docker Hub pulls are rate limited there. Digests are the same in both registries.
+ARG BASE_REGISTRY=docker.io/library
+
 # Base images are pinned by digest so a rebuilt tag cannot change what ships. Update tag and digest together.
-FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS web
+FROM ${BASE_REGISTRY}/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -12,7 +16,7 @@ ARG VITE_OIDC_CLIENT_ID=""
 ENV VITE_OIDC_ISSUER=$VITE_OIDC_ISSUER VITE_OIDC_CLIENT_ID=$VITE_OIDC_CLIENT_ID
 RUN npm run build
 
-FROM maven:3.9-eclipse-temurin-25 AS maven-base
+FROM ${BASE_REGISTRY}/maven:3.9-eclipse-temurin-25 AS maven-base
 RUN mkdir -p /empty-maven-repo
 
 # CI can supply its existing dependency cache as a named context. Ordinary builds start empty.
@@ -31,7 +35,7 @@ RUN --mount=type=bind,from=maven-repo-seed,target=/maven-repo-seed,ro \
        mvn -B -q -U -DskipTests clean package && exit 0; sleep "$delay"; \
      done; exit 1) && cp target/elepay-core-*.jar /app.jar
 
-FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
+FROM ${BASE_REGISTRY}/eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 # curl is used only by the container HEALTHCHECK below.
 RUN for i in 1 2 3 4 5; do \
       apt-get update && apt-get install -y --no-install-recommends curl && break; \
