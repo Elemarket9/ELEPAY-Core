@@ -46,3 +46,15 @@ Staff who sign in through the company identity provider (OIDC) manage MFA there 
 | DELETE | `/v1/auth/security-keys/{id}` | owner, from a key-verified session |
 | POST | `/v1/auth/security-keys/recovery-codes` | owner, from a key-verified session |
 | POST | `/v1/auth/admin/accounts/{id}/security-keys/reset` | another `ops_admin` |
+
+## Integrity signing keys (audit checkpoints)
+
+Not to be confused with staff security keys: audit checkpoints are signed by the application with a hybrid ML-DSA-65 + Ed25519 key. See [post-quantum.md](post-quantum.md) for details.
+
+| Variable | Meaning |
+| --- | --- |
+| `ELEPAY_INTEGRITY_ED25519_KEY`, `ELEPAY_INTEGRITY_MLDSA65_KEY` | Private signing keys, base64 PKCS#8. Must be exactly Ed25519 and ML-DSA-65; other parameter sets are refused at startup. |
+| `ELEPAY_INTEGRITY_TRUSTED_CHECKPOINT_KEYS` | Pinned public-key fingerprints (64 hex, comma-separated). **Required in production**: checkpoint verification does not trust keys stored in the database on their own (audit finding M4). |
+| `ELEPAY_CRYPTO_DENIED_SUITES` | Retired algorithm suites that may no longer be used, not even to verify. |
+
+`IntegrityKeys.main` prints a new key pair and its fingerprint. On rotation, pin the new fingerprint next to the old one.
