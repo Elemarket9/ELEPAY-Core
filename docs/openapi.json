@@ -4838,6 +4838,10 @@
             "format" : "uuid",
             "type" : "string"
           },
+          "tableTaxBps" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
           "updatedAt" : {
             "format" : "date-time",
             "type" : "string"
@@ -9506,6 +9510,15 @@
         "required" : [ "destinationCurrency", "sourceCurrency" ],
         "type" : "object"
       },
+      "TableTaxRequest" : {
+        "properties" : {
+          "taxBps" : {
+            "format" : "int32",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "TapPoint" : {
         "properties" : {
           "active" : {
@@ -10767,6 +10780,34 @@
           "terminalId" : {
             "format" : "uuid",
             "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "WaiterColleagueOrder" : {
+        "properties" : {
+          "kitchenStatus" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "orderNumber" : {
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "tableNumber" : {
+            "type" : "string"
+          },
+          "takenBy" : {
+            "type" : "string"
+          },
+          "totalPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
           }
         },
         "type" : "object"
@@ -21676,6 +21717,43 @@
         "tags" : [ "pos-controller" ]
       }
     },
+    "/v1/pos/settings/{merchantId}/table-tax" : {
+      "put" : {
+        "operationId" : "updateTableTax",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TableTaxRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/MerchantPosSettings"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-controller" ]
+      }
+    },
     "/v1/pos/shifts/active/{terminalId}" : {
       "get" : {
         "operationId" : "getActiveShift",
@@ -23946,6 +24024,36 @@
         "tags" : [ "waiter-controller" ]
       }
     },
+    "/v1/restaurant/waiter/{merchant}/colleague-orders" : {
+      "get" : {
+        "operationId" : "waiterColleagueOrders",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchant",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/WaiterColleagueOrder"
+                  },
+                  "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-controller" ]
+      }
+    },
     "/v1/restaurant/waiter/{merchant}/menu" : {
       "get" : {
         "operationId" : "waiterMenu",
@@ -24225,6 +24333,34 @@
           "name" : "Idempotency-Key",
           "required" : true,
           "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "waiter-controller" ]
+      }
+    },
+    "/v1/restaurant/waiter/{merchant}/orders/{order}/take-over" : {
+      "post" : {
+        "operationId" : "waiterTakeOver",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchant",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "order",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
             "type" : "string"
           }
         } ],
