@@ -139,6 +139,11 @@ class TenWayClearingReconciliationBenchmarkTest extends PostgresTestBase {
                     ps.setArray(7, conn.createArrayOf("text", refArr));
                     ps.executeUpdate();
                 }
+                // 50,000 rows just arrived in one transaction. Without fresh statistics PostgreSQL may still plan for an
+                // almost empty table, which made this test take minutes on some runs.
+                try (var st = conn.createStatement()) {
+                    st.execute("ANALYZE journal_transaction, journal_entry, direct_carrier_session, recon_statement_line");
+                }
                 conn.commit();
             } catch (Exception e) {
                 conn.rollback();

@@ -69,4 +69,30 @@ class BoostedTreesTest {
         assertThat(BoostedTrees.averagePrecision(new double[] {4, 3, 2, 1}, y)).isEqualTo((1 + 2 / 3.0) / 2);
         assertThat(BoostedTrees.averagePrecision(new double[] {1, 1, 1, 1}, y)).isEqualTo(0.5);
     }
+
+    /** One payment in twenty is fraud and all of it ranks highest: the line must sit under the frauds, not inside them. */
+    @Test
+    void alertsReachDownToTheFraudWhenFraudIsCommon() {
+        double[] scores = new double[1_000];
+        boolean[] fraud = new boolean[1_000];
+        for (int i = 0; i < 1_000; i++) {
+            fraud[i] = i < 50;
+            scores[i] = fraud[i] ? 0.90 + i * 0.001 : 0.01;
+        }
+        assertThat(FraudModel.alertLine(scores, fraud)).isEqualTo(0.90);
+        // Rare fraud still gives the team about one payment in a hundred to look at, and never more than one in twenty.
+        assertThat(alertsWithFraud(2)).isEqualTo(10);
+        assertThat(alertsWithFraud(400)).isEqualTo(50);
+    }
+
+    private static long alertsWithFraud(int frauds) {
+        double[] scores = new double[1_000];
+        boolean[] fraud = new boolean[1_000];
+        for (int i = 0; i < 1_000; i++) {
+            scores[i] = 1 - i / 1_000.0;
+            fraud[i] = i < frauds;
+        }
+        double line = FraudModel.alertLine(scores, fraud);
+        return java.util.Arrays.stream(scores).filter(s -> s >= line).count();
+    }
 }

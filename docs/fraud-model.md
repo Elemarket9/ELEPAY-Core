@@ -10,7 +10,7 @@ It starts with nothing learned. There is no built-in model and no made-up data.
 2. **Train.** From 100 fraud and 2,000 genuine payments, **Train a new model** becomes available. It learns from the oldest 60%, decides when to stop on the next 20%, and is tested on the newest 20%, which it has never seen.
 3. **Pass or fail.** It passes only if it ranks fraud clearly better than guessing (AUC 0.75 or more), better than looking at the amount alone, better than the model in use, and at least one of its alerts is real fraud. The result is shown in words and kept.
 4. **Switch on.** Risk asks, an administrator approves. An earlier model can be brought back the same way. Switching off is immediate and needs no approval.
-5. **Alerts.** Every minute it scores new payments and raises an alert for about one in a hundred, with the three things that counted most.
+5. **Alerts.** Every minute it scores new payments and raises an alert for about one in a hundred (more if fraud is more common than that, up to five), with the three things that counted most.
 
 ## What it looks at
 
