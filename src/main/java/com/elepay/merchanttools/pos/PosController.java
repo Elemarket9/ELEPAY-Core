@@ -498,7 +498,7 @@ public class PosController {
         }
         if (!req.tenderType().isDirectPosTender())
             throw ApiException.unprocessable("digital_payment_use_tenders",
-                    "Use POST /v1/pos/orders/{orderId}/tenders (MoMo/GhQR/Card) or /nfc-tap for ELEPAY digital payments");
+                    "Use POST /v1/pos/orders/{orderId}/tenders (mobile money/GhQR/Card) or /nfc-tap for ELEPAY digital payments");
         tenderPolicy.require(req.tenderType());
         // Live cash at a till must land in an open drawer, or the shift close cannot detect missing cash.
         // (Offline replays are reconciled through /v1/pos/sync and are not subject to this check.)

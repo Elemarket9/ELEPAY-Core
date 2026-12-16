@@ -144,7 +144,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
             </View>
             <View>
               <Text style={styles.title}>ELEPAY Restaurant POS</Text>
-              <Text style={styles.subtitle}>Tables, Kitchen Routing, Cash, MoMo &amp; GhQR</Text>
+              <Text style={styles.subtitle}>Tables, Kitchen Routing, Cash, mobile money &amp; GhQR</Text>
             </View>
           </View>
 

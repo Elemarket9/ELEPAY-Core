@@ -11,9 +11,9 @@ import org.springframework.stereotype.Component;
  *
  * <ul>
  *   <li>Cash is always allowed.</li>
- *   <li>{@link KillSwitchService#POS_RECORDED_TENDERS}: payments the restaurant receives directly (own MoMo number,
+ *   <li>{@link KillSwitchService#POS_RECORDED_TENDERS}: payments the restaurant receives directly (own mobile money number,
  *       own card machine or POS, bank transfer) that are only recorded at the till.</li>
- *   <li>{@link KillSwitchService#POS_ELEPAY_TENDERS}: payments ELEPAY processes (MoMo push, GhQR, card, tap-to-pay,
+ *   <li>{@link KillSwitchService#POS_ELEPAY_TENDERS}: payments ELEPAY processes (mobile money prompts, GhQR, card, tap-to-pay,
  *       wallet). These need a payments licence.</li>
  * </ul>
  * Switches stop new payments only; a payment already in flight can still be confirmed or cancelled.

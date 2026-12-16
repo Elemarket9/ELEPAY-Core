@@ -469,9 +469,7 @@ public class ProductionSafetyCheck {
                 "elepay.integrity.mac-key",
                 "elepay.integrity.ed25519-private-key",
                 "elepay.integrity.mldsa65-private-key",
-                "elepay.ussd.generic.secret",
-                "elepay.notifications.fcm.private-key",
-                "elepay.notifications.fcm.service-account-json"
+                "elepay.ussd.generic.secret"
         )) {
             String val = env.getProperty(secretProp, "");
             if (KmsSecretProvider.isDiskFileSecret(val)) {
@@ -481,26 +479,56 @@ public class ProductionSafetyCheck {
         return p;
     }
 
-    /** Every address the platform sends money or customer messages to. */
-    static final List<String> PARTNER_URLS = List.of(
-            "elepay.rails.mtn.base-url", "elepay.rails.telecel.base-url", "elepay.rails.airteltigo.base-url",
-            "elepay.rails.ghipss.base-url", "elepay.rails.card.acquirer-url", "elepay.custodian.h2h.base-url",
+    /** Settings that hold an address the platform sends money or customer messages to, beyond the networks. */
+    static final List<String> PARTNER_URLS = List.of("elepay.custodian.h2h.base-url",
             "elepay.notifications.sms.api-url", "elepay.notifications.email.api-url");
+
+    /**
+     * Settings of every payment network ({@code elepay.rails.<name>.*}), found by shape and not by name, so a network
+     * connected later is checked too. Environment variables ({@code ELEPAY_RAILS_<NAME>_BASE_URL}) count as well.
+     */
+    static List<String> railSettings(Environment env, String... endings) {
+        java.util.Map<String, String> found = new java.util.TreeMap<>();
+        if (env instanceof org.springframework.core.env.ConfigurableEnvironment configurable) {
+            for (var source : configurable.getPropertySources()) {
+                if (!(source instanceof org.springframework.core.env.EnumerablePropertySource<?> named)) continue;
+                for (String name : named.getPropertyNames()) {
+                    String plain = name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+                    // A callback or return address is ELEPAY's own, not somewhere money is sent.
+                    if (!plain.startsWith("elepayrails") || plain.contains("callback") || plain.contains("return")) continue;
+                    for (String ending : endings) {
+                        if (plain.endsWith(ending)) found.putIfAbsent(plain, name);
+                    }
+                }
+            }
+        }
+        return List.copyOf(found.values());
+    }
+
+    private static List<String> partnerUrlSettings(Environment env) {
+        List<String> settings = new ArrayList<>(PARTNER_URLS);
+        settings.addAll(railSettings(env, "url", "endpoint"));
+        return settings;
+    }
+
     /**
      * A partner's test system approves payments without moving money, so a production deployment pointed at one
      * would credit customers and merchants with money that does not exist.
      */
     static List<String> testEndpointProblems(Environment env) {
         List<String> p = new ArrayList<>();
-        if (env.getProperty("elepay.rails.mtn.sandbox-enabled", Boolean.class, false)
-                || "sandbox".equalsIgnoreCase(env.getProperty("elepay.rails.mtn.target-environment", "").trim())) {
-            p.add("MTN must use its live environment: sandbox-enabled must be false and target-environment not sandbox");
+        for (String property : railSettings(env, "sandboxenabled", "targetenvironment")) {
+            if (property.startsWith("elepay.rails.sandbox.")) continue; // Checked on its own above.
+            String value = env.getProperty(property, "").trim();
+            if ("true".equalsIgnoreCase(value) || "sandbox".equalsIgnoreCase(value)) {
+                p.add(property + " must select the network's live environment (current value: " + value + ")");
+            }
         }
         String cardMode = env.getProperty("elepay.rails.card.mode", "live").trim();
         if (!cardMode.isEmpty() && !"live".equalsIgnoreCase(cardMode)) {
             p.add("elepay.rails.card.mode must be live (current value: " + cardMode + ")");
         }
-        for (String property : PARTNER_URLS) {
+        for (String property : partnerUrlSettings(env)) {
             String url = env.getProperty(property, "").trim();
             if (!url.isEmpty() && com.elepay.common.PartnerUrls.isTestHost(url)) {
                 p.add(property + " points at a partner's test system: " + url);
@@ -525,13 +553,8 @@ public class ProductionSafetyCheck {
         for (String host : env.getProperty("elepay.outbound.partner-egress.allowed-hosts", "").split(",")) {
             if (!host.isBlank()) allowed.add(host.trim().toLowerCase(java.util.Locale.ROOT));
         }
-        List<String> urls = new ArrayList<>(PARTNER_URLS);
-        if (env.getProperty("elepay.notifications.fcm.enabled", Boolean.class, false)) {
-            urls.add("elepay.notifications.fcm.base-url");
-            urls.add("elepay.notifications.fcm.token-uri");
-        }
         List<String> p = new ArrayList<>();
-        for (String property : urls) {
+        for (String property : partnerUrlSettings(env)) {
             String url = env.getProperty(property, "").trim();
             if (url.isEmpty()) continue; // An enabled connection refuses to start without its address.
             String host = com.elepay.common.PartnerUrls.host(url);

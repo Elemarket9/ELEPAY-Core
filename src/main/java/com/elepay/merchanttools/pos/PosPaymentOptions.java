@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
  * Which tenders a merchant's POS, waiter and merchant apps may offer right now.
  *
  * <p>Non-custodial merchants get cash and their own external payment rails only (each external tender needs
- * the processor's reference). Custodial merchants additionally get ELEPAY MoMo, card, GhQR and wallet.
+ * the processor's reference). Custodial merchants additionally get ELEPAY mobile money, card, GhQR and wallet.
  * The server enforces the same rule in {@link PosOrderService}; this endpoint lets the apps hide what would
  * be refused anyway.
  */

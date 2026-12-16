@@ -12,7 +12,7 @@ describe("till payment buttons follow admin switches", () => {
     expect(allowedTenderModes(ALL, null)).toEqual(["CASH"]);
   });
 
-  it("recorded payments switched on adds own MoMo, card machine, POS and bank", () => {
+  it("recorded payments switched on adds own mobile money, card machine, POS and bank", () => {
     const available = { tenders: ["CASH", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS"], elepayPayments: false, recordedPayments: true };
     expect(allowedTenderModes(ALL, available)).toEqual(["CASH", "EXTERNAL_MOMO", "EXTERNAL_POS", "EXTERNAL_CARD", "BANK_TRANSFER"]);
   });

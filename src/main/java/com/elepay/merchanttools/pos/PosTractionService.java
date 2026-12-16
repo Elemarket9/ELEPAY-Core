@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  * the whole platform.
  *
  * <p>In a non-custodial deployment every figure is <em>recorded</em> GMV: cash and the restaurant's own
- * MoMo, card and bank payments settle directly to the restaurant and ELEPAY never holds them. The report
+ * Mobile money, card and bank payments settle directly to the restaurant and ELEPAY never holds them. The report
  * separates how much of it is evidenced (an external processor reference on every non-cash sale, and
  * days the restaurant has reconciled against its own statements) so it can be presented honestly to
  * investors and the Bank of Ghana.
@@ -33,7 +33,7 @@ public class PosTractionService {
     public static final ZoneId ACCRA = PosDailyReportService.ACCRA;
     static final int MAX_DAYS = 731;
     static final String DISCLOSURE = "Recorded GMV is the value of sales recorded through ELEPAY POS. Cash and the "
-            + "restaurant's own MoMo, card machine and bank payments settle directly to the restaurant; ELEPAY does "
+            + "restaurant's own mobile money, card machine and bank payments settle directly to the restaurant; ELEPAY does "
             + "not collect, hold or settle these funds. Evidenced shares count non-cash sales carrying the external "
             + "processor's reference and days the restaurant reconciled against its own statements.";
 

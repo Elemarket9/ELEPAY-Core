@@ -65,9 +65,27 @@ class Stage1ProdLockdownIT extends PostgresTestBase {
         assertThat(prodBoot.isModuleEnabled("fx-trading")).isFalse();
 
         assertThat(prodBoot.isModuleEnabled(KillSwitchService.CARD_PAYMENTS)).isTrue();
-        assertThat(prodBoot.isModuleEnabled(KillSwitchService.MTN_COLLECTIONS)).isTrue();
-        assertThat(prodBoot.isModuleEnabled(KillSwitchService.MTN_PAYOUTS)).isTrue();
+        assertThat(prodBoot.isModuleEnabled(KillSwitchService.MOBILE_MONEY_COLLECTIONS)).isTrue();
+        assertThat(prodBoot.isModuleEnabled(KillSwitchService.MOBILE_MONEY_PAYOUTS)).isTrue();
         assertThat(prodBoot.isModuleEnabled(KillSwitchService.CHECKOUT)).isTrue();
+    }
+
+    @Test
+    @DisplayName("Switching mobile money off stops every network, keeps refunds open and leaves payouts alone")
+    void mobileMoneySwitchStopsEveryNetwork() {
+        var networks = java.util.List.of("mtn", "telecel", "a-network-connected-next-year");
+        killSwitchService.setModuleEnabled(KillSwitchService.MOBILE_MONEY_COLLECTIONS, false, "incident", "ops-admin-1");
+        try {
+            for (String network : networks) {
+                assertThat(killSwitchService.isRailAllowed("charge", network)).as(network).isFalse();
+                assertThat(killSwitchService.isRailAllowed("payout", network)).as(network).isTrue();
+                assertThat(killSwitchService.isRailAllowed("refund", network)).as(network).isTrue();
+            }
+            assertThat(killSwitchService.isRailAllowed("charge", "ghqr")).isTrue();
+        } finally {
+            killSwitchService.setModuleEnabled(KillSwitchService.MOBILE_MONEY_COLLECTIONS, true, "resolved", "ops-admin-1");
+        }
+        for (String network : networks) assertThat(killSwitchService.isRailAllowed("charge", network)).as(network).isTrue();
     }
 
     @Test

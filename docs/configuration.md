@@ -51,7 +51,6 @@ The code holds each default; nothing is stored until someone changes it. Amounts
 | Risk (merchants, account takeover, SIM swap, mule accounts, transaction rules, velocity) | Refund and dispute rates and tier scores, volume surge, takeover scores, SIM-swap windows and amounts, drain and funnel thresholds, rule points, velocity scores and per-window limits |
 | Credit, Lending | Underwriting minimums, advance size and factor rate, earned-wage access; scorecard bands, approval shares, grace and default days |
 | FX | Hedging targets, rate outlier tolerance, quote age and rate validity |
-| Bills: ECG prepaid | Tariffs per kWh, levies, smallest recharge |
 | Loyalty, POS and kitchen | Earn and redeem rates, tiers; cash-up tolerance and back-dating, receipt footers |
 
 Values tied to each other are checked together when proposed: critical levels must stay above high ones, Gold above Silver, the grace period below the default point, and so on.
@@ -66,7 +65,9 @@ Production deployment: build with `docker build --build-arg VITE_OIDC_ISSUER=…
 
 ## Provider setup
 
-The mobile money network list starts empty. Each enabled code must identify a registered payment adapter that supports the requested operation. Checkout and POS query availability before showing networks. The test profile supplies isolated fixtures.
+ELEPAY does not depend on, prefer or ship any mobile money network or payment company. The mobile money network list starts empty. Each enabled code must identify a registered payment adapter that supports the requested operation. Checkout and POS query availability before showing networks. The test profile supplies isolated fixtures.
+
+The two mobile money switches in the Ops console (payments in, payouts) apply to every connected network, whatever it is called. The startup check reads every `elepay.rails.<name>.*` address and test-mode setting the same way, so a new network needs no change to either.
 
 Verification supports SMS and email webhooks. Logging is restricted to non-production profiles. For push notifications, supply one Spring bean implementing `PushService.Transport`. Without a transport, no message is marked as delivered.
 

@@ -17,14 +17,14 @@ function memory() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("tap to pay", () => {
-  it("starts visitors on MoMo and signed-in customers on their wallet", () => {
+  it("starts visitors on mobile money and signed-in customers on their wallet", () => {
     expect(tapMethod(all, false)).toBe("momo");
     expect(tapMethod(all, true)).toBe("wallet");
     expect(tapMethod([{ method: "momo" }], true)).toBe("momo");
     expect(tapMethod([{ method: "wallet" }, { method: "card" }], false)).toBe("card");
   });
 
-  it("keeps the MoMo number only when asked and forgets it on request", () => {
+  it("keeps the mobile money number only when asked and forgets it on request", () => {
     const s = memory();
     expect(readPayer(s)).toBeNull();
     savePayer({ phone: "024 123 4567", network: "mtn" }, s);

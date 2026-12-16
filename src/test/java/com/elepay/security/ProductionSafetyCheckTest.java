@@ -28,7 +28,7 @@ class ProductionSafetyCheckTest {
                 .withProperty("elepay.public-base-url", "https://pay.platform.example")
                 .withProperty("elepay.security.trusted-proxies", "10.0.0.0/8")
                 .withProperty("server.tomcat.remoteip.internal-proxies", "10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}")
-                .withProperty("elepay.outbound.partner-egress.allowed-hosts", "api.ghipss.com,proxy.momoapi.mtn.com");
+                .withProperty("elepay.outbound.partner-egress.allowed-hosts", "api.partner.example");
     }
 
     @Test
@@ -74,6 +74,25 @@ class ProductionSafetyCheckTest {
         assertThat(ProductionSafetyCheck.problems(env)).hasSize(1);
         env.withProperty("elepay.rails.mtn.base-url", "http://momo.partner.example");
         assertThat(ProductionSafetyCheck.problems(env)).hasSize(1).allMatch(p -> p.contains("https"));
+    }
+
+    /** A network nobody has heard of yet gets the same checks, also when it is configured by environment variable. */
+    @Test
+    void everyNetworkIsCheckedWhateverItsName() {
+        for (String prefix : new String[] {"elepay.rails.new-network.", "ELEPAY_RAILS_NEWNETWORK_"}) {
+            boolean variable = prefix.startsWith("ELEPAY");
+            String url = prefix + (variable ? "BASE_URL" : "base-url");
+            assertThat(ProductionSafetyCheck.problems(safe().withProperty(url, "https://pay.network.example")))
+                    .hasSize(1).allMatch(p -> p.contains("pay.network.example"));
+            assertThat(ProductionSafetyCheck.problems(safe().withProperty(url, "https://pay.network.example")
+                    .withProperty("elepay.outbound.partner-egress.allowed-hosts", "pay.network.example"))).isEmpty();
+            assertThat(ProductionSafetyCheck.problems(safe()
+                    .withProperty(prefix + (variable ? "TARGET_ENVIRONMENT" : "target-environment"), "sandbox")))
+                    .hasSize(1).allMatch(p -> p.contains("live environment"));
+            assertThat(ProductionSafetyCheck.problems(safe()
+                    .withProperty(prefix + (variable ? "CALLBACK_URL" : "callback-url"), "https://pay.platform.example/cb")))
+                    .as("our own address").isEmpty();
+        }
     }
 
     @Test

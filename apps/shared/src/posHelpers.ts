@@ -172,7 +172,7 @@ export interface PaymentOptionsResponse {
 }
 
 /**
- * ELEPAY-collected tenders (ELEPAY MoMo, GhQR, card) are offered only when the server confirms the merchant
+ * ELEPAY-collected tenders (ELEPAY mobile money, GhQR, card) are offered only when the server confirms the merchant
  * is custodial (licensed). Fails closed: no answer yet, an error, or a non-custodial merchant hide them.
  */
 export function allowsElepayTenders(options: PaymentOptionsResponse | null | undefined): boolean {

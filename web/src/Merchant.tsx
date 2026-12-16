@@ -1929,7 +1929,7 @@ function Collect({ merchant }: { merchant: MerchantView }) {
     <div className="grid-2">
       <section className="panel">
         <h3>Request a Payment</h3>
-        <p className="small muted">Generate a hosted ELEPAY checkout link for MoMo, Card, GhQR, or Wallet payment.</p>
+        <p className="small muted">Generate a hosted ELEPAY checkout link for mobile money, Card, GhQR, or Wallet payment.</p>
         <label>Amount ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="25.00" /></label>
         <button disabled={busy} onClick={() => void create()}>{busy ? "Creating…" : "Create Payment Link"}</button>
         {link && (

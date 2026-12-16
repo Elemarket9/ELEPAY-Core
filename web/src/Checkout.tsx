@@ -203,7 +203,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
         await api(`/v1/checkouts/${reference}/pay/wallet`, { method: "POST", idempotencyKey: key });
       } else {
         const msisdn = normalizeGhanaPhone(phone);
-        if (method === "momo" && !msisdn) throw new ApiError(400, "invalid_phone", "Enter your MoMo number, e.g. 024 123 4567");
+        if (method === "momo" && !msisdn) throw new ApiError(400, "invalid_phone", "Enter your mobile money number, e.g. 024 123 4567");
         if (tapped && method === "momo") savePayer(remember ? { phone, network } : null);
         const result = await api<PaymentStatus>(`/v1/public/checkouts/${reference}/pay`, {
           method: "POST", anonymous: true, idempotencyKey: key,
@@ -353,9 +353,9 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                   <div className="notice warn" style={{ textAlign: "left", margin: "0.75rem 0" }}>
                     <strong>Approve on your phone:</strong>
                     <span className="small">
-                      1. Enter your MoMo PIN on the prompt sent to your phone.
+                      1. Enter your mobile money PIN on the prompt sent to your phone.
                       <br />
-                      2. No prompt? Dial <strong className="mono">*170#</strong> → <strong>6 (My Wallet)</strong> → <strong>3 (My Approvals)</strong> to approve.
+                      2. No prompt? Open your mobile money menu or app and look for pending approvals.
                     </span>
                   </div>
                 )}
@@ -363,7 +363,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                   <div className="qr-frame" style={{ margin: "0.75rem auto" }}>
                     <img src={railQrImage} alt="GhQR payment code" width={210} height={210} />
                     <p className="small muted" style={{ margin: "0.35rem 0 0" }}>
-                      Scan with any GhQR banking or MoMo app to approve.
+                      Scan with any GhQR banking or mobile money app to approve.
                     </p>
                   </div>
                 )}
@@ -465,7 +465,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                           </div>
                         </label>
                         <label>
-                          MoMo phone number
+                          Mobile money number
                           <input
                             inputMode="tel"
                             autoComplete="tel"

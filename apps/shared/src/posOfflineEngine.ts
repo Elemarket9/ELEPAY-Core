@@ -124,7 +124,7 @@ export function posCacheBootstrap(
 
 /**
  * Only CASH tenders are allowed while the POS terminal is offline.
- * MoMo, Card, GhQR, and Bank Transfer require live server verification and are blocked offline.
+ * Mobile money, Card, GhQR, and Bank Transfer require live server verification and are blocked offline.
  */
 export function isTenderAllowedOffline(mode: string): boolean {
   return mode.trim().toUpperCase() === "CASH";

@@ -64,7 +64,7 @@ public class PayrollController {
         if (req.baseSalaryPesewas() <= 0) throw ApiException.badRequest("salary_invalid", "Base salary must be positive");
         boolean momo = req.momoNumber() != null && !req.momoNumber().isBlank();
         boolean bank = req.bankAccountNumber() != null && !req.bankAccountNumber().isBlank();
-        if (!momo && !bank) throw ApiException.badRequest("pay_destination_required", "Add a MoMo number or bank account to pay this employee");
+        if (!momo && !bank) throw ApiException.badRequest("pay_destination_required", "Add a mobile money number or bank account to pay this employee");
         if (momo && (req.momoNetwork() == null || !configuredNetworks.contains(req.momoNetwork().toLowerCase(Locale.ROOT))))
             throw ApiException.badRequest("momo_network_invalid", "Choose a configured payout network");
         String code = "EMP-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();

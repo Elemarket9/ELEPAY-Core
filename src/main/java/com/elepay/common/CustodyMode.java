@@ -6,7 +6,7 @@ import java.util.Locale;
  * Whether ELEPAY may collect, hold or move customer funds.
  *
  * <ul>
- *   <li>{@link #NON_CUSTODIAL}: ELEPAY is software only. Restaurants take cash or use their own MoMo
+ *   <li>{@link #NON_CUSTODIAL}: ELEPAY is software only. Restaurants take cash or use their own mobile money
  *       merchant number, card machine or bank account, and ELEPAY records the sale with its reference.
  *       No ELEPAY rail, checkout, wallet, ledger balance or payout is used. This is the launch mode
  *       until ELEPAY holds a Bank of Ghana PSP (Enhanced) licence.</li>

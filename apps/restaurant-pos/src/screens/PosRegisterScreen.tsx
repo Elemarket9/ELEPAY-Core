@@ -60,11 +60,11 @@ type ServerOrderItem = PosOrderItem & OrderItemKdsMeta;
 
 const ALL_TENDERS: { type: TenderType; label: string }[] = [
   { type: "CASH", label: "Cash" },
-  { type: "EXTERNAL_MOMO", label: "Own MoMo" },
+  { type: "EXTERNAL_MOMO", label: "Own mobile money" },
   { type: "EXTERNAL_POS", label: "Ext POS" },
   { type: "EXTERNAL_CARD", label: "Ext Card" },
   { type: "BANK_TRANSFER", label: "Bank" },
-  { type: "MOMO", label: "ELEPAY MoMo" },
+  { type: "MOMO", label: "ELEPAY mobile money" },
   { type: "CARD", label: "ELEPAY Card" },
   { type: "GHQR", label: "ELEPAY GhQR" },
 ];
@@ -1439,7 +1439,7 @@ export function PosRegisterScreen({
         </View>
       </Modal>
 
-      {/* Phase 8: Offline Cash-Only Checkout Modal (MoMo / Card / GhQR / Bank blocked offline) */}
+      {/* Phase 8: Offline Cash-Only Checkout Modal (mobile money / Card / GhQR / Bank blocked offline) */}
       <Modal
         visible={showOfflineCashModal}
         transparent
@@ -1451,7 +1451,7 @@ export function PosRegisterScreen({
             <Text style={styles.sectionTitle}>Offline Cash Checkout</Text>
             <View style={styles.offlineNoticeBox}>
               <Text style={styles.offlineNoticeText}>
-                Offline Mode — Cash Only. MoMo, Card, GhQR, and Bank Transfer are disabled until connectivity returns.
+                Offline Mode — Cash Only. Mobile money, Card, GhQR, and Bank Transfer are disabled until connectivity returns.
               </Text>
             </View>
 

@@ -76,7 +76,7 @@ export function HomeScreen({ client, merchant, onNavigate }: Props) {
           </View>
         </View>
         <Text style={styles.heroValue}>{balances ? formatMoney(balances.available) : "—"}</Text>
-        <Text style={styles.heroSub}>Ready for instant MoMo or bank withdrawal</Text>
+        <Text style={styles.heroSub}>Ready for instant mobile money or bank withdrawal</Text>
 
         <View style={styles.heroActions}>
           <Pressable style={styles.heroPrimaryBtn} onPress={() => onNavigate("collect")}>

@@ -39,12 +39,12 @@ import {
 
 const TENDER_BUTTONS = [
   ["CASH", "Cash"],
-  ["EXTERNAL_MOMO", "Own MoMo"],
+  ["EXTERNAL_MOMO", "Own mobile money"],
   ["EXTERNAL_POS", "Ext POS"],
   ["EXTERNAL_CARD", "Ext Card"],
   ["BANK_TRANSFER", "Bank"],
   ["TAP", "Tap phone"],
-  ["MOMO", "ELEPAY MoMo"],
+  ["MOMO", "ELEPAY mobile money"],
   ["GHQR", "ELEPAY GhQR"],
   ["CARD", "ELEPAY Card"],
 ] as const;
@@ -59,9 +59,9 @@ const EXTERNAL_META: Record<ExternalTenderMode, { label: string; placeholder: st
     hint: "Record a verified bank transfer (outside the cash drawer; not settled by ELEPAY).",
   },
   EXTERNAL_MOMO: {
-    label: "Own MoMo",
+    label: "Own mobile money",
     placeholder: "e.g. TXN-8841209",
-    hint: "Record payment received on your own MoMo SIM (outside cash drawer; ELEPAY never touches funds).",
+    hint: "Record payment received on your own mobile money SIM (outside cash drawer; ELEPAY never touches funds).",
   },
   EXTERNAL_POS: {
     label: "External POS",
@@ -732,7 +732,7 @@ export function TenderModal({
     if (!availableTenders.momoNetworks?.includes(momoNetwork)) { setError("Choose an available mobile money network."); return; }
     const msisdn = normalizeGhanaPhone(momoPhone);
     if (!msisdn) {
-      setError("Enter a valid Ghana MoMo number, e.g. 024 123 4567");
+      setError("Enter a valid Ghana mobile money number, e.g. 024 123 4567");
       return;
     }
     setBusy(true);
@@ -764,7 +764,7 @@ export function TenderModal({
           return;
         }
         if (isTerminalStatusFailed(norm.paymentStatus)) {
-          throw new Error(norm.prompt ?? "MoMo payment failed.");
+          throw new Error(norm.prompt ?? "Mobile money payment failed.");
         }
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
@@ -1118,7 +1118,7 @@ export function TenderModal({
                 </Text>
                 {mode === "MOMO" && (
                   <Text style={[styles.pendingMeta, { textAlign: "center", fontWeight: "700", color: colors.warn }]}>
-                    Ask customer to approve prompt with MoMo PIN, or dial *170# → 6 (My Wallet) → 3 (My Approvals).
+                    Ask the customer to approve with their mobile money PIN. No prompt? They can look for pending approvals in their mobile money menu or app.
                   </Text>
                 )}
                 {qrPayload && (
@@ -1245,7 +1245,7 @@ export function TenderModal({
                     </Pressable>
                   ))}
                 </View>
-                <Text style={styles.label}>Customer MoMo Number</Text>
+                <Text style={styles.label}>Customer mobile money number</Text>
                 <TextInput
                   style={styles.input}
                   keyboardType="phone-pad"
@@ -1255,13 +1255,13 @@ export function TenderModal({
                   placeholderTextColor={colors.subtle}
                 />
                 <Pressable style={styles.primaryBtn} disabled={busy} onPress={() => void startMomoPush()}>
-                  {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Send MoMo Push ({formatMoney(remainingDue)})</Text>}
+                  {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Send payment prompt ({formatMoney(remainingDue)})</Text>}
                 </Pressable>
               </View>
             ) : mode === "GHQR" ? (
               <View>
                 <Text style={styles.mutedText}>
-                  Generate a dynamic EMVCo GhQR code for the customer to scan with any Ghana bank or MoMo app.
+                  Generate a dynamic EMVCo GhQR code for the customer to scan with any Ghana bank or mobile money app.
                 </Text>
                 <Pressable style={styles.primaryBtn} disabled={busy} onPress={() => void startGhQr()}>
                   {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Display GhQR ({formatMoney(remainingDue)})</Text>}
