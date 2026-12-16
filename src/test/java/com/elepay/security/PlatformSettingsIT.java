@@ -151,7 +151,7 @@ class PlatformSettingsIT extends PostgresTestBase {
         var keys = settings.list().stream().map(PlatformSettings.View::key).toList();
         assertThat(keys).doesNotHaveDuplicates();
         assertThat(keys).contains(
-                "checkout.fee.customer.momo_bps", "rails.mtn.fee_bps", "rails.routing.max_amount",
+                "checkout.fee.customer.momo_bps", "rails.routing.cost_bps.card", "rails.routing.max_amount",
                 "treasury.revenue_sweep.clawback_buffer", "compliance.aml.dormancy_days",
                 "compliance.retention.kyc_months", "compliance.alerts.critical_score", "risk.ato.reject_score",
                 "risk.velocity.window_24h.max_amount", "credit.underwriting.base_factor_rate",

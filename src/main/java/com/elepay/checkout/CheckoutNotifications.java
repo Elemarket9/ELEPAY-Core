@@ -1,6 +1,6 @@
 package com.elepay.checkout;
 
-import com.elepay.common.FirebasePushService;
+import com.elepay.common.PushService;
 import com.elepay.outbox.Outbox;
 import com.elepay.outbox.OutboxConsumer;
 import java.util.Map;
@@ -14,7 +14,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Queues an SMS notification and sends a Firebase push notification to each merchant
+ * Queues an SMS notification and sends a push notification to each merchant
  * that received money in a paid checkout. SMS rows are unique per (event, channel, recipient),
  * so duplicate deliveries never queue a second message.
  */
@@ -25,7 +25,7 @@ class CheckoutNotifications implements OutboxConsumer {
     private final JdbcClient db;
     private final ObjectMapper json;
     private final com.elepay.merchant.MerchantAccess merchants;
-    private final FirebasePushService pushService;
+    private final PushService pushService;
 
     CheckoutNotifications(JdbcClient db, ObjectMapper json, com.elepay.merchant.MerchantAccess merchants) {
         this(db, json, merchants, null);
@@ -33,7 +33,7 @@ class CheckoutNotifications implements OutboxConsumer {
 
     @Autowired
     CheckoutNotifications(JdbcClient db, ObjectMapper json, com.elepay.merchant.MerchantAccess merchants,
-                          @Autowired(required = false) FirebasePushService pushService) {
+                          @Autowired(required = false) PushService pushService) {
         this.merchants = merchants;
         this.db = db;
         this.json = json;

@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.elepay.PostgresTestBase;
 import com.elepay.TestApi;
-import com.elepay.common.FirebasePushService;
+import com.elepay.common.PushService;
 import com.elepay.identity.KillSwitchService;
 import com.elepay.identity.NativeAuthService;
 import com.elepay.ledger.Ledger;
@@ -24,7 +24,7 @@ class AuditFixesIT extends PostgresTestBase {
     @Autowired Ledger ledger;
     @Autowired JdbcClient db;
     @Autowired NativeAuthService nativeAuth;
-    @Autowired FirebasePushService push;
+    @Autowired PushService push;
     @Autowired MerchantAccess merchantAccess;
     @Autowired(required = false) KillSwitchService killSwitch;
     @Autowired TransferLimits limits;
@@ -110,8 +110,9 @@ class AuditFixesIT extends PostgresTestBase {
 
         var result = push.sendToMerchant(merchant, merchantAccess.memberSubjects(merchant),
                 "Payment Received", "test " + s, Map.of());
-        assertThat(result.delivered()).isEqualTo(1);
-        assertThat(push.sendToMerchant(merchant, List.of(), "t", "b", Map.of()).delivered()).isZero();
+        assertThat(result.attempted()).isEqualTo(1);
+        assertThat(result.delivered()).isZero();
+        assertThat(push.sendToMerchant(merchant, List.of(), "t", "b", Map.of()).attempted()).isZero();
     }
 
     @Test

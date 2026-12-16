@@ -98,7 +98,7 @@ class Iso20022MessageFactoryTest extends PostgresTestBase {
         assertThat(message).isNotNull();
         assertThat(message.messageId()).startsWith("PACS008-");
         assertThat(message.payloadXml()).contains("pacs.008.001.08");
-        assertThat(message.payloadXml()).contains("<ClrSys><Prtry>GHIPSS</Prtry></ClrSys>");
+        assertThat(message.payloadXml()).contains("<SttlmMtd>CLRG</SttlmMtd>").doesNotContain("<ClrSys><Prtry>");
         assertThat(message.payloadXml()).contains("<IntrBkSttlmAmt Ccy=\"GHS\">500.00</IntrBkSttlmAmt>");
     }
 
