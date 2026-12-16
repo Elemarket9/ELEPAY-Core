@@ -24,6 +24,18 @@ class ZeroTrustTransportCheckTest {
     }
 
     @Test
+    void requiresTheDefaultDatabaseHostnameVerifier() {
+        for (String property : ZeroTrustTransportCheck.JDBC_URL_PROPERTIES) {
+            String url = "jdbc:postgresql://postgres:5432/elepay?sslmode=verify-full";
+            assertThat(ZeroTrustTransportCheck.problems(safe().withProperty(property,
+                    url + "&sslhostnameverifier=com.example.CustomHostnameVerifier")))
+                    .anyMatch(p -> p.contains(property + " must use PgJDBC's default TLS hostname verifier"));
+            assertThat(ZeroTrustTransportCheck.problems(safe().withProperty(property,
+                    url + "&sslhostnameverifier=org.postgresql.ssl.PGjdbcHostnameVerifier"))).isEmpty();
+        }
+    }
+
+    @Test
     void aZeroTrustConfigurationPasses() {
         assertThat(ZeroTrustTransportCheck.problems(safe())).isEmpty();
         assertThat(ZeroTrustTransportCheck.problems(safe().withProperty("spring.datasource.url",
