@@ -2,7 +2,7 @@ import { ApiError } from "../api";
 import { config } from "../config";
 
 export type OrderType = "STANDARD" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
-export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
+export type MomoNetwork = string;
 export type TenderMode = "CASH" | "TAP" | "MOMO" | "GHQR" | "NFC_CARD";
 
 export const ORDER_TYPES: { value: OrderType; label: string }[] = [
@@ -12,11 +12,7 @@ export const ORDER_TYPES: { value: OrderType; label: string }[] = [
   { value: "DELIVERY", label: "Delivery" },
 ];
 
-export const MOMO_NETWORKS: { value: MomoNetwork; label: string }[] = [
-  { value: "mtn", label: "MTN MoMo" },
-  { value: "telecel", label: "Telecel Cash" },
-  { value: "airteltigo", label: "AirtelTigo Money" },
-];
+
 
 export interface PosTerminal {
   id: string;
@@ -391,6 +387,7 @@ export function parseHeldCartPayload(json: string): HeldCartPayload | null {
 
 /** Payment methods the till may offer (GET /v1/pos/tenders/available), driven by admin switches. */
 export interface AvailableTenders {
+  momoNetworks?: string[];
   tenders: string[];
   elepayPayments: boolean;
   recordedPayments: boolean;

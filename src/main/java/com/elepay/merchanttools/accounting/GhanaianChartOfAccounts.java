@@ -20,7 +20,7 @@ public final class GhanaianChartOfAccounts {
             // Current Assets (1000-1499)
             new StandardAccount("1010", "Cash on Hand", GlAccountCategory.ASSET, "CURRENT_ASSET", NormalBalance.DEBIT),
             new StandardAccount("1020", "Bank Account - Operating", GlAccountCategory.ASSET, "CURRENT_ASSET", NormalBalance.DEBIT),
-            new StandardAccount("1030", "Mobile Money Float (MTN/Telecel/AT)", GlAccountCategory.ASSET, "CURRENT_ASSET", NormalBalance.DEBIT),
+            new StandardAccount("1030", "Mobile Money Float", GlAccountCategory.ASSET, "CURRENT_ASSET", NormalBalance.DEBIT),
             new StandardAccount("1040", "Accounts Receivable", GlAccountCategory.ASSET, "CURRENT_ASSET", NormalBalance.DEBIT),
             new StandardAccount("1050", "Merchandise Inventory", GlAccountCategory.ASSET, "CURRENT_ASSET", NormalBalance.DEBIT),
             new StandardAccount("1060", "Prepaid Expenses & Advances", GlAccountCategory.ASSET, "CURRENT_ASSET", NormalBalance.DEBIT),
@@ -53,7 +53,7 @@ public final class GhanaianChartOfAccounts {
             new StandardAccount("6010", "Salaries & Wages Expense", GlAccountCategory.EXPENSE, "OPERATING_EXPENSE", NormalBalance.DEBIT),
             new StandardAccount("6020", "Employer SSNIT Tier 1 Expense (13.5%)", GlAccountCategory.EXPENSE, "OPERATING_EXPENSE", NormalBalance.DEBIT),
             new StandardAccount("6030", "Rent & Premises Expense", GlAccountCategory.EXPENSE, "OPERATING_EXPENSE", NormalBalance.DEBIT),
-            new StandardAccount("6040", "Utilities (ECG Electricity & GWCL Water)", GlAccountCategory.EXPENSE, "OPERATING_EXPENSE", NormalBalance.DEBIT),
+            new StandardAccount("6040", "Utilities (electricity and water)", GlAccountCategory.EXPENSE, "OPERATING_EXPENSE", NormalBalance.DEBIT),
             new StandardAccount("6050", "Marketing, SMS & WhatsApp Campaigns", GlAccountCategory.EXPENSE, "OPERATING_EXPENSE", NormalBalance.DEBIT),
             new StandardAccount("6060", "Bank & Mobile Money Transaction Fees", GlAccountCategory.EXPENSE, "OPERATING_EXPENSE", NormalBalance.DEBIT)
     );

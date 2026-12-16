@@ -30,6 +30,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 @Service
 public class EnterpriseRefundService {
+    private java.util.Set<String> configuredNetworks = com.elepay.common.MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(com.elepay.common.MomoNetworks.PAYOUT)
+    void configureNetworks(String csv) {
+        configuredNetworks = com.elepay.common.MomoNetworks.parse(csv);
+    }
+
     private static final int MAX_CACHE_ENTRIES = 10_000;
     private static final int LOCK_STRIPES = 256;
 
@@ -326,9 +333,9 @@ public class EnterpriseRefundService {
                 destinationAccount = ledger.openStripedSystem("system:clearing:" + channel + ":" + currency, "clearing", currency, true, checkoutId);
             }
             case DOMESTIC_MOMO -> {
-                String network = request.destinationDetails() == null
-                        ? "mtn"
-                        : request.destinationDetails().getOrDefault("network", "mtn");
+                String network = request.destinationDetails() == null ? null : request.destinationDetails().get("network");
+                if (network == null || !configuredNetworks.contains(network.toLowerCase(java.util.Locale.ROOT)))
+                    throw ApiException.badRequest("invalid_network", "Choose a configured refund network");
                 destinationAccount = ledger.openStripedSystem("system:clearing:" + network.toLowerCase() + ":" + currency, "clearing", currency, true, checkoutId);
             }
             case BANK_ACCOUNT -> {

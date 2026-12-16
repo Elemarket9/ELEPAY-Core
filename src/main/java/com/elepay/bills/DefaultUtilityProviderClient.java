@@ -1,40 +1,14 @@
 package com.elepay.bills;
 
 import java.math.BigDecimal;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-/**
- * Authentic utility provider client connecting to official external utility gateways.
- * Fails closed with UNAVAILABLE when external production credentials/gateway are not provisioned.
- */
+/** Unavailable until a deployment supplies a provider implementation. */
 @Component
 public class DefaultUtilityProviderClient implements UtilityProviderClient {
 
-    private final String ecgEndpoint;
-    private final String ecgApiKey;
-    private final String gwclEndpoint;
-    private final String gwclApiKey;
-
-    public DefaultUtilityProviderClient(
-            @Value("${elepay.bills.ecg.endpoint:}") String ecgEndpoint,
-            @Value("${elepay.bills.ecg.api-key:}") String ecgApiKey,
-            @Value("${elepay.bills.gwcl.endpoint:}") String gwclEndpoint,
-            @Value("${elepay.bills.gwcl.api-key:}") String gwclApiKey
-    ) {
-        this.ecgEndpoint = ecgEndpoint;
-        this.ecgApiKey = ecgApiKey;
-        this.gwclEndpoint = gwclEndpoint;
-        this.gwclApiKey = gwclApiKey;
-    }
-
     @Override
-    public boolean isConfigured(String provider) {
-        if ("ECG".equalsIgnoreCase(provider)) {
-            return ecgEndpoint != null && !ecgEndpoint.isBlank() && ecgApiKey != null && !ecgApiKey.isBlank();
-        } else if ("GWCL".equalsIgnoreCase(provider)) {
-            return gwclEndpoint != null && !gwclEndpoint.isBlank() && gwclApiKey != null && !gwclApiKey.isBlank();
-        }
+    public boolean isConfigured(String code) {
         return false;
     }
 

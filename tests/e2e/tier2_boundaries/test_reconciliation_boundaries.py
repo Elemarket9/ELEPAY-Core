@@ -51,7 +51,7 @@ class TestReconciliationBoundaries(OpaqueTestCase):
             token=merchant["ownerToken"],
             body={
                 "type": "momo",
-                "network": "mtn",
+                "network": "demo",
                 "accountNumber": "0245550005",
                 "accountName": merchant["tradingName"],
             },
@@ -118,7 +118,7 @@ class TestReconciliationBoundaries(OpaqueTestCase):
             token=merchant["ownerToken"],
             body={
                 "type": "momo",
-                "network": "mtn",
+                "network": "demo",
                 "accountNumber": "0245550005",
                 "accountName": merchant["tradingName"],
             },

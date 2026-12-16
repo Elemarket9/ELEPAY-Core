@@ -2,9 +2,9 @@
 
 ELEPAY's engineering target is the leading independent fintech infrastructure in Ghana. Maintain one Spring Boot deployment, module-owned tables, explicit public module contracts, and the authoritative double-entry ledger. No production simulator, fabricated partner status, test credential, fake card, billing voucher or identity approval may stand in for external evidence. Test fixtures belong exclusively in the test source set and never the deployable JAR. No native application is part of this change.
 
-## Direct MTN integration
+## External connections
 
-Enable only after obtaining Ghana production credentials from MTN: configure the production origin, target environment, collection and disbursement accounts, subscription keys, and API credentials. Confirm exact property names in `MtnProductionRail` and `application-prod.properties`. Live connectivity, provider-side reconciliation, refund support and partner certification must be verified separately. A missing rail or uncertain result never means success. Other domestic rails require official contracts and credentials; do not route them to MTN.
+Install only approved adapters. Verify live connectivity, reconciliation and refund support for each deployment. Missing connections and uncertain results cannot establish payment success.
 
 ## Payment and evidence rules
 

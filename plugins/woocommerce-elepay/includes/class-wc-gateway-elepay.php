@@ -3,8 +3,7 @@
  * WC_Gateway_Elepay Class
  *
  * Extends WooCommerce WC_Payment_Gateway to provide seamless direct integration
- * with Ghanaian payment network rails: MTN Mobile Money (MoMo), Telecel Cash,
- * AT Money, GhIPSS GhQR, and Direct Card (Visa, Mastercard, Gh-Link) in Ghana Cedis (GHS).
+ * with enabled payment methods in Ghana cedis.
  * Requests are authenticated using HMAC-SHA256 v2 request signing with distributed replay defense.
  */
 
@@ -28,7 +27,7 @@ class WC_Gateway_Elepay extends WC_Payment_Gateway {
         $this->icon               = apply_filters('woocommerce_elepay_icon', WC_ELEPAY_PLUGIN_URL . 'assets/elepay-icon.svg');
         $this->has_fields         = false;
         $this->method_title       = __('ELEPAY Direct Rails (MoMo, GhQR & Card)', 'woocommerce-elepay');
-        $this->method_description = __('Accept direct Ghanaian payment rails: MTN Mobile Money, Telecel Cash, AT Money, GhIPSS GhQR, and Direct Card.', 'woocommerce-elepay');
+        $this->method_description = __('Pay using an available ELEPAY checkout method.', 'woocommerce-elepay');
 
         $this->supports = array(
             'products',
@@ -39,7 +38,7 @@ class WC_Gateway_Elepay extends WC_Payment_Gateway {
         $this->init_settings();
 
         $this->title               = $this->get_option('title', __('Mobile Money, GhQR & Card (ELEPAY)', 'woocommerce-elepay'));
-        $this->description         = $this->get_option('description', __('Pay securely with MTN MoMo, Telecel Cash, AT Money, GhIPSS GhQR, or Debit/Credit Card.', 'woocommerce-elepay'));
+        $this->description         = $this->get_option('description', __('Pay using an available ELEPAY checkout method.', 'woocommerce-elepay'));
         $this->enabled             = $this->get_option('enabled', 'yes');
         $this->testmode            = 'yes' === $this->get_option('testmode', 'no');
         $this->test_api_key        = $this->get_option('test_api_key');
@@ -84,7 +83,7 @@ class WC_Gateway_Elepay extends WC_Payment_Gateway {
                 'title'       => __('Description', 'woocommerce-elepay'),
                 'type'        => 'textarea',
                 'description' => __('Payment method description that the customer will see on checkout.', 'woocommerce-elepay'),
-                'default'     => __('Pay securely via direct Ghanaian rails: MTN MoMo, Telecel Cash, AT Money, GhIPSS GhQR, or Debit/Credit Card.', 'woocommerce-elepay'),
+                'default'     => __('Pay using an available ELEPAY checkout method.', 'woocommerce-elepay'),
             ),
             'testmode' => array(
                 'title'       => __('Test Mode', 'woocommerce-elepay'),
@@ -232,7 +231,6 @@ class WC_Gateway_Elepay extends WC_Payment_Gateway {
             'lines'          => $lines,
             'returnUrl'      => $this->get_return_url($order),
             'cancelUrl'      => $order->get_cancel_order_url(),
-            'supportedRails' => array('mtn_momo', 'telecel_cash', 'at_money', 'ghipss_ghqr', 'direct_card'),
             'metadata'       => array(
                 'order_id'       => $order->get_id(),
                 'order_key'      => $order->get_order_key(),

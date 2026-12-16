@@ -65,7 +65,7 @@ class TestPlatformFeatures(OpaqueTestCase):
         pay_res = self.client.call(
             "POST",
             f"/v1/public/checkouts/{ref}/pay",
-            body={"method": "momo", "phone": "0245550005", "network": "mtn"},
+            body={"method": "momo", "phone": "0245550005", "network": "demo"},
             idempotency_key=unique_uuid(),
             expected_status=200,
         )

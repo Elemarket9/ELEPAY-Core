@@ -28,8 +28,16 @@ class NetworkHealthAndRoutingTest {
         when(railRegistry.names()).thenReturn(Set.of("mtn", "telecel", "airteltigo", "ghipss", "card", "sandbox"));
 
         healthDetector = new NetworkHealthDetector(db);
-        router = new SmartPaymentRouter(db, healthDetector, railRegistry);
+        router = spy(new SmartPaymentRouter(db, healthDetector, railRegistry));
+        doReturn(List.of(new SmartPaymentRouter.RouteConfig(UUID.randomUUID(), "momo", "mtn",
+                "mtn", null, 100, 0, 1, true))).when(router).loadConfigs("momo", "mtn");
         failoverRouter = new SafeFailoverRouter(db, healthDetector, ops);
+    }
+
+    @Test
+    void noRouteWithoutExplicitNetwork() {
+        assertThatThrownBy(() -> router.selectRoute("momo", null, 100L, "GHS"))
+                .isInstanceOf(com.elepay.common.ApiException.class);
     }
 
     @Test

@@ -39,19 +39,7 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
-    # 4. Regulated Stage 1 External Partners Only (Custodian Bank, MTN, Telecel, AirtelTigo, GhIPSS, Cloud KMS)
-    - to:
-        - ipBlock:
-            cidr: 196.201.0.0/16 # GhIPSS & Ghana Interbank Switch
-        - ipBlock:
-            cidr: 197.251.128.0/17 # MTN MoMo & Telecel Cash Ghana Partner Gateway
-        - ipBlock:
-            cidr: 154.160.0.0/16 # Custodian Bank FBO Trust Gateway & AirtelTigo Money
-      ports:
-        - protocol: TCP
-          port: 443
-        - protocol: TCP
-          port: 8443
+    # Add narrowly scoped payment destinations only when a connection is configured.
     # 5. OIDC Provider JWKS & Discovery (.well-known/openid-configuration)
     # Render before applying:
     #   envsubst '${ELEPAY_OIDC_IDP_CIDR} ${ELEPAY_WEBHOOK_EGRESS_CIDR}' < deploy/edge/egress-network-policy.yaml | kubectl apply -f -

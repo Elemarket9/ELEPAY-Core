@@ -2,7 +2,7 @@
 /**
  * ELEPAY API Client wrapper for WooCommerce
  * Integrates directly with ELEPAY Core using HMAC-SHA256 v2 request signing
- * and direct Ghanaian payment network rails (MTN MoMo, Telecel Cash, AT Money, GhIPSS GhQR, Direct Card).
+ * and configured payment methods.
  */
 
 if (!defined('ABSPATH')) {

@@ -39,7 +39,13 @@ public class BillPaymentsTest extends PostgresTestBase {
 
     @Test
     @DisplayName("Domain 9: Authentic Bill Payments & Utility Engine - Simulation Elimination, Catalog, Airtime, Utilities, Tuition, Recurring Bills")
+    @org.springframework.transaction.annotation.Transactional
     void testBillPaymentsEngine() {
+        // Historical fixtures are enabled only inside this rolled-back test transaction.
+        db.sql("UPDATE bill_provider SET is_active = true WHERE id::text LIKE 'b0000001-0000-0000-0000-%'").update();
+        db.sql("UPDATE bill_product SET is_active = true WHERE id::text LIKE 'b0000002-0000-0000-0000-%'").update();
+        db.sql("UPDATE institution_registry SET is_active = true WHERE id::text LIKE 'b0000003-0000-0000-0000-%'").update();
+        db.sql("UPDATE student_fee_record SET is_active = true WHERE id::text LIKE 'b0000004-0000-0000-0000-%'").update();
         // 1. Verify Catalog
         var providers = catalogService.listActiveProviders();
         assertThat(providers).isNotEmpty();

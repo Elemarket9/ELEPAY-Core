@@ -13,6 +13,8 @@ class MomoNetworksTest {
 
     @Test
     void anEmptyOverrideCannotSilentlyEnableTheDefaultNetworks() {
-        assertThatThrownBy(() -> MomoNetworks.parse(" , ")).isInstanceOf(IllegalArgumentException.class);
+        assertThat(MomoNetworks.DEFAULTS).isEmpty();
+        assertThat(MomoNetworks.parse(" , ")).isEmpty();
+        assertThatThrownBy(() -> MomoNetworks.parse("bad:code")).isInstanceOf(IllegalArgumentException.class);
     }
 }

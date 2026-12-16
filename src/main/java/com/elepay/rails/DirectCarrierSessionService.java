@@ -10,14 +10,17 @@ import java.util.UUID;
 
 /**
  * Service for managing direct telecom and banking rail carrier sessions.
- * Persists and updates all interactions with MTN MoMo, Telecel Cash, AT Money, and GhIPSS
+ * Persists and updates all interactions with configured carriers
  * in the direct_carrier_session authoritative log table.
  */
 @Service
 public class DirectCarrierSessionService {
 
-    public enum Carrier {
-        MTN, TELECEL, AIRTELTIGO, GHIPSS
+    public record Carrier(String name) {
+        public Carrier {
+            if (name == null || !name.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,31}"))
+                throw new IllegalArgumentException("Invalid carrier code");
+        }
     }
 
     public enum SessionType {
@@ -182,6 +185,16 @@ public class DirectCarrierSessionService {
                         rs.getObject("updated_at", OffsetDateTime.class)
                 ))
                 .optional();
+    }
+
+    /** Only attach evidence when the reference identifies a single carrier. */
+    public Optional<CarrierSessionRecord> findUnambiguousSession(String referenceId) {
+        var carriers = db.sql("""
+                SELECT DISTINCT carrier FROM direct_carrier_session
+                WHERE reference_id = :referenceId LIMIT 2
+                """).param("referenceId", referenceId).query(String.class).list();
+        if (carriers.size() != 1) return Optional.empty();
+        return findByCarrierAndReference(new Carrier(carriers.getFirst()), referenceId);
     }
 
     public Optional<CarrierSessionRecord> findByCarrierAndReference(Carrier carrier, String referenceId) {

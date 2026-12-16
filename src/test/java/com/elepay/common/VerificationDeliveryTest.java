@@ -37,8 +37,8 @@ class VerificationDeliveryTest {
         var delivery = new VerificationDelivery(
                 RestClient.builder(),
                 env,
-                "arkesel", base + "/sms", "sms-key-123", "", "ELEPAY",
-                "resend", base + "/email", "email-key-456", "no-reply@elepay.gh"
+                "webhook", base + "/sms", "sms-key-123", "", "ELEPAY",
+                "webhook", base + "/email", "email-key-456", "no-reply@elepay.gh"
         );
 
         var receipt = delivery.sendBoth(
@@ -48,13 +48,13 @@ class VerificationDeliveryTest {
 
         assertThat(receipt.emailSent()).isTrue();
         assertThat(receipt.smsSent()).isTrue();
-        assertThat(receipt.emailChannel()).isEqualTo("resend");
-        assertThat(receipt.smsChannel()).isEqualTo("arkesel");
+        assertThat(receipt.emailChannel()).isEqualTo("webhook");
+        assertThat(receipt.smsChannel()).isEqualTo("webhook");
         assertThat(receipt.maskedEmail()).isEqualTo("a***a@elepay.gh");
         assertThat(receipt.maskedPhone()).isEqualTo("+23****567");
 
         wireMock.verify(postRequestedFor(urlEqualTo("/sms"))
-                .withHeader("api-key", equalTo("sms-key-123"))
+                .withHeader("Authorization", equalTo("Bearer sms-key-123"))
                 .withRequestBody(containing("333444"))
                 .withRequestBody(containing("+233241234567")));
         wireMock.verify(postRequestedFor(urlEqualTo("/email"))

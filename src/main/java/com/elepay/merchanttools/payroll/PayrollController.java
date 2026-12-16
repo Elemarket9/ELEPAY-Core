@@ -25,6 +25,13 @@ import static com.elepay.merchanttools.MerchantToolAccess.Resource.*;
 @RestController
 @RequestMapping("/v1/payroll")
 public class PayrollController {
+    private java.util.Set<String> configuredNetworks = com.elepay.common.MomoNetworks.DEFAULTS;
+
+    @org.springframework.beans.factory.annotation.Value(com.elepay.common.MomoNetworks.PAYOUT)
+    void configureNetworks(String csv) {
+        configuredNetworks = com.elepay.common.MomoNetworks.parse(csv);
+    }
+
     private final MerchantToolAccess access;
     private final PayrollManagementService payroll;
     private final MerchantGeneralLedgerService ledger;
@@ -58,8 +65,8 @@ public class PayrollController {
         boolean momo = req.momoNumber() != null && !req.momoNumber().isBlank();
         boolean bank = req.bankAccountNumber() != null && !req.bankAccountNumber().isBlank();
         if (!momo && !bank) throw ApiException.badRequest("pay_destination_required", "Add a MoMo number or bank account to pay this employee");
-        if (momo && (req.momoNetwork() == null || !req.momoNetwork().matches("MTN|TELECEL|AIRTELTIGO")))
-            throw ApiException.badRequest("momo_network_invalid", "MoMo network must be MTN, TELECEL or AIRTELTIGO");
+        if (momo && (req.momoNetwork() == null || !configuredNetworks.contains(req.momoNetwork().toLowerCase(Locale.ROOT))))
+            throw ApiException.badRequest("momo_network_invalid", "Choose a configured payout network");
         String code = "EMP-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         return payroll.registerEmployee(new PayrollManagementService.CreateEmployeeCommand(req.merchantId(), code,
                 req.fullName().strip(), null, blank(req.tin()), blank(req.ssnitNumber()), blank(req.phone()), blank(req.email()),

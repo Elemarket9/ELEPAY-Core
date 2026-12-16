@@ -90,6 +90,7 @@ class EnterpriseItemRefundTest {
                 walletEngine,
                 null
         );
+        refundService.configureNetworks("mtn,telecel,airteltigo");
 
         enterpriseId = UUID.randomUUID();
         deliveryPartnerId = UUID.randomUUID();

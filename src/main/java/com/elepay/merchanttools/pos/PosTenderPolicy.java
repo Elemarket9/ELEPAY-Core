@@ -26,7 +26,17 @@ public class PosTenderPolicy {
         this.switches = switches;
     }
 
-    public record AvailableTenders(List<TenderType> tenders, boolean elepayPayments, boolean recordedPayments) {}
+    private java.util.Set<String> networks = java.util.Set.of();
+
+    @org.springframework.beans.factory.annotation.Value(com.elepay.common.MomoNetworks.COLLECTION)
+    void configureNetworks(String csv) {
+        networks = com.elepay.common.MomoNetworks.parse(csv);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<com.elepay.rails.RailTransactions> railProvider;
+
+    public record AvailableTenders(List<TenderType> tenders, boolean elepayPayments, boolean recordedPayments, List<String> momoNetworks) {}
 
     public static boolean isElepayProcessed(TenderType type) {
         return type != TenderType.CASH && !type.isExternalRecorded();
@@ -70,6 +80,10 @@ public class PosTenderPolicy {
             if (t == TenderType.WALLET) continue; // not offered at the till
             if (t == TenderType.CASH || (t.isExternalRecorded() ? recorded : elepay)) tenders.add(t);
         }
-        return new AvailableTenders(List.copyOf(tenders), elepay, recorded);
+        var rails = elepay && railProvider != null ? railProvider.getIfAvailable() : null;
+        List<String> active = rails == null ? List.of() : networks.stream()
+                .filter(code -> rails.available("charge", "momo", code)).toList();
+        if (active.isEmpty()) tenders.remove(TenderType.MOMO);
+        return new AvailableTenders(List.copyOf(tenders), elepay, recorded, active);
     }
 }

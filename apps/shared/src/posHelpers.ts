@@ -3,7 +3,7 @@ import { getMobileConfig } from "./config";
 import type { CatalogRow } from "./types";
 
 export type OrderType = "RETAIL" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
-export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
+export type MomoNetwork = string;
 export type TenderMode = "CASH" | "TAP" | "MOMO" | "GHQR" | "CARD";
 
 export const ORDER_TYPES: { value: OrderType; label: string }[] = [
@@ -13,11 +13,7 @@ export const ORDER_TYPES: { value: OrderType; label: string }[] = [
   { value: "RETAIL", label: "Retail" },
 ];
 
-export const MOMO_NETWORKS: { value: MomoNetwork; label: string }[] = [
-  { value: "mtn", label: "MTN MoMo" },
-  { value: "telecel", label: "Telecel Cash" },
-  { value: "airteltigo", label: "AT Money" },
-];
+
 
 export interface PosTerminal {
   id: string;

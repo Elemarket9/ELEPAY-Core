@@ -28,7 +28,7 @@ class DisputeEvidenceTest extends PostgresTestBase {
 
         // Create carrier session for this transaction
         carrierSessionService.createSession(
-                DirectCarrierSessionService.Carrier.MTN,
+                new DirectCarrierSessionService.Carrier("MTN"),
                 DirectCarrierSessionService.SessionType.COLLECTION,
                 txRef,
                 "MOBILE_MONEY",

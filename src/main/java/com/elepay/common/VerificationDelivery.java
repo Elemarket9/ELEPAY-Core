@@ -1,9 +1,7 @@
 package com.elepay.common;
 
 import java.net.http.HttpClient;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,8 +23,8 @@ import org.springframework.web.client.RestClient;
  *
  * <p>Supports real provider integrations for Ghana and international deployments:
  * <ul>
- *   <li>SMS: {@code arkesel}, {@code hubtel}, {@code twilio}, {@code webhook}, or {@code log} (non-prod only).</li>
- *   <li>Email: {@code resend}, {@code sendgrid}, {@code webhook}, or {@code log} (non-prod only).</li>
+ *   <li>SMS: {@code webhook}, or {@code log} (non-prod only).</li>
+ *   <li>Email: {@code webhook}, or {@code log} (non-prod only).</li>
  * </ul>
  *
  * <p>In production profiles, {@code log} mode fails closed so verification codes are never silently dropped.
@@ -184,36 +182,6 @@ public class VerificationDelivery {
 
     private void dispatchEmailHttp(String email, String subject, String purposeLabel, String body, String code) {
         switch (emailProvider) {
-            case "resend" -> {
-                String url = PartnerUrls.required("elepay.notifications.email.api-url", emailApiUrl);
-                requireConfigured("elepay.notifications.email.api-key", emailApiKey);
-                requireConfigured("elepay.notifications.email.from", emailFrom);
-                http.post().uri(url)
-                        .header("Authorization", "Bearer " + emailApiKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(Map.of(
-                                "from", emailFrom,
-                                "to", new String[]{email},
-                                "subject", subject,
-                                "text", body
-                        ))
-                        .retrieve().toBodilessEntity();
-            }
-            case "sendgrid" -> {
-                String url = PartnerUrls.required("elepay.notifications.email.api-url", emailApiUrl);
-                requireConfigured("elepay.notifications.email.api-key", emailApiKey);
-                requireConfigured("elepay.notifications.email.from", emailFrom);
-                Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("personalizations", new Object[]{Map.of("to", new Object[]{Map.of("email", email)})});
-                payload.put("from", Map.of("email", emailFrom));
-                payload.put("subject", subject);
-                payload.put("content", new Object[]{Map.of("type", "text/plain", "value", body)});
-                http.post().uri(url)
-                        .header("Authorization", "Bearer " + emailApiKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(payload)
-                        .retrieve().toBodilessEntity();
-            }
             case "webhook" -> {
                 requireConfigured("elepay.notifications.email.api-url", emailApiUrl);
                 requireConfigured("elepay.notifications.email.from", emailFrom);
@@ -247,49 +215,6 @@ public class VerificationDelivery {
 
     private void dispatchSmsHttp(String phone, String purposeLabel, String text) {
         switch (smsProvider) {
-            case "arkesel" -> {
-                String url = PartnerUrls.required("elepay.notifications.sms.api-url", smsApiUrl);
-                requireConfigured("elepay.notifications.sms.api-key", smsApiKey);
-                http.post().uri(url)
-                        .header("api-key", smsApiKey)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(Map.of(
-                                "sender", smsSenderId,
-                                "message", text,
-                                "recipients", new String[]{phone}
-                        ))
-                        .retrieve().toBodilessEntity();
-            }
-            case "hubtel" -> {
-                String url = PartnerUrls.required("elepay.notifications.sms.api-url", smsApiUrl);
-                requireConfigured("elepay.notifications.sms.api-key", smsApiKey);
-                requireConfigured("elepay.notifications.sms.api-secret", smsApiSecret);
-                String basic = Base64.getEncoder().encodeToString((smsApiKey + ":" + smsApiSecret).getBytes(StandardCharsets.UTF_8));
-                http.post().uri(url)
-                        .header("Authorization", "Basic " + basic)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(Map.of(
-                                "From", smsSenderId,
-                                "To", phone,
-                                "Content", text
-                        ))
-                        .retrieve().toBodilessEntity();
-            }
-            case "twilio" -> {
-                requireConfigured("elepay.notifications.sms.api-key", smsApiKey);
-                requireConfigured("elepay.notifications.sms.api-secret", smsApiSecret);
-                String url = PartnerUrls.required("elepay.notifications.sms.api-url", smsApiUrl);
-                String basic = Base64.getEncoder().encodeToString((smsApiKey + ":" + smsApiSecret).getBytes(StandardCharsets.UTF_8));
-                MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-                form.add("From", smsSenderId);
-                form.add("To", phone);
-                form.add("Body", text);
-                http.post().uri(url)
-                        .header("Authorization", "Basic " + basic)
-                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                        .body(form)
-                        .retrieve().toBodilessEntity();
-            }
             case "webhook" -> {
                 requireConfigured("elepay.notifications.sms.api-url", smsApiUrl);
                 var req = http.post().uri(smsApiUrl).contentType(MediaType.APPLICATION_JSON);

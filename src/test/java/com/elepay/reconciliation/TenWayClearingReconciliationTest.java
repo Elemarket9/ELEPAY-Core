@@ -47,7 +47,7 @@ class TenWayClearingReconciliationTest extends PostgresTestBase {
 
         // 2. Create carrier session
         carrierService.createSession(
-                DirectCarrierSessionService.Carrier.GHIPSS,
+                new DirectCarrierSessionService.Carrier("GHIPSS"),
                 DirectCarrierSessionService.SessionType.COLLECTION,
                 matchRef,
                 "BANK",

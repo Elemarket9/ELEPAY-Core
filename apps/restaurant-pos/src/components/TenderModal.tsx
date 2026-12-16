@@ -23,7 +23,6 @@ import {
   getMobileConfig,
   isTerminalStatusFailed,
   isTerminalStatusPaid,
-  MOMO_NETWORKS,
   MomoNetwork,
   newKey,
   normalizeGhanaPhone,
@@ -61,7 +60,7 @@ const EXTERNAL_META: Record<ExternalTenderMode, { label: string; placeholder: st
   },
   EXTERNAL_MOMO: {
     label: "Own MoMo",
-    placeholder: "e.g. MTN-TXN-8841209",
+    placeholder: "e.g. TXN-8841209",
     hint: "Record payment received on your own MoMo SIM (outside cash drawer; ELEPAY never touches funds).",
   },
   EXTERNAL_POS: {
@@ -163,7 +162,7 @@ export function TenderModal({
   const [cashInput, setCashInput] = useState("");
   const [bankAmountInput, setBankAmountInput] = useState("");
   const [bankReference, setBankReference] = useState("");
-  const [momoNetwork, setMomoNetwork] = useState<MomoNetwork>("mtn");
+  const [momoNetwork, setMomoNetwork] = useState<MomoNetwork>("");
   const [momoPhone, setMomoPhone] = useState("");
   const [activeOrder, setActiveOrder] = useState<PosOrder | null>(initialOrder);
   const [pendingRef, setPendingRef] = useState<string | null>(null);
@@ -730,6 +729,7 @@ export function TenderModal({
   async function startMomoPush() {
     setError(null);
     setNotice(null);
+    if (!availableTenders.momoNetworks?.includes(momoNetwork)) { setError("Choose an available mobile money network."); return; }
     const msisdn = normalizeGhanaPhone(momoPhone);
     if (!msisdn) {
       setError("Enter a valid Ghana MoMo number, e.g. 024 123 4567");
@@ -1238,13 +1238,10 @@ export function TenderModal({
               <View>
                 <Text style={styles.label}>Mobile Money Network</Text>
                 <View style={styles.modeRow}>
-                  {MOMO_NETWORKS.map((n) => (
-                    <Pressable
-                      key={n.value}
-                      style={[styles.modeBtn, momoNetwork === n.value && styles.modeBtnActive]}
-                      onPress={() => setMomoNetwork(n.value)}
-                    >
-                      <Text style={[styles.modeBtnText, momoNetwork === n.value && styles.modeBtnTextActive]}>{n.label}</Text>
+                  {(availableTenders.momoNetworks ?? []).map(code => (
+                    <Pressable key={code} onPress={() => setMomoNetwork(code)}
+                      style={[styles.modeBtn, momoNetwork === code && styles.modeBtnActive]}>
+                      <Text style={[styles.modeBtnText, momoNetwork === code && styles.modeBtnTextActive]}>{code.toUpperCase()}</Text>
                     </Pressable>
                   ))}
                 </View>

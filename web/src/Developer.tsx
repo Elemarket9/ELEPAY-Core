@@ -837,22 +837,15 @@ function WooCommerceView({ merchantId }: { merchantId: string }) {
         <div className="flex-between">
           <div>
             <h3>Official ELEPAY WooCommerce Payment Gateway</h3>
-            <p className="muted">Direct integration with Ghanaian payment rails: MTN MoMo, Telecel Cash, AT Money, GhIPSS GhQR &amp; Direct Card.</p>
+            <p className="muted">Offer your customers ELEPAY checkout.</p>
           </div>
-          <span className="tag active">v1.2.0 Direct Rails</span>
+          <span className="tag active">v1.2.0</span>
         </div>
 
         <hr style={{ border: "0", borderTop: "1px solid var(--line)", margin: "1rem 0" }} />
 
-        <h4>1. Direct Domestic Payment Rails</h4>
-        <p>Integrates directly with Ghana's domestic payment infrastructure without intermediate aggregators:</p>
-        <ul>
-          <li><strong>MTN Mobile Money (MoMo):</strong> Direct API push prompt integration.</li>
-          <li><strong>Telecel Cash:</strong> Direct subscriber prompt and voucher support.</li>
-          <li><strong>AT Money:</strong> Real-time wallet collection across AT network.</li>
-          <li><strong>GhIPSS GhQR:</strong> Universal national QR code interoperable across all banks and mobile wallets.</li>
-          <li><strong>Direct Card:</strong> Visa, Mastercard, and Gh-Link card acquiring.</li>
-        </ul>
+        <h4>1. Payment methods</h4>
+        <p>Checkout offers only the methods configured for this deployment. External payments require an installed adapter.</p>
 
         <h4>2. Plugin Installation</h4>
         <p>The plugin is located in <code className="mono">plugins/woocommerce-elepay/</code> in your repository.</p>

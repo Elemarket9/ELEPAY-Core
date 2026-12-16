@@ -6,13 +6,10 @@ import java.util.Set;
 
 /**
  * Validates and normalizes Ghana mobile subscriber numbers to canonical E.164 format (+233...).
- * Identifies mobile network operators (MTN, Telecel, AirtelTigo).
+ * Normalizes Ghana mobile numbers independently of the payment network.
  */
 public final class GhanaPhoneValidator {
 
-    private static final Set<String> MTN_PREFIXES = Set.of("24", "54", "55", "59", "25");
-    private static final Set<String> TELECEL_PREFIXES = Set.of("20", "50");
-    private static final Set<String> AIRTELTIGO_PREFIXES = Set.of("27", "57", "26", "56");
 
     public record NormalizedPhone(
             String canonicalE164,
@@ -49,17 +46,10 @@ public final class GhanaPhoneValidator {
         String nationalDigits = digits.substring(3); // 9 digits
         String prefix = nationalDigits.substring(0, 2);
 
-        String network;
-        if (MTN_PREFIXES.contains(prefix)) {
-            network = "mtn";
-        } else if (TELECEL_PREFIXES.contains(prefix)) {
-            network = "telecel";
-        } else if (AIRTELTIGO_PREFIXES.contains(prefix)) {
-            network = "airteltigo";
-        } else {
-            throw ApiException.badRequest("invalid_phone",
-                    "Unrecognized Ghana mobile network operator prefix: 0" + prefix);
-        }
+        // A portable phone number does not identify its current network.
+        String network = "unknown";
+        if (!Set.of("24", "54", "55", "59", "25", "20", "50", "27", "57", "26", "56").contains(prefix))
+            throw ApiException.badRequest("invalid_phone", "Unrecognized Ghana mobile prefix");
 
         String canonicalE164 = "+" + digits;
         return new NormalizedPhone(canonicalE164, network, nationalDigits);

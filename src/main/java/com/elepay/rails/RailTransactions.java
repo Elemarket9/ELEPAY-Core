@@ -189,7 +189,7 @@ public class RailTransactions {
 
     /**
      * The request for refunding {@code original} over its own rail: same channel, account and network (bank
-     * or wallet institution), so rails that refund by crediting the payer (GhIPSS) know where to send it.
+     * or wallet institution), so rails that refund by crediting the payer know where to send it.
      */
     public Request refundRequestFor(RailTx original, String description) {
         String network = null;
@@ -600,7 +600,7 @@ public class RailTransactions {
                 SELECT id FROM rail_transaction
                 WHERE status IN ('created', 'pending', 'unknown') AND (:force OR next_check_at <= now())
                 -- Confirmations first: unsent payouts (which a kill switch may be holding) can never crowd
-                -- out the polling that confirms customers' payments (MTN confirms by polling only).
+                -- out the polling that confirms customers' payments.
                 ORDER BY (status = 'created' AND direction <> 'charge'), next_check_at
                 LIMIT :limit""")
                 .param("force", force).param("limit", limit).query(UUID.class).list();

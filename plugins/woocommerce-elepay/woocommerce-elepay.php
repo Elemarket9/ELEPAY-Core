@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: ELEPAY Payment Gateway for WooCommerce
- * Description: Accept direct Ghanaian payment rails (MTN MoMo, Telecel Cash, AT Money, GhIPSS GhQR, Direct Card) seamlessly on your WooCommerce store via ELEPAY.
+ * Description: Offer ELEPAY checkout in your WooCommerce store.
  * Version: 1.2.0
  * Author: ELEPAY Technologies Ltd
  * Text Domain: woocommerce-elepay

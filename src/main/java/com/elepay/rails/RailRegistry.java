@@ -32,13 +32,12 @@ public class RailRegistry {
     public String select(String direction, String channel, String network) {
         if ("sandbox".equals(defaultName)) return "sandbox"; // Only a test-classpath bean can supply this name.
         String name = switch (channel == null ? "" : channel.toLowerCase(java.util.Locale.ROOT)) {
-            case "momo" -> mobileMoneyRail(direction, network);
+            case "momo" -> network == null ? "" : network.toLowerCase(java.util.Locale.ROOT);
             case "bank" -> ("payout".equalsIgnoreCase(direction) && rails.containsKey(CustodianBankPaymentRail.RAIL_NAME))
                     ? CustodianBankPaymentRail.RAIL_NAME
-                    : "ghipss";
+                    : "bank";
             case "card" -> "card";
-            // GhQR is cleared by GhIPSS (interoperability gap Q-1: this channel had no route at all).
-            case "ghqr" -> "ghipss";
+            case "ghqr" -> "ghqr";
             default -> "";
         };
         if (name.isBlank() || !get(name).supports(direction, channel, network))
@@ -46,20 +45,6 @@ public class RailRegistry {
         return name;
     }
 
-    /**
-     * The network's own adapter when it is connected; otherwise GhIPSS mobile money interoperability, the
-     * national switch built to reach any network's wallet, if it is enabled for that network (gap M-1).
-     * Never another operator's adapter.
-     */
-    private String mobileMoneyRail(String direction, String network) {
-        if (network == null || network.isBlank()) return "";
-        String own = network.toLowerCase(java.util.Locale.ROOT);
-        PaymentRail direct = rails.get(own);
-        if (direct != null && direct.supports(direction, "momo", network)) return own;
-        PaymentRail ghipss = rails.get("ghipss");
-        if (ghipss != null && ghipss.supports(direction, "momo", network)) return "ghipss";
-        return own;
-    }
 
     public String defaultName() {
         return defaultName;

@@ -82,7 +82,7 @@ public class SpendingCategorizationService {
             if (desc.contains("market") || desc.contains("grocery") || desc.contains("shoprite") || desc.contains("supermarket")) {
                 category = Category.GROCERIES;
                 confidence = 0.85;
-            } else if (desc.contains("ecg") || desc.contains("gwcl") || desc.contains("water") || desc.contains("electric") || desc.contains("power")) {
+            } else if (desc.contains("water") || desc.contains("electric") || desc.contains("power")) {
                 category = Category.UTILITIES;
                 confidence = 0.90;
             } else if (desc.contains("bolt") || desc.contains("uber") || desc.contains("fuel") || desc.contains("shell") || desc.contains("total")) {

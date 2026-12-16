@@ -151,13 +151,13 @@ class PlatformSettingsIT extends PostgresTestBase {
         var keys = settings.list().stream().map(PlatformSettings.View::key).toList();
         assertThat(keys).doesNotHaveDuplicates();
         assertThat(keys).contains(
-                "checkout.fee.customer.momo_bps", "rails.mtn.fee_bps", "rails.routing.max_amount",
+                "checkout.fee.customer.momo_bps", "rails.routing.cost_bps.card", "rails.routing.max_amount",
                 "treasury.revenue_sweep.clawback_buffer", "compliance.aml.dormancy_days",
                 "compliance.retention.kyc_months", "compliance.alerts.critical_score", "risk.ato.reject_score",
                 "risk.velocity.window_24h.max_amount", "credit.underwriting.base_factor_rate",
                 "lending.delinquency.default_days", "agents.tier3.daily_limit", "wallet.limits.max_daily",
                 "payouts.large_payout_threshold", "settlement.max_hold_days", "fx.rate.ttl_minutes",
-                "bills.ecg.rate.commercial", "pos.reconciliation.max_tolerance", "kds.receipt.footer");
+                "pos.reconciliation.max_tolerance", "kds.receipt.footer");
         // Every stored default passes its own validation.
         for (var v : settings.list()) {
             assertThat(settings.validate(v.key(), v.defaultValue())).isEqualTo(v.defaultValue());

@@ -82,7 +82,7 @@ public class PosCheckoutGateway {
     }
 
     /**
-     * Records the GhQR the rail generated for a POS checkout. The customer scans that code, so the GhIPSS
+     * Records the GhQR the rail generated for a POS checkout. The customer scans that code, so the scheme
      * payment carries the checkout's rail reference and completes the checkout (gap Q-4).
      */
     @Transactional

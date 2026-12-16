@@ -215,13 +215,14 @@ class Operations {
     }
 
     /**
-     * MML AML Compliance Questionnaire §6B/§6C: exports all MTN MoMo transactions (successful and failed)
+     * Export transactions for an explicitly selected rail.
      * with Transaction ID, Transaction Date/Time, Transaction Amount, Transaction Status,
      * Credit Customer Name, and Debit Customer Name.
      */
-    @GetMapping("/compliance/mml-transactions")
+    @GetMapping("/compliance/rail-transactions")
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> mmlTransactions(
+    public List<Map<String, Object>> railTransactions(
+            @RequestParam String rail,
             @RequestParam(defaultValue = "30") int days,
             @RequestParam(defaultValue = "500") int limit) {
         Actor actor = Actor.current();
@@ -232,7 +233,7 @@ class Operations {
         int safeLimit = Math.max(1, Math.min(limit, 5000));
         return db.sql("""
                 SELECT rt.reference AS transaction_id,
-                       rt.rail_reference AS mtn_financial_id,
+                       rt.rail_reference AS rail_financial_id,
                        rt.created_at AS transaction_date_time,
                        rt.direction,
                        rt.amount AS amount_pesewas,
@@ -240,10 +241,10 @@ class Operations {
                        rt.status AS transaction_status,
                        CASE
                            WHEN rt.direction = 'charge' THEN COALESCE(NULLIF(m.trading_name, ''), 'ELEPAY Collection')
-                           ELSE COALESCE(NULLIF(rt.request->>'accountName', ''), rt.msisdn, 'MTN Recipient')
+                           ELSE COALESCE(NULLIF(rt.request->>'accountName', ''), rt.msisdn, 'Recipient')
                        END AS credit_customer_name,
                        CASE
-                           WHEN rt.direction = 'charge' THEN COALESCE(NULLIF(rt.request->>'customerName', ''), rt.msisdn, 'MTN Payer')
+                           WHEN rt.direction = 'charge' THEN COALESCE(NULLIF(rt.request->>'customerName', ''), rt.msisdn, 'Payer')
                            ELSE COALESCE(NULLIF(rt.request->>'customerName', ''), 'ELEPAY Disbursement')
                        END AS debit_customer_name,
                        rt.failure_reason
@@ -251,10 +252,11 @@ class Operations {
                 LEFT JOIN payment_attempt pa ON rt.purpose = 'checkout' AND pa.id = rt.purpose_id
                 LEFT JOIN checkout c ON c.id = pa.checkout_id
                 LEFT JOIN merchant m ON m.id = c.collector_id
-                WHERE rt.rail = 'mtn'
+                WHERE rt.rail = :rail
                   AND rt.created_at >= now() - make_interval(days => :days)
                 ORDER BY rt.created_at DESC
                 LIMIT :lim""")
+                .param("rail", rail)
                 .param("days", safeDays)
                 .param("lim", safeLimit)
                 .query().listOfRows();

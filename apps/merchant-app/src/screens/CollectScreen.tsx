@@ -86,7 +86,7 @@ export function CollectScreen({ client, merchant }: Props) {
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Request a Payment</Text>
         <Text style={styles.cardSub}>
-          Generate a live checkout link for MTN MoMo, Telecel Cash, AT Money, GhQR, Card, or ELEPAY Wallet.
+          Generate a live checkout link for the payment methods enabled for your store.
         </Text>
 
         <Text style={styles.label}>Amount ({getMobileConfig().currencySymbol.trim()})</Text>

@@ -267,7 +267,7 @@ Simulates end-to-end user journeys mirroring actual production financial lifecyc
    - Multi-actor workflow: Marketplace onboarding -> Ops review -> Seller invitations -> Dynamic payment link generation -> Customer wallet checkout -> Delayed settlement window -> Dispute resolution -> Merchant MoMo withdrawal -> Ledger drift verification.
 
 2. **`test_remittance_lifecycle.py` (International Remittance Lifecycle):**
-   - UK sender requests GBP-to-GHS quote -> Guaranteed rate locked with TTL -> Inbound corridor routing -> Recipient MTN MoMo payout -> Dual-currency journal posting -> Treasury float drawdown & rebalance alert.
+   - UK sender requests GBP-to-GHS quote -> Guaranteed rate locked with TTL -> Inbound corridor routing -> Recipient mobile money payout -> Dual-currency journal posting -> Treasury float drawdown & rebalance alert.
 
 3. **`test_network_chaos_recovery.py` (Adverse Network Recovery & Chaos Resilience):**
    - Rail submission experiences 504 Gateway Timeout -> Charge placed in `unknown` status without duplicate submission -> Customer repeat attempt returns same pending attempt -> Status query recovery confirms provider outcome -> Callback replay assault handled safely -> 4-way statement reconciliation matches.

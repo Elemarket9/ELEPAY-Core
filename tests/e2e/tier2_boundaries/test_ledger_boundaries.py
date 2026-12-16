@@ -177,7 +177,7 @@ class TestLedgerBoundaries(OpaqueTestCase):
             "POST",
             "/v1/wallet/topups",
             token=customer["token"],
-            body={"amount": -500, "method": "momo", "phone": "0245550005", "network": "mtn"},
+            body={"amount": -500, "method": "momo", "phone": "0245550005", "network": "demo"},
             idempotency_key=unique_uuid(),
             expected_status=[400, 422],
         )
@@ -188,7 +188,7 @@ class TestLedgerBoundaries(OpaqueTestCase):
             "POST",
             "/v1/wallet/topups",
             token=customer["token"],
-            body={"amount": 0, "method": "momo", "phone": "0245550005", "network": "mtn"},
+            body={"amount": 0, "method": "momo", "phone": "0245550005", "network": "demo"},
             idempotency_key=unique_uuid(),
             expected_status=[400, 422],
         )

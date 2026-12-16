@@ -35,6 +35,10 @@ class ReconciliationServiceTest extends PostgresTestBase {
 
     @BeforeEach
     void setUp() {
+        db.sql("""
+                INSERT INTO partner_fee_schedule (rail, version, fee_bps, fixed_fee_pesewas, cap_pesewas)
+                VALUES ('mtn', 1, 100, 0, 1000) ON CONFLICT DO NOTHING
+                """).update();
         api = new TestApi(port);
         String s = UUID.randomUUID().toString().substring(0, 8);
         opsToken = api.token("ops-recon-" + s, "ops");

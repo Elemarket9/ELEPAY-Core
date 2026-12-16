@@ -1,7 +1,7 @@
 package com.elepay.merchant;
 
 import com.elepay.common.ApiException;
-import com.elepay.common.FirebasePushService;
+import com.elepay.common.PushService;
 import com.elepay.identity.Actor;
 import java.util.List;
 import java.util.Map;
@@ -18,17 +18,17 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Authenticated Firebase Cloud Messaging (FCM) device token registration endpoints.
- * Mobile and web clients register their FCM token on sign-in and unregister on sign-out.
+ * Authenticated push device token registration endpoints.
+ * Mobile and web clients register their device token on sign-in and unregister on sign-out.
  */
 @RestController
 @RequestMapping("/v1/notifications/devices")
 class PushNotificationController {
 
-    private final FirebasePushService pushService;
+    private final PushService pushService;
     private final MerchantAccess merchantAccess;
 
-    PushNotificationController(FirebasePushService pushService, MerchantAccess merchantAccess) {
+    PushNotificationController(PushService pushService, MerchantAccess merchantAccess) {
         this.pushService = pushService;
         this.merchantAccess = merchantAccess;
     }
@@ -39,7 +39,7 @@ class PushNotificationController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    FirebasePushService.RegisteredDevice register(@RequestBody RegisterDeviceRequest request) {
+    PushService.RegisteredDevice register(@RequestBody RegisterDeviceRequest request) {
         if (request == null) {
             throw ApiException.badRequest("invalid_request", "Request body is required");
         }
@@ -61,9 +61,9 @@ class PushNotificationController {
     @GetMapping
     Map<String, Object> list() {
         Actor actor = Actor.current();
-        List<FirebasePushService.RegisteredDevice> devices = pushService.listDevices(actor.subject());
+        List<PushService.RegisteredDevice> devices = pushService.listDevices(actor.subject());
         return Map.of(
-                "fcmEnabled", pushService.isEnabled(),
+                "pushEnabled", pushService.isEnabled(),
                 "devices", devices
         );
     }
@@ -83,7 +83,7 @@ class PushNotificationController {
                 ? token
                 : (body != null ? body.token() : null);
         if (effectiveToken == null || effectiveToken.isBlank()) {
-            throw ApiException.badRequest("token_required", "FCM token is required");
+            throw ApiException.badRequest("token_required", "device token is required");
         }
         Actor actor = Actor.current();
         boolean removed = pushService.unregisterDevice(actor.subject(), effectiveToken);

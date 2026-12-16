@@ -1,6 +1,6 @@
 package com.elepay.growth;
 
-import com.elepay.common.FirebasePushService;
+import com.elepay.common.PushService;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -24,14 +24,14 @@ public class NotificationTimingService {
     private static final Logger log = LoggerFactory.getLogger(NotificationTimingService.class);
 
     private final JdbcClient db;
-    private final FirebasePushService pushService;
+    private final PushService pushService;
 
     public NotificationTimingService(JdbcClient db) {
         this(db, null);
     }
 
     @Autowired
-    public NotificationTimingService(JdbcClient db, @Autowired(required = false) FirebasePushService pushService) {
+    public NotificationTimingService(JdbcClient db, @Autowired(required = false) PushService pushService) {
         this.db = db;
         this.pushService = pushService;
     }
@@ -170,7 +170,7 @@ public class NotificationTimingService {
                     )
             );
         } catch (Exception e) {
-            log.warn("FCM push dispatch failed for notification {} customer {}: {}",
+            log.warn("Push dispatch failed for notification {} customer {}: {}",
                     notificationId, customerId, e.getMessage());
         }
     }

@@ -1,6 +1,6 @@
 === ELEPAY Payment Gateway for WooCommerce ===
 Contributors: elepay
-Tags: woocommerce, payment gateway, mobile money, mtn momo, telecel cash, at money, ghipss ghqr, ghana, direct cards
+Tags: woocommerce, payment gateway, ghana, elepay
 Requires at least: 5.8
 Tested up to: 6.7
 Requires PHP: 7.4
@@ -8,17 +8,11 @@ Stable tag: 1.2.0
 License: Apache-2.0
 License URI: https://www.apache.org/licenses/LICENSE-2.0
 
-Accept direct Ghanaian payment network rails (MTN MoMo, Telecel Cash, AT Money, GhIPSS GhQR, and Direct Card) on your WooCommerce store in Ghana Cedis (GHS).
+Offer ELEPAY checkout in Ghana cedis.
 
 == Description ==
 
-ELEPAY is the developer-first payment platform for Ghana, providing direct connections to national clearing and telecom acquiring rails without intermediate aggregators. This official WooCommerce payment gateway plugin lets you accept customer payments via:
-* **MTN Mobile Money (MoMo)**
-* **Telecel Cash**
-* **AT Money**
-* **GhIPSS GhQR (National Universal QR)**
-* **Direct Card (Visa, Mastercard, Gh-Link)**
-* **ELEPAY Wallet**
+Payment methods are determined by the checkout configuration.
 
 Features:
 * Outbound HMAC-SHA256 v2 request signing with distributed nonce replay protection
@@ -55,6 +49,6 @@ Yes, it fully declares compatibility with WooCommerce High-Performance Order Sto
 
 = 1.2.0 =
 * Official ELEPAY WooCommerce payment gateway with direct Ghanaian rails.
-* Added support for MTN MoMo, Telecel Cash, AT Money, GhIPSS GhQR, Direct Card, and Wallet.
+* Added checkout support.
 * Added HMAC-SHA256 v2 request signing and webhook signature verification with replay protection.
 * Added WooCommerce Cart & Checkout Blocks integration.

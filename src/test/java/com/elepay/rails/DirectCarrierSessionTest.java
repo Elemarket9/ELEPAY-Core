@@ -21,7 +21,7 @@ class DirectCarrierSessionTest extends PostgresTestBase {
         long amountPesewas = 25000L; // 250.00 GHS
 
         var session = sessionService.createSession(
-                DirectCarrierSessionService.Carrier.MTN,
+                new DirectCarrierSessionService.Carrier("MTN"),
                 DirectCarrierSessionService.SessionType.COLLECTION,
                 referenceId,
                 "MOBILE_MONEY",
@@ -48,7 +48,7 @@ class DirectCarrierSessionTest extends PostgresTestBase {
 
         // Find by carrier and reference
         var foundByRef = sessionService.findByCarrierAndReference(
-                DirectCarrierSessionService.Carrier.MTN,
+                new DirectCarrierSessionService.Carrier("MTN"),
                 referenceId
         );
         assertThat(foundByRef).isPresent();

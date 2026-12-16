@@ -917,7 +917,7 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
             <label>Checkout Reference<input className="mono" value={form.checkout} onChange={(e) => setForm({ ...form, checkout: e.target.value })} placeholder="chk_..." required /></label>
             <label>Allocation Line #<input inputMode="numeric" value={form.line} onChange={(e) => setForm({ ...form, line: e.target.value })} required /></label>
             <label>Disputed Amount ({appConfig.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="50.00" required /></label>
-            <label>Bank / MTN Case Ref (optional)<input className="mono" value={form.caseReference} onChange={(e) => setForm({ ...form, caseReference: e.target.value })} placeholder="MML-CASE-001" /></label>
+            <label>Provider Case Ref (optional)<input className="mono" value={form.caseReference} onChange={(e) => setForm({ ...form, caseReference: e.target.value })} placeholder="CASE-001" /></label>
           </div>
           <label>Reason<input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="Customer reported unauthorized debit or non-delivery" required /></label>
           <button type="submit" disabled={submittingOpen}>{submittingOpen ? "Opening…" : "Open Dispute"}</button>
@@ -1166,8 +1166,8 @@ export interface ModuleSwitchRow {
 
 const PAYMENT_SWITCHES: Record<string, [string, string]> = {
   "card-payments": ["Card payments", "New card payments and card tokenisation (online checkout and in-store)."],
-  "mtn-collections": ["MTN MoMo payments in", "Customers paying by MTN Mobile Money."],
-  "mtn-payouts": ["MTN MoMo payouts", "Paying merchants and customers out to MTN Mobile Money."],
+  "mtn-collections": ["Mobile money payments in", "Customers paying by mobile money."],
+  "mtn-payouts": ["Mobile money payouts", "Paying merchants and customers out to mobile money."],
   "pos-elepay-tenders": ["ELEPAY payments at the till", "MoMo push, GhQR, card and tap-to-pay processed by ELEPAY at POS tills. Needs a payments licence; cash is always allowed."],
   "pos-recorded-tenders": ["Non-cash records at the till", "Recording payments the restaurant receives directly: its own MoMo number, card machine or POS, and bank transfers."],
 };
@@ -1556,7 +1556,7 @@ function CustodianTrust({ canManageFinance }: { canManageFinance: boolean }) {
 
       <PlatformRevenueSweepPanel canManageFinance={canManageFinance} onSwept={load} />
 
-      <MtnCompliancePanel />
+      <TransactionExportPanel />
     </div>
   );
 }
@@ -1823,23 +1823,9 @@ function CustodianConfigEditor({ config, onUpdated }: { config: TrustAccountConf
   );
 }
 
-interface MtnBalanceResponse {
-  available: boolean;
-  availableBalancePesewas: number;
-  currency: string;
-  message: string;
-}
-
-interface MtnAccountValidationResponse {
-  checked: boolean;
-  active: boolean;
-  msisdn: string;
-  message: string;
-}
-
 interface MmlTransactionRow {
   transaction_id: string;
-  mtn_financial_id: string | null;
+  rail_financial_id: string | null;
   transaction_date_time: string;
   direction: string;
   amount_pesewas: number;
@@ -1856,62 +1842,21 @@ function csvSafeCell(v: unknown): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-function MtnCompliancePanel() {
-  const [balMsg, setBalMsg] = useState<string | null>(null);
-  const [msisdn, setMsisdn] = useState("");
-  const [valResult, setValResult] = useState<MtnAccountValidationResponse | null>(null);
+function TransactionExportPanel() {
+  const [rail, setRail] = useState("");
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  async function checkBalance(direction: "charge" | "payout") {
-    setBusy(true);
-    setBalMsg(null);
-    try {
-      const res = await api<MtnBalanceResponse>(`/v1/ops/mtn/balance?direction=${direction}`);
-      setBalMsg(
-        res.available
-          ? `MTN ${direction === "charge" ? "Collection" : "Disbursement"} Float: ${formatMoney(res.availableBalancePesewas, res.currency)}`
-          : res.message,
-      );
-    } catch (e) {
-      setBalMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function validateMsisdn(e: React.FormEvent) {
-    e.preventDefault();
-    if (!msisdn.trim()) return;
-    setBusy(true);
-    setValResult(null);
-    try {
-      const res = await api<MtnAccountValidationResponse>(
-        `/v1/ops/mtn/validate-account?direction=payout&msisdn=${encodeURIComponent(msisdn.trim())}`,
-      );
-      setValResult(res);
-    } catch (err) {
-      setValResult({
-        checked: false,
-        active: false,
-        msisdn: msisdn.trim(),
-        message: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function downloadMmlCsv() {
     setBusy(true);
     setExportMsg(null);
     try {
       const rows = await api<MmlTransactionRow[]>(
-        `/v1/ops/compliance/mml-transactions?days=${appConfig.opsMmlExportDays}&limit=${appConfig.opsMmlExportLimit}`,
+        `/v1/ops/compliance/rail-transactions?rail=${encodeURIComponent(rail)}&days=${appConfig.opsMmlExportDays}&limit=${appConfig.opsMmlExportLimit}`,
       );
       const header = [
         "Transaction ID",
-        "MTN Financial ID",
+        "Rail reference",
         "Transaction Date/Time",
         "Direction",
         `Transaction Amount (${appConfig.defaultCurrency})`,
@@ -1925,7 +1870,7 @@ function MtnCompliancePanel() {
         ...rows.map((r) =>
           [
             r.transaction_id,
-            r.mtn_financial_id ?? "",
+            r.rail_financial_id ?? "",
             r.transaction_date_time,
             r.direction,
             (Number(r.amount_pesewas) / 100).toFixed(2),
@@ -1942,12 +1887,12 @@ function MtnCompliancePanel() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `elepay_mml_aml_transactions_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `elepay_rail_transactions_${new Date().toISOString().slice(0, 10)}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setExportMsg(`Exported ${rows.length} MTN transactions in MML AML §6C format.`);
+      setExportMsg(`Exported ${rows.length} transactions.`);
     } catch (err) {
       setExportMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1957,41 +1902,14 @@ function MtnCompliancePanel() {
 
   return (
     <section className="panel" style={{ marginTop: "1rem" }}>
-      <h3>MTN Ghana Rail &amp; MML AML Compliance Tools</h3>
-      <p className="small muted">
-        Live MTN MoMo OpenAPI float checks, subscriber account validation (UAT Sheets 4–5), and MML AML §6C transaction extract.
-      </p>
-      <div className="flex-row" style={{ marginBottom: "0.75rem" }}>
-        <button type="button" className="secondary small" disabled={busy} onClick={() => void checkBalance("charge")}>
-          Check MTN Collection Float
-        </button>
-        <button type="button" className="secondary small" disabled={busy} onClick={() => void checkBalance("payout")}>
-          Check MTN Disbursement Float
-        </button>
-        <button type="button" className="small" disabled={busy} onClick={() => void downloadMmlCsv()}>
-          Export MML AML Transactions (CSV)
+      <h3>Transaction export</h3>
+      <label>Rail code<input value={rail} onChange={e => setRail(e.target.value.trim())} /></label>
+      <div>
+        <button type="button" className="small" disabled={busy || !rail} onClick={() => void downloadMmlCsv()}>
+          Export rail Transactions (CSV)
         </button>
       </div>
-      {balMsg && <p className="notice" style={{ marginTop: 0 }}>{balMsg}</p>}
-      {exportMsg && <p className="notice ok" style={{ marginTop: 0 }}>{exportMsg}</p>}
-
-      <form onSubmit={(e) => void validateMsisdn(e)} className="flex-row" style={{ marginTop: "0.75rem" }}>
-        <input
-          className="mono"
-          value={msisdn}
-          onChange={(e) => setMsisdn(e.target.value)}
-          placeholder="Validate MTN MSISDN (e.g. 0241234567)"
-          style={{ maxWidth: "280px", margin: 0 }}
-        />
-        <button type="submit" className="secondary small" style={{ margin: 0 }} disabled={busy}>
-          Validate Account
-        </button>
-      </form>
-      {valResult && (
-        <p className={`notice ${valResult.checked && valResult.active ? "ok" : "warn"}`} style={{ marginTop: "0.65rem" }}>
-          <strong className="mono">{valResult.msisdn}</strong> — {valResult.message}
-        </p>
-      )}
+      {exportMsg && <p className="notice">{exportMsg}</p>}
     </section>
   );
 }
