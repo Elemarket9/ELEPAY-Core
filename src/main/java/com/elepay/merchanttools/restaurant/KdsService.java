@@ -393,16 +393,21 @@ public class KdsService {
         String window = since == 0
                 ? " AND t.status IN ('NEW', 'PREPARING', 'READY')"
                 : " AND (t.change_seq > :since OR t.updated_at > now() - make_interval(secs => :overlap))";
+        // Fill the page with unseen changes first. Otherwise recent replays can fill every
+        // page and keep a screen polling the same cursor instead of sending its queued work.
+        String pageOrder = since == 0 ? "t.change_seq" : "(t.change_seq <= :since), t.change_seq";
         var query = db.sql("SELECT " + TICKET_COLS_T + TICKET_FROM_T + branchJoin
                         + " WHERE t.merchant_id = :m" + branchFilter + window + stationFilter
-                        + " ORDER BY t.change_seq LIMIT " + (syncPageSize + 1))
+                        + " ORDER BY " + pageOrder + " LIMIT " + (syncPageSize + 1))
                 .param("m", merchantId);
         if (branchId != null) query = query.param("branchId", branchId);
         if (since != 0) query = query.param("since", since).param("overlap", syncOverlapSeconds);
         if (stationId != null) query = query.param("station", stationId);
         List<KdsTicket> tickets = new ArrayList<>(query.query(KdsTicket.class).list());
-        boolean hasMore = tickets.size() > syncPageSize;
-        if (hasMore) tickets = new ArrayList<>(tickets.subList(0, syncPageSize));
+        // An extra overlap row is not another page of new changes.
+        boolean hasMore = tickets.size() > syncPageSize && tickets.get(syncPageSize).changeSeq() > since;
+        if (tickets.size() > syncPageSize) tickets.remove(syncPageSize);
+        if (since != 0) tickets.sort(java.util.Comparator.comparingLong(KdsTicket::changeSeq));
 
         Map<UUID, List<KdsItem>> items = new LinkedHashMap<>();
         for (KdsTicket t : tickets) items.put(t.id(), new ArrayList<>());

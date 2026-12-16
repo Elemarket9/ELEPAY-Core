@@ -175,6 +175,34 @@ class KdsReliabilityTest extends PostgresTestBase {
     }
 
     @Test
+    @DisplayName("A burst larger than the page size drains even while every ticket is inside the replay window")
+    void syncPrioritizesNewChangesOverReplays() {
+        var smallPages = new KdsService(db, stations, printing, 3600, 2);
+        var a = ticket(order(), null);
+        var b = ticket(order(), null);
+        var c = ticket(order(), null);
+        var d = ticket(order(), null);
+        var e = ticket(order(), null);
+
+        var first = smallPages.sync(merchantId, 0, null);
+        assertThat(first.tickets()).extracting(v -> v.ticket().id()).containsExactly(a.id(), b.id());
+        assertThat(first.hasMore()).isTrue();
+        var second = smallPages.sync(merchantId, first.cursor(), null);
+        assertThat(second.tickets()).extracting(v -> v.ticket().id()).containsExactly(c.id(), d.id());
+        assertThat(second.cursor()).isGreaterThan(first.cursor());
+        assertThat(second.hasMore()).isTrue();
+        var last = smallPages.sync(merchantId, second.cursor(), null);
+        assertThat(last.tickets()).hasSize(2).extracting(v -> v.ticket().id()).contains(e.id());
+        assertThat(last.cursor()).isGreaterThan(second.cursor());
+        assertThat(last.hasMore()).isFalse();
+
+        var replay = smallPages.sync(merchantId, last.cursor(), null);
+        assertThat(replay.tickets()).hasSize(2);
+        assertThat(replay.cursor()).isEqualTo(last.cursor());
+        assertThat(replay.hasMore()).isFalse();
+    }
+
+    @Test
     @DisplayName("Printer stations get a ticket; only one device prints it; failures retry then alert")
     void printJobsClaimedOnceAndRetried() {
         var grill = stations.create(merchantId, new KitchenStationService.StationInput(
