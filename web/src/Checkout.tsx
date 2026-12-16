@@ -4,6 +4,7 @@ import { api, ApiError, newKey } from "./api";
 import { getToken, oidcEnabled, signIn } from "./auth";
 import { config } from "./config";
 import { formatMoney, normalizeGhanaPhone, parseMoney } from "./money";
+import { readPayer, savePayer, tapMethod } from "./tapPay";
 import {
   BrandMark,
   IconAlertTriangle,
@@ -99,12 +100,15 @@ Thank you for your payment!
 /**
  * Universal Checkout with QR code presentation and itemized split-order receipts.
  */
-export function Checkout({ reference }: { reference: string }) {
+export function Checkout({ reference, tapped = false }: { reference: string; tapped?: boolean }) {
   const [checkout, setCheckout] = useState<PublicCheckout | null>(null);
   const [status, setStatus] = useState<PaymentStatus | null>(null);
   const [method, setMethod] = useState("");
-  const [phone, setPhone] = useState("");
-  const [network, setNetwork] = useState("");
+  // Only a tap at a till uses the number kept on this phone; payment links opened elsewhere never show it.
+  const [payer] = useState(() => (tapped ? readPayer() : null));
+  const [phone, setPhone] = useState(payer?.phone ?? "");
+  const [network, setNetwork] = useState(payer?.network ?? "");
+  const [remember, setRemember] = useState(payer !== null);
   const [showQr, setShowQr] = useState(false);
   const [qrCodeUrl, setQrCodeUrl] = useState<string | null>(null);
   const [railQrPayload, setRailQrPayload] = useState<string | null>(null);
@@ -119,14 +123,15 @@ export function Checkout({ reference }: { reference: string }) {
 
   const refresh = useCallback(async (preserveError = false) => {
     try {
-      const [c, s] = await Promise.all([
+      const [c, s, signedIn] = await Promise.all([
         api<PublicCheckout>(`/v1/public/checkouts/${reference}`, { anonymous: true }),
         api<PaymentStatus>(`/v1/public/checkouts/${reference}/status`, { anonymous: true }),
+        tapped ? getToken().then((t) => t !== null && t !== undefined && t !== "").catch(() => false) : false,
       ]);
       setCheckout(c);
       const networks = c.momoNetworks ?? [];
       setNetwork(prev => networks.includes(prev) ? prev : networks[0] ?? "");
-      setMethod((prev) => resolveInitialMethod(c.methods, prev));
+      setMethod((prev) => resolveInitialMethod(c.methods, prev || (tapped ? tapMethod(c.methods, signedIn) : undefined)));
       setStatus(s);
       if (s.qrPayload) setRailQrPayload(s.qrPayload);
       if (s.status === "paid" || s.railStatus === "failed") {
@@ -138,7 +143,7 @@ export function Checkout({ reference }: { reference: string }) {
         setError(e instanceof ApiError ? e.message : "No connection. Your payment reference is " + reference + ".");
       }
     }
-  }, [reference, clearIdempotencyKey]);
+  }, [reference, clearIdempotencyKey, tapped]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -200,6 +205,7 @@ export function Checkout({ reference }: { reference: string }) {
       } else {
         const msisdn = normalizeGhanaPhone(phone);
         if (method === "momo" && !msisdn) throw new ApiError(400, "invalid_phone", "Enter your MoMo number, e.g. 024 123 4567");
+        if (tapped && method === "momo") savePayer(remember ? { phone, network } : null);
         const result = await api<PaymentStatus>(`/v1/public/checkouts/${reference}/pay`, {
           method: "POST", anonymous: true, idempotencyKey: key,
           body: method === "momo" ? { method, phone: msisdn, network } : { method },
@@ -473,6 +479,12 @@ export function Checkout({ reference }: { reference: string }) {
                             required
                           />
                         </label>
+                        {tapped && (
+                          <label className="flex-row" style={{ gap: "0.5rem", marginTop: "0.6rem" }}>
+                            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} style={{ width: "auto" }} />
+                            Keep this number on this phone for next time
+                          </label>
+                        )}
                       </div>
                     )}
 

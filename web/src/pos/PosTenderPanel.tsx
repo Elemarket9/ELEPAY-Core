@@ -175,6 +175,11 @@ interface PosTenderPanelProps {
   onPartialPaid?: (order: PosOrder) => Promise<void> | void;
 }
 
+export function tapHeadline(s: { waiting: boolean; tapped: boolean }): string {
+  if (s.tapped) return "Phone connected. Waiting for the customer to approve";
+  return s.waiting ? "Ready. Tap the customer's phone on the tag" : "Tap window closed";
+}
+
 interface DigitalCheckoutFallback {
   id: string;
   reference: string;
@@ -232,6 +237,7 @@ export function PosTenderPanel({
   const [nfcResult, setNfcResult] = useState<NormalizedNfcTapResult | null>(null);
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [partialNotice, setPartialNotice] = useState<string | null>(null);
+  const [tapStatus, setTapStatus] = useState({ waiting: false, tapped: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -259,7 +265,7 @@ export function PosTenderPanel({
   }, [merchantId]);
 
   useEffect(() => {
-    if (!elepayTendersAllowed && (mode === "MOMO" || mode === "GHQR" || mode === "NFC_CARD")) {
+    if (!elepayTendersAllowed && (mode === "TAP" || mode === "MOMO" || mode === "GHQR" || mode === "NFC_CARD")) {
       setMode("CASH");
     }
   }, [elepayTendersAllowed, mode]);
@@ -366,7 +372,8 @@ export function PosTenderPanel({
     }
   }, [handleSettledOrder, onModuleDisabled, splitKey, stopPolling]);
 
-  const startPolling = useCallback((orderObj: PosOrder, refToPoll: string, usedFallbackCheckout: boolean) => {
+  // After a tap the customer can try again on their own phone, so one failed attempt does not end the wait.
+  const startPolling = useCallback((orderObj: PosOrder, refToPoll: string, usedFallbackCheckout: boolean, customerCanRetry = false) => {
     stopPolling();
     const gen = ++pollGenRef.current;
     usedFallbackRef.current = usedFallbackCheckout;
@@ -383,7 +390,7 @@ export function PosTenderPanel({
           setPollStatus(st.railStatus && isTerminalStatusFailed(st.railStatus) ? st.railStatus : st.status);
           if (isTerminalStatusPaid(st.status)) {
             await completeDigitalOrder(orderObj, usedFallbackCheckout);
-          } else if (isPollStatusFailed(st)) {
+          } else if (customerCanRetry ? isTerminalStatusFailed(st.status) : isPollStatusFailed(st)) {
             stopPolling();
             const failedLabel = (isTerminalStatusFailed(st.railStatus) ? st.railStatus : st.status) ?? "failed";
             setError(st.message || `Payment ${failedLabel.toLowerCase()}.`);
@@ -531,6 +538,46 @@ export function PosTenderPanel({
       setBusy(false);
     }
   }
+
+  /** Shows this bill on the till's NFC tag. Repeating it reuses the same checkout, so it can never charge twice. */
+  async function startTap() {
+    setError(null);
+    setPartialNotice(null);
+    if (!terminalId) {
+      setError("Choose this till's terminal first.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const ord = await ensureOrder();
+      setActiveOrder(ord);
+      const shown = await api<{ checkoutRef: string; payUrl: string }>(`/v1/pos/orders/${ord.id}/tap`, {
+        body: { terminalId, ...(splitKey ? { splitKey } : {}) },
+      });
+      setTapStatus({ waiting: true, tapped: false });
+      setPendingRef(shown.checkoutRef);
+      setCheckoutRef(shown.checkoutRef);
+      setQrPayload(shown.payUrl);
+      startPolling(ord, shown.checkoutRef, false, true);
+    } catch (err) {
+      if (isFeatureNotEnabled(err)) { onModuleDisabled(); return; }
+      setError(err instanceof ApiError ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tapOrderId = mode === "TAP" && pendingRef ? activeOrder?.id ?? null : null;
+  useEffect(() => {
+    if (!tapOrderId) return;
+    let stopped = false;
+    const timer = setInterval(() => {
+      api<{ waiting: boolean; tapped: boolean }>(`/v1/pos/orders/${tapOrderId}/tap`)
+        .then((s) => { if (!stopped) setTapStatus(s); })
+        .catch(() => { /* keep the last known state through a dropped connection */ });
+    }, config.posPollIntervalMs);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [tapOrderId]);
 
   async function startMomoPush() {
     setError(null);
@@ -816,6 +863,12 @@ export function PosTenderPanel({
             Bank
           </button>
         )}
+        {elepayTendersAllowed && terminalId && showTender("TAP") && (
+          <button type="button" className={mode === "TAP" ? "active" : ""} onClick={() => { setMode("TAP"); setError(null); }}>
+            <IconSmartphone size={17} />
+            Tap phone
+          </button>
+        )}
         {elepayTendersAllowed && showTender("MOMO") && (
           <button type="button" className={mode === "MOMO" ? "active" : ""} onClick={() => { setMode("MOMO"); setError(null); }}>
             <IconSmartphone size={17} />
@@ -844,7 +897,7 @@ export function PosTenderPanel({
           <div className="flex-row" style={{ marginBottom: "0.5rem" }}>
             <span className="spinner" />
             <div>
-              <strong>Awaiting live rail confirmation</strong>
+              <strong>{mode === "TAP" ? tapHeadline(tapStatus) : "Awaiting live rail confirmation"}</strong>
               <div className="small">
                 Ref <span className="mono">{pendingRef}</span>
                 {pollStatus && <> · Status: <strong>{pollStatus}</strong></>}
@@ -858,14 +911,26 @@ export function PosTenderPanel({
               <strong className="mono">*170# → 6 (My Wallet) → 3 (My Approvals)</strong> if no prompt appeared.
             </p>
           )}
+          {mode === "TAP" && !tapStatus.tapped && (
+            <p className="notice" style={{ margin: "0 0 0.65rem" }}>
+              {tapStatus.waiting
+                ? "Ask the customer to unlock their phone and hold it to the tag. If it has no NFC, they can scan the code below."
+                : "The tag has stopped showing this bill. Show it again when the customer is ready."}
+            </p>
+          )}
+          {mode === "TAP" && !tapStatus.waiting && !tapStatus.tapped && (
+            <button type="button" className="small" style={{ marginBottom: "0.65rem" }} onClick={() => void startTap()} disabled={busy}>
+              Show bill again
+            </button>
+          )}
           {verifyNotice && <p className="notice warn" role="status" style={{ marginBottom: "0.65rem" }}>{verifyNotice}</p>}
           {qrImage && (
             <div className="qr-frame" style={{ margin: "0.65rem 0" }}>
-              <img src={qrImage} alt="EMVCo GhQR code" width={200} height={200} />
+              <img src={qrImage} alt={mode === "TAP" ? "Code that opens this bill" : "EMVCo GhQR code"} width={200} height={200} />
               {qrReference && <p className="small mono" style={{ margin: "0.25rem 0 0" }}>GhQR Ref: {qrReference}</p>}
             </div>
           )}
-          {qrPayload && (
+          {qrPayload && mode !== "TAP" && (
             <details style={{ marginBottom: "0.65rem" }}>
               <summary className="small muted" style={{ cursor: "pointer" }}>EMVCo Payload</summary>
               <p className="small mono" style={{ wordBreak: "break-all", marginTop: "0.3rem" }}>{qrPayload}</p>
@@ -974,6 +1039,16 @@ export function PosTenderPanel({
                 {busy
                   ? "Recording…"
                   : `Record Bank Transfer (${formatMoney(parsedBankAmt ?? remainingPesewas)})`}
+              </button>
+            </div>
+          )}
+
+          {mode === "TAP" && (
+            <div>
+              <p className="small muted">The customer taps their own phone on this till's tag, and this bill opens for them to approve.</p>
+              <button type="button" className="large full-width" onClick={() => void startTap()} disabled={busy}>
+                <IconSmartphone size={17} />
+                {busy ? "Sending bill to the tag…" : `Ready to tap (${formatMoney(remainingPesewas)})`}
               </button>
             </div>
           )}

@@ -15,6 +15,7 @@ public final class PosDevicePaths {
             Pattern.compile("^/v1/pos/carts(?:/.*)?$"),
             Pattern.compile("^/v1/pos/shifts(?:/.*)?$"),
             Pattern.compile("^/v1/pos/terminals/" + SEG + "/events$"),
+            Pattern.compile("^/v1/pos/terminals/" + SEG + "/tap-point$"),
             Pattern.compile("^/v1/pos/tenders/available$"),
             Pattern.compile("^/v1/pos/sync$")
     );

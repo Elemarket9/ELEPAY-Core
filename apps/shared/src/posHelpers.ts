@@ -4,7 +4,7 @@ import type { CatalogRow } from "./types";
 
 export type OrderType = "RETAIL" | "DINE_IN" | "TAKEAWAY" | "DELIVERY";
 export type MomoNetwork = "mtn" | "telecel" | "airteltigo";
-export type TenderMode = "CASH" | "MOMO" | "GHQR" | "CARD";
+export type TenderMode = "CASH" | "TAP" | "MOMO" | "GHQR" | "CARD";
 
 export const ORDER_TYPES: { value: OrderType; label: string }[] = [
   { value: "DINE_IN", label: "Dine-In" },

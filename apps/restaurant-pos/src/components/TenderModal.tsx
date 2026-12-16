@@ -44,6 +44,7 @@ const TENDER_BUTTONS = [
   ["EXTERNAL_POS", "Ext POS"],
   ["EXTERNAL_CARD", "Ext Card"],
   ["BANK_TRANSFER", "Bank"],
+  ["TAP", "Tap phone"],
   ["MOMO", "ELEPAY MoMo"],
   ["GHQR", "ELEPAY GhQR"],
   ["CARD", "ELEPAY Card"],
@@ -132,6 +133,7 @@ interface Props {
   onClose: () => void;
   client: ElepayClient;
   merchantId: string;
+  terminalId: string | null;
   totalPesewas: number;
   ensureOrder: () => Promise<PosOrder>;
   onOrderPaid: (order: PosOrder) => Promise<void>;
@@ -146,6 +148,7 @@ export function TenderModal({
   onClose,
   client,
   merchantId,
+  terminalId,
   totalPesewas,
   ensureOrder,
   onOrderPaid,
@@ -167,6 +170,7 @@ export function TenderModal({
   const [pollStatus, setPollStatus] = useState<string | null>(null);
   const [qrPayload, setQrPayload] = useState<string | null>(null);
   const [cardPayUrl, setCardPayUrl] = useState<string | null>(null);
+  const [tapStatus, setTapStatus] = useState({ waiting: false, tapped: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -224,7 +228,7 @@ export function TenderModal({
   }, [client, merchantId, visible]);
 
   useEffect(() => {
-    if (!elepayTendersAllowed && (mode === "MOMO" || mode === "GHQR" || mode === "CARD")) {
+    if (!elepayTendersAllowed && (mode === "TAP" || mode === "MOMO" || mode === "GHQR" || mode === "CARD")) {
       setMode("CASH");
     }
   }, [elepayTendersAllowed, mode]);
@@ -397,7 +401,8 @@ export function TenderModal({
   );
 
   const startPolling = useCallback(
-    (ord: PosOrder, refToPoll: string, usedFallback: boolean) => {
+    // After a tap the customer can try again on their own phone, so one failed attempt does not end the wait.
+    (ord: PosOrder, refToPoll: string, usedFallback: boolean, customerCanRetry = false) => {
       stopPolling();
       const { tenderPollIntervalMs, tenderPollMaxMs } = getMobileConfig();
       const gen = ++pollGenRef.current;
@@ -418,7 +423,7 @@ export function TenderModal({
             await completeDigitalOrder(ord, usedFallback, false);
           } else if (
             isTerminalStatusFailed(st.status) ||
-            (st.status.toLowerCase() === "open" && isTerminalStatusFailed(st.railStatus))
+            (!customerCanRetry && st.status.toLowerCase() === "open" && isTerminalStatusFailed(st.railStatus))
           ) {
             stopPolling();
             attemptKeyRef.current = null;
@@ -675,6 +680,52 @@ export function TenderModal({
       setBusy(false);
     }
   }
+
+  /** Shows this bill on the till's NFC tag. Repeating it reuses the same checkout, so it can never charge twice. */
+  async function startTap() {
+    setError(null);
+    setNotice(null);
+    if (!terminalId) {
+      setError("Choose this till's terminal first.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const ord = await ensureOrder();
+      setActiveOrder(ord);
+      const shown = await client.call<{ checkoutRef: string; payUrl: string }>(`/v1/pos/orders/${ord.id}/tap`, {
+        body: { terminalId, ...(effectiveSplitKey ? { splitKey: effectiveSplitKey } : {}) },
+      });
+      setTapStatus({ waiting: true, tapped: false });
+      setPendingRef(shown.checkoutRef);
+      setQrPayload(shown.payUrl);
+      startPolling(ord, shown.checkoutRef, false, true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const tapOrderId = mode === "TAP" && pendingRef ? activeOrder?.id ?? null : null;
+  useEffect(() => {
+    if (!tapOrderId) return;
+    let stopped = false;
+    const timer = setInterval(() => {
+      client
+        .call<{ waiting: boolean; tapped: boolean }>(`/v1/pos/orders/${tapOrderId}/tap`)
+        .then((s) => {
+          if (!stopped) setTapStatus(s);
+        })
+        .catch(() => {
+          // Keep the last known state through a dropped connection.
+        });
+    }, getMobileConfig().tenderPollIntervalMs);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [client, tapOrderId]);
 
   async function startMomoPush() {
     setError(null);
@@ -1017,7 +1068,8 @@ export function TenderModal({
 
             <View style={styles.modeRow}>
               {TENDER_BUTTONS.filter(([k]) =>
-                (elepayTendersAllowed || (k !== "MOMO" && k !== "GHQR" && k !== "CARD")) &&
+                (k !== "TAP" || terminalId !== null) &&
+                (elepayTendersAllowed || (k !== "TAP" && k !== "MOMO" && k !== "GHQR" && k !== "CARD")) &&
                 allowedTenderModes([k], availableTenders).includes(k),
               ).map(([k, label]) => (
                 <Pressable
@@ -1040,7 +1092,27 @@ export function TenderModal({
             {pendingRef ? (
               <View style={styles.pendingBox}>
                 <ActivityIndicator color={colors.info} />
-                <Text style={styles.pendingTitle}>Awaiting live rail confirmation</Text>
+                <Text style={styles.pendingTitle}>
+                  {mode !== "TAP"
+                    ? "Awaiting live rail confirmation"
+                    : tapStatus.tapped
+                      ? "Phone connected. Waiting for the customer to approve"
+                      : tapStatus.waiting
+                        ? "Ready. Tap the customer's phone on the tag"
+                        : "Tap window closed"}
+                </Text>
+                {mode === "TAP" && !tapStatus.tapped && (
+                  <Text style={[styles.pendingMeta, { textAlign: "center" }]}>
+                    {tapStatus.waiting
+                      ? "Ask the customer to unlock their phone and hold it to the tag. If it has no NFC, they can scan the code below."
+                      : "The tag has stopped showing this bill. Show it again when the customer is ready."}
+                  </Text>
+                )}
+                {mode === "TAP" && !tapStatus.waiting && !tapStatus.tapped && (
+                  <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => void startTap()}>
+                    <Text style={styles.secondaryBtnText}>Show bill again</Text>
+                  </Pressable>
+                )}
                 <Text style={styles.pendingMeta}>
                   Ref: {pendingRef} · Status: {pollStatus ?? "PENDING"}
                 </Text>
@@ -1151,6 +1223,15 @@ export function TenderModal({
                       Record Bank Transfer ({formatMoney(bankAmountInput.trim() ? (parseMoney(bankAmountInput) ?? remainingDue) : remainingDue)})
                     </Text>
                   )}
+                </Pressable>
+              </View>
+            ) : mode === "TAP" ? (
+              <View>
+                <Text style={styles.mutedText}>
+                  The customer taps their own phone on this till's tag, and this bill opens for them to approve.
+                </Text>
+                <Pressable style={styles.primaryBtn} disabled={busy} onPress={() => void startTap()}>
+                  {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Ready to tap ({formatMoney(remainingDue)})</Text>}
                 </Pressable>
               </View>
             ) : mode === "MOMO" ? (

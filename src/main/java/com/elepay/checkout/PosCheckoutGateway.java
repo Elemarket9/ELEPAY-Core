@@ -118,6 +118,38 @@ public class PosCheckoutGateway {
         }
     }
 
+    /** A till checkout paid from the customer's ELEPAY wallet, which involves no rail and so no rail event. */
+    public record WalletCheckoutPaid(String reference, String method, UUID journalTx) {}
+
+    /**
+     * Wallet payments complete without a rail, so {@link #onRailSucceeded} never sees them. Without this, an order
+     * paid by wallet stayed unpaid until a till asked for confirmation.
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onWalletPaid(com.elepay.checkout.CheckoutPaidEvent event) {
+        CheckoutService.Checkout c = checkouts.load(event.reference(), false);
+        if ("wallet".equals(c.paymentMethod()) && c.journalTx() != null) {
+            events.publishEvent(new WalletCheckoutPaid(c.reference(), c.paymentMethod(), c.journalTx()));
+        }
+    }
+
+    /** True while a customer can still open this checkout and pay it, or has a payment in progress on it. */
+    public boolean isPayable(String reference) {
+        var c = checkouts.load(reference, false);
+        return "processing".equals(c.status()) || ("open".equals(c.status()) && !hasExpired(c));
+    }
+
+    /** True when the checkout ended without payment, so a till may replace it with a new one. */
+    public boolean hasLapsed(String reference) {
+        var c = checkouts.load(reference, false);
+        return "expired".equals(c.status()) || "cancelled".equals(c.status())
+                || ("open".equals(c.status()) && hasExpired(c));
+    }
+
+    private static boolean hasExpired(CheckoutService.Checkout c) {
+        return c.expiresAt() != null && c.expiresAt().isBefore(java.time.OffsetDateTime.now());
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public PaidEvidence requirePaid(String reference, UUID merchant, UUID branch, long amount) {
         var c = checkouts.load(reference, true);
@@ -144,4 +176,7 @@ public class PosCheckoutGateway {
     }
 
     public String payUrl(String reference) { return publicBaseUrl + "/pay/" + reference; }
+
+    /** The address written on a till's NFC tag. */
+    public String tapUrl(String token) { return publicBaseUrl + "/pay/t/" + token; }
 }

@@ -1337,6 +1337,7 @@ export function PosRegisterScreen({
 
       <TenderModal
         visible={showTenderModal}
+        terminalId={selectedTerminal?.id ?? null}
         onClose={() => setShowTenderModal(false)}
         client={client}
         merchantId={merchant.id}

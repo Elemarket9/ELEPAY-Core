@@ -8500,6 +8500,18 @@
         },
         "type" : "object"
       },
+      "StartTapRequest" : {
+        "properties" : {
+          "splitKey" : {
+            "type" : "string"
+          },
+          "terminalId" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "StatementLine" : {
         "properties" : {
           "destinationAmount" : {
@@ -9000,6 +9012,90 @@
           }
         },
         "required" : [ "destinationCurrency", "sourceCurrency" ],
+        "type" : "object"
+      },
+      "TapPoint" : {
+        "properties" : {
+          "active" : {
+            "type" : "boolean"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "lastTappedAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "terminalId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "url" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TapResult" : {
+        "properties" : {
+          "merchant" : {
+            "type" : "string"
+          },
+          "reference" : {
+            "type" : "string"
+          },
+          "state" : {
+            "enum" : [ "READY", "WAITING", "UNAVAILABLE" ],
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TapSession" : {
+        "properties" : {
+          "amountPesewas" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "checkoutRef" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "payUrl" : {
+            "type" : "string"
+          },
+          "terminalId" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "TapStatus" : {
+        "properties" : {
+          "expiresAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "tapped" : {
+            "type" : "boolean"
+          },
+          "waiting" : {
+            "type" : "boolean"
+          }
+        },
         "type" : "object"
       },
       "TenderBreakdown" : {
@@ -20184,6 +20280,68 @@
         "tags" : [ "pos-split-bill-controller" ]
       }
     },
+    "/v1/pos/orders/{orderId}/tap" : {
+      "get" : {
+        "operationId" : "tapStatus",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TapStatus"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-tap-controller" ]
+      },
+      "post" : {
+        "operationId" : "startTap",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "orderId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/StartTapRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TapSession"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-tap-controller" ]
+      }
+    },
     "/v1/pos/orders/{orderId}/tenders" : {
       "post" : {
         "operationId" : "initiateTender",
@@ -20891,6 +21049,83 @@
         "tags" : [ "pos-controller" ]
       }
     },
+    "/v1/pos/terminals/{terminalId}/tap-point" : {
+      "delete" : {
+        "operationId" : "revokeTapPoint",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "terminalId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TapPoint"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-tap-controller" ]
+      },
+      "get" : {
+        "operationId" : "tapPoint",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "terminalId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TapPoint"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-tap-controller" ]
+      },
+      "post" : {
+        "operationId" : "issueTapPoint",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "terminalId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TapPoint"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-tap-controller" ]
+      }
+    },
     "/v1/public/checkouts/{reference}" : {
       "get" : {
         "operationId" : "view",
@@ -21204,6 +21439,32 @@
           }
         },
         "tags" : [ "public-checkouts" ]
+      }
+    },
+    "/v1/public/tap/{token}" : {
+      "post" : {
+        "operationId" : "tap",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "token",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TapResult"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "pos-tap-controller" ]
       }
     },
     "/v1/rails/card/bins/{bin}" : {

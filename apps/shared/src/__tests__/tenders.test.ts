@@ -21,4 +21,11 @@ describe("till payment buttons follow admin switches", () => {
     const available = { tenders: ["MOMO", "GHQR", "CARD", "BANK_TRANSFER", "EXTERNAL_MOMO", "EXTERNAL_CARD", "EXTERNAL_POS"], elepayPayments: true, recordedPayments: true };
     expect(allowedTenderModes(ALL, available)).toEqual([...ALL]);
   });
+
+  it("offers tapping a phone only while ELEPAY payments are on", () => {
+    const modes = ["CASH", "TAP"] as const;
+    expect(allowedTenderModes(modes, { tenders: ["CASH", "MOMO"], elepayPayments: true, recordedPayments: false })).toEqual(["CASH", "TAP"]);
+    expect(allowedTenderModes(modes, { tenders: ["CASH"], elepayPayments: false, recordedPayments: true })).toEqual(["CASH"]);
+    expect(allowedTenderModes(modes, null)).toEqual(["CASH"]);
+  });
 });
