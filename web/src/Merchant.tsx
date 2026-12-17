@@ -1688,6 +1688,12 @@ function MerchantRefunds({ id }: { id: string }) {
   );
 }
 
+export function payoutStatusClass(status: string): string {
+  if (status === "succeeded" || status === "paid" || status === "completed") return "active";
+  if (status === "failed" || status === "returned") return "failed";
+  return "pending";
+}
+
 function Payouts({ id }: { id: string }) {
   const [payouts, setPayouts] = useState<Payout[]>([]);
   const [destinations, setDestinations] = useState<Destination[]>([]);
@@ -1879,7 +1885,7 @@ function Payouts({ id }: { id: string }) {
                 <td className="mono small">{p.reference}</td>
                 <td>{p.clientReference}</td>
                 <td className="num mono" style={{ fontWeight: 600 }}>{formatMoney(p.amount)}</td>
-                <td><span className={`tag ${p.status === "paid" || p.status === "completed" ? "active" : p.status === "failed" ? "failed" : "pending"}`}>{p.status}</span></td>
+                <td><span className={`tag ${payoutStatusClass(p.status)}`}>{p.status}</span></td>
                 <td className="small muted">{p.failureReason ?? "—"}</td>
               </tr>
             ))}
