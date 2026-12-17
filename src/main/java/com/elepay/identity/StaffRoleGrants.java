@@ -165,7 +165,8 @@ public class StaffRoleGrants {
 
     /**
      * Why the checker may not approve the maker's request, if at all: the same account on both sides, either person
-     * granted (or approved the grant of) the other's current role, or either person's role is still cooling.
+     * granted the other's current role, or either person's role is still cooling. Approving someone's role grant is
+     * not a link: the approver may check that person's requests, so a small team is not left with nobody to check.
      */
     public Optional<Conflict> approvalConflict(Set<UUID> makerAccounts, Set<UUID> checkerAccounts) {
         for (UUID maker : makerAccounts) {
@@ -182,7 +183,7 @@ public class StaffRoleGrants {
             for (Grant g : currentGrants(maker)) {
                 if (linked(g, checkerAccounts)) {
                     return Optional.of(new Conflict("maker_checker_grantor_conflict",
-                            "Dual control violation: you granted or approved the " + g.role()
+                            "Dual control violation: you granted the " + g.role()
                                     + " role of the person who made this request; someone else must approve it"));
                 }
             }
@@ -191,7 +192,7 @@ public class StaffRoleGrants {
             for (Grant g : currentGrants(checker)) {
                 if (!"bootstrap".equals(g.kind()) && linked(g, makerAccounts)) {
                     return Optional.of(new Conflict("maker_checker_grantor_conflict",
-                            "Dual control violation: the person who made this request granted or approved your "
+                            "Dual control violation: the person who made this request granted your "
                                     + g.role() + " role; someone else must approve it"));
                 }
             }
@@ -214,10 +215,9 @@ public class StaffRoleGrants {
         return Optional.empty();
     }
 
-    /** Whether any of these accounts granted, or approved the grant of, this role. */
+    /** Whether any of these accounts granted this role. Approving the grant does not count. */
     private static boolean linked(Grant g, Set<UUID> accounts) {
-        return (g.grantedByAccountId() != null && accounts.contains(g.grantedByAccountId()))
-                || (g.approvedByAccountId() != null && accounts.contains(g.approvedByAccountId()));
+        return g.grantedByAccountId() != null && accounts.contains(g.grantedByAccountId());
     }
 
     private static Grant map(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
