@@ -74,6 +74,14 @@ class MarketplaceCheckoutIT extends PostgresTestBase {
         assertThat(code).isEqualTo(200);
     }
 
+    String callbackOutcome(String railReference, String status, Long amount) {
+        var signed = simulated.callback(railReference, status, amount);
+        var body = api.http.post().uri("/v1/rails/sandbox/callbacks")
+                .header("x-sandbox-signature", signed.getKey()).header("Content-Type", "application/json")
+                .body(signed.getValue()).retrieve().body(tools.jackson.databind.JsonNode.class);
+        return body.get("outcome").asString();
+    }
+
     String createThreeWayCheckout() {
         var created = api.call("POST", "/v1/merchants/" + marketplace + "/checkouts", mpOwner, UUID.randomUUID().toString(),
                 Map.of("description", "Order 1001", "allocations", List.of(
@@ -273,6 +281,48 @@ class MarketplaceCheckoutIT extends PostgresTestBase {
         assertThat(bal("merchant", merchantA, "pending")).isEqualTo(pendingA);
         assertThat(db.sql("SELECT count(*) FROM ops_item WHERE kind = 'rail_amount_mismatch' AND subject = :s")
                 .param("s", "rail_tx:" + railRef).query(Long.class).single()).isEqualTo(1);
+
+        // A later report with the right amount is not taken on its word, and the reply says so.
+        assertThat(callbackOutcome(railRef, "succeeded", null)).isEqualTo("held:mismatch");
+        assertThat(api.call("GET", "/v1/public/checkouts/" + other + "/status", null, null, null)
+                .body().get("status").asString()).isEqualTo("processing");
+        assertThat(bal("merchant", merchantA, "pending")).isEqualTo(pendingA);
+        assertThat(db.sql("SELECT count(*) FROM ops_item WHERE kind = 'rail_mismatch_followup' AND subject = :s")
+                .param("s", "rail_tx:" + railRef).query(Long.class).single()).isEqualTo(1);
+        assertThat(api.call("GET", "/v1/ops/rails/open", ops, null, null).body().toString()).contains(railRef);
+
+        // An operator recheck asks the rail itself. Still pending there, so the charge stays held.
+        String recheck = "/v1/ops/rails/" + railRef + "/recheck";
+        var stillHeld = api.call("POST", recheck, ops, null, null);
+        assertThat(stillHeld.status()).as(stillHeld.body().toString()).isEqualTo(200);
+        assertThat(stillHeld.body().get("status").asString()).isEqualTo("mismatch");
+        assertThat(api.call("POST", recheck, customerToken, null, null).status()).isEqualTo(403);
+
+        // Once the rail confirms the exact amount, the recheck completes the checkout once.
+        simulated.settle(railRef, true);
+        var settled = api.call("POST", recheck, ops, null, null);
+        assertThat(settled.body().get("status").asString()).isEqualTo("succeeded");
+        assertThat(api.call("GET", "/v1/public/checkouts/" + other + "/status", null, null, null)
+                .body().get("status").asString()).isEqualTo("paid");
+        assertThat(bal("merchant", merchantA, "pending")).isGreaterThan(pendingA);
+        assertThat(api.call("POST", recheck, ops, null, null).status()).isEqualTo(409);
+    }
+
+    @Test
+    void aRailFailureFoundByRecheckReopensAMismatchedCheckout() {
+        String reference = createThreeWayCheckout();
+        api.call("POST", "/v1/public/checkouts/" + reference + "/pay", null, UUID.randomUUID().toString(),
+                Map.of("method", "momo", "phone", "0245550003", "network", "mtn"));
+        String railRef = db.sql("""
+                SELECT t.reference FROM rail_transaction t JOIN payment_attempt p ON p.rail_tx = t.id
+                JOIN checkout c ON c.id = p.checkout_id WHERE c.reference = :r""").param("r", reference)
+                .query(String.class).single();
+        assertThat(callbackOutcome(railRef, "succeeded", 1L)).isEqualTo("held:mismatch");
+        simulated.settle(railRef, false);
+        var failed = api.call("POST", "/v1/ops/rails/" + railRef + "/recheck", ops, null, null);
+        assertThat(failed.body().get("status").asString()).isEqualTo("failed");
+        assertThat(api.call("GET", "/v1/public/checkouts/" + reference + "/status", null, null, null)
+                .body().get("status").asString()).isEqualTo("open");
     }
 
     @Test

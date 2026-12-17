@@ -589,8 +589,19 @@ export function Overview({ canManageFinance, canViewTechnical }: { canManageFina
                   <td className="mono small">{tx.reference}</td>
                   <td className="mono small">{tx.msisdn ?? "—"}</td>
                   <td className="num mono">{formatMoney(tx.amount, tx.currency)}</td>
-                  <td><span className={`tag ${tx.status === "unknown" ? "failed" : "pending"}`}>{tx.status}</span></td>
-                  <td className="small muted">{tx.failureReason ?? "Awaiting customer approval / rail confirmation"}</td>
+                  <td><span className={`tag ${tx.status === "unknown" || tx.status === "mismatch" ? "failed" : "pending"}`}>{tx.status}</span></td>
+                  <td className="small muted">
+                    {tx.failureReason ?? "Awaiting customer approval / rail confirmation"}
+                    {tx.status === "mismatch" && canManageFinance && (
+                      <>
+                        {" "}
+                        <button type="button" className="secondary small" disabled={busy}
+                          onClick={() => void runAction(`/v1/ops/rails/${encodeURIComponent(tx.reference)}/recheck`, undefined, `Rechecked ${tx.reference} with the rail`)}>
+                          Recheck with rail
+                        </button>
+                      </>
+                    )}
+                  </td>
                 </tr>
               ))}
               {openRails?.length === 0 && (

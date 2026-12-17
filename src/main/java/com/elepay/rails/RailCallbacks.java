@@ -97,6 +97,26 @@ class RailCallbacks {
         return Map.of("resolved", count, "recovered", count);
     }
 
+    @Nullable private com.elepay.common.Audit audit;
+
+    @Autowired(required = false)
+    void setAudit(com.elepay.common.Audit audit) {
+        this.audit = audit;
+    }
+
+    /** Asks the rail again about a charge held for an amount mismatch; the rail's answer settles it. */
+    @PostMapping("/v1/ops/rails/{reference}/recheck")
+    public RailTransactions.RecheckOutcome recheck(@PathVariable String reference) {
+        Actor actor = Actor.current();
+        actor.requireFinance();
+        var outcome = rails.recheckMismatch(reference);
+        if (audit != null) {
+            audit.record(actor.subject(), "rail.mismatch_rechecked", "rail_tx:" + reference,
+                    Map.of("railReported", outcome.railReported(), "status", outcome.status()));
+        }
+        return outcome;
+    }
+
     @GetMapping("/v1/ops/rails/open")
     public List<RailTransactions.RailTx> open() {
         Actor.current().require(com.elepay.identity.Duty.VIEW_TECHNICAL);

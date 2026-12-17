@@ -341,7 +341,12 @@ public class RailTransactions {
         }
     }
 
-    private void applyLocked(UUID id, Result result, String source) {
+    /**
+     * Applies a rail result and says what happened: {@code applied:STATUS} when the record moved or was confirmed,
+     * {@code ignored:recorded} when a final record was left as it was, and {@code held:mismatch} when a record
+     * held for an amount mismatch got a further report, which only an operator recheck can settle.
+     */
+    private String applyLocked(UUID id, Result result, String source) {
         RailTx t = db.sql("SELECT * FROM rail_transaction WHERE id = :id FOR UPDATE")
                 .param("id", id).query(RailTransactions::map).single();
         boolean terminal = Set.of("succeeded", "failed", "mismatch", "returned").contains(t.status());
@@ -359,8 +364,21 @@ public class RailTransactions {
             } else if (!t.status().equals("returned")) {
                 ops.raise("rail_unexpected_return", "high", "rail_tx:" + t.reference(), Map.of(
                         "recorded", t.status(), "source", source, "rail", t.rail(), "amount", t.amount()));
+                return "ignored:" + t.status();
             }
-            return;
+            return "applied:" + status;
+        }
+        if (terminal && t.status().equals("mismatch")) {
+            // The rail already reported a different amount. A later report, even one with the right amount, is
+            // not trusted on its own word: an operator rechecks the rail, which settles the record either way.
+            if (status != Status.PENDING && status != Status.UNKNOWN) {
+                ops.raise("rail_mismatch_followup", "high", "rail_tx:" + t.reference(), Map.of(
+                        "recorded", t.failureReason() == null ? "mismatch" : t.failureReason(),
+                        "reported", status.name(), "reportedAmount", String.valueOf(result.amount()),
+                        "expected", t.amount(), "source", source, "rail", t.rail(),
+                        "action", "Recheck this transaction with the rail from the operations console."));
+            }
+            return "held:mismatch";
         }
         if (terminal) {
             boolean same = (status == Status.SUCCEEDED && t.status().equals("succeeded"))
@@ -382,10 +400,12 @@ public class RailTransactions {
                 }
                 ops.raise("rail_status_conflict", "high", "rail_tx:" + t.reference(), details);
                 if (lateSuccess) recordLateSuccess(t, result);
+                return "ignored:" + t.status();
             } else if (!same) {
                 log.debug("Ignoring {} for terminal {} {}", status, t.status(), t.reference());
+                return "ignored:" + t.status();
             }
-            return;
+            return "applied:" + status;
         }
         switch (status) {
             case SUCCEEDED -> {
@@ -406,7 +426,7 @@ public class RailTransactions {
                             "direction", t.direction()));
                     events.publishEvent(new RailEvents.Mismatch(id, t.rail(), t.direction(), t.purpose(),
                             t.purposeId(), t.amount(), result.amount(), result.currency(), mismatchReason));
-                    return;
+                    return "held:mismatch";
                 }
                 long fee = result.fee() == null ? 0 : result.fee();
                 db.sql("""
@@ -480,6 +500,43 @@ public class RailTransactions {
                 }
             }
         }
+        return "applied:" + status;
+    }
+
+    /** What an operator's recheck of a mismatched charge found, and the record's status afterwards. */
+    public record RecheckOutcome(String reference, String railReported, String status) {}
+
+    /**
+     * Asks the rail again about a charge held for an amount mismatch. Only the rail's own answer settles it:
+     * the exact amount and currency succeed it (the checkout or top-up completes as normal), a failure fails it
+     * (the checkout reopens), and anything else, including the wrong amount again, leaves it held.
+     */
+    public RecheckOutcome recheckMismatch(String reference) {
+        RailTx t = findByReference(reference)
+                .orElseThrow(() -> ApiException.notFound("Rail transaction not found"));
+        if (!"charge".equals(t.direction())) {
+            throw ApiException.conflict("not_a_charge", "Only customer charges are rechecked here");
+        }
+        if (!"mismatch".equals(t.status())) {
+            throw ApiException.conflict("not_mismatched", "This transaction is " + t.status() + ", not held for a mismatch");
+        }
+        if (!rails.names().contains(t.rail())) {
+            throw ApiException.conflict("rail_not_configured", "Rail " + t.rail() + " is not configured here");
+        }
+        Result result = safeQuery(rails.get(t.rail()), t); // outside the transaction: no lock held across HTTP
+        String status = txRetry.execute(() -> {
+            String current = db.sql("SELECT status FROM rail_transaction WHERE id = :id FOR UPDATE")
+                    .param("id", t.id()).query(String.class).single();
+            if (!"mismatch".equals(current)) return current;
+            if (result.status() != Status.SUCCEEDED && result.status() != Status.FAILED) return current;
+            // Reopen the record so the normal path checks the amount again and tells the owning module.
+            db.sql("UPDATE rail_transaction SET status = 'pending', completed_at = NULL, updated_at = now() WHERE id = :id")
+                    .param("id", t.id()).update();
+            applyLocked(t.id(), result, "operator-recheck");
+            return db.sql("SELECT status FROM rail_transaction WHERE id = :id")
+                    .param("id", t.id()).query(String.class).single();
+        });
+        return new RecheckOutcome(t.reference(), result.status().name(), status);
     }
 
     /** What the late success means for this kind of transaction, for the rail_status_conflict ops item. */
@@ -710,8 +767,7 @@ public class RailTransactions {
             } else {
                 RailTx t = match.get();
                 Result result = effectiveCallbackResult != null ? effectiveCallbackResult : safeQuery(rail, t);
-                applyLocked(t.id(), result, "callback");
-                outcome = "applied:" + result.status();
+                outcome = applyLocked(t.id(), result, "callback");
             }
             db.sql("UPDATE rail_callback SET outcome = :o WHERE id = :id")
                     .param("o", outcome).param("id", callbackId).update();
@@ -823,7 +879,11 @@ public class RailTransactions {
     }
 
     public List<RailTx> open() {
-        return db.sql("SELECT * FROM rail_transaction WHERE status IN ('created','pending','unknown') ORDER BY created_at")
+        // Charges held for an amount mismatch are stuck until an operator rechecks them, so they are listed too.
+        return db.sql("""
+                SELECT * FROM rail_transaction
+                WHERE status IN ('created','pending','unknown') OR (status = 'mismatch' AND direction = 'charge')
+                ORDER BY created_at""")
                 .query(RailTransactions::map).list();
     }
 }
