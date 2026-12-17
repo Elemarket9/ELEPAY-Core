@@ -92,6 +92,40 @@ class MasterKeyRotationIT extends PostgresTestBase {
     }
 
     @Test
+    void theFirstStartAfterTheRingKeepsThePreRingRotationClock() {
+        String legacy = com.elepay.security.KmsSecretProvider.LEGACY_KEK_ID;
+        String upgraded = "upgrade-" + UUID.randomUUID().toString().substring(0, 8);
+        var activated = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).minusDays(80)
+                .truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var due = activated.plusDays(90);
+        db.sql("DELETE FROM key_rotation_metadata WHERE key_id = :k").param("k", legacy).update();
+        // As a deployment from before the ring left it: one ACTIVE row for the single root key, no check value.
+        db.sql("""
+                INSERT INTO key_rotation_metadata (key_id, key_version, status, activated_at, rotation_due_at)
+                VALUES (:k, 1, 'ACTIVE', :a, :d)""").param("k", legacy).param("a", activated).param("d", due).update();
+        try {
+            byte[] root = key();
+            var rotation = new KeyRotationService(db);
+            rotation.registerRing(MasterKeyRing.of(upgraded, root), false);
+
+            var check = rotation.rotateDue();
+            assertThat(check.activeKeyId()).isEqualTo(upgraded);
+            assertThat(check.activatedAt()).isEqualTo(activated.toInstant());
+            assertThat(check.rotationDueAt()).isEqualTo(due.toInstant());
+            assertThat(db.sql("SELECT status FROM key_rotation_metadata WHERE key_id = :k AND key_version = 1")
+                    .param("k", legacy).query(String.class).single()).isEqualTo("RETIRED");
+
+            // Later starts keep the same clock.
+            var restarted = new KeyRotationService(db);
+            restarted.registerRing(MasterKeyRing.of(upgraded, root), false);
+            assertThat(restarted.rotateDue().rotationDueAt()).isEqualTo(due.toInstant());
+        } finally {
+            db.sql("DELETE FROM key_rotation_metadata WHERE key_id IN (:k, :u)")
+                    .param("k", legacy).param("u", upgraded).update();
+        }
+    }
+
+    @Test
     void rowsUnreadableUnderEveryKeyAreSkippedAndReported() {
         MasterKeyRing ring = MasterKeyRing.of("rot-x", key());
         CardTokenVault vault = new CardTokenVault(db, binLookup, ring, null, tm);
