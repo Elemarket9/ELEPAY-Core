@@ -236,6 +236,10 @@
           "label" : {
             "type" : "string"
           },
+          "oldKeyExpiresAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
           "prefix" : {
             "type" : "string"
           },
@@ -258,6 +262,10 @@
             "type" : "string"
           },
           "environment" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "format" : "date-time",
             "type" : "string"
           },
           "id" : {
@@ -8512,6 +8520,12 @@
             "maxLength" : 100,
             "minLength" : 0,
             "type" : "string"
+          },
+          "overlapHours" : {
+            "format" : "int32",
+            "maximum" : 168,
+            "minimum" : 0,
+            "type" : "integer"
           }
         },
         "type" : "object"
