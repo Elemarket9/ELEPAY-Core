@@ -152,6 +152,7 @@ function SignedIn({
 
 function App() {
   const path = window.location.pathname;
+  const [primaryMenuOpen, setPrimaryMenuOpen] = useState(false);
   const [callbackDone, setCallbackDone] = useState(false);
   const [callbackError, setCallbackError] = useState<string | null>(null);
   const [sessionProfile, setSessionProfile] = useState<CallerProfile | null>(null);
@@ -221,9 +222,18 @@ function App() {
       <a href="/" className="brand">
         <BrandMark size={26} />
         <span>{config.brandName}</span>
-        <span className="brand-sub">{config.brandRegionTag}</span>
+        {config.brandRegionTag && <span className="brand-sub">{config.brandRegionTag}</span>}
       </a>
-      <nav aria-label="Primary">
+      <button
+        type="button"
+        className="secondary app-menu-toggle"
+        aria-expanded={primaryMenuOpen}
+        aria-controls="primary-navigation"
+        onClick={() => setPrimaryMenuOpen((open) => !open)}
+      >
+        Menu
+      </button>
+      <nav id="primary-navigation" className={primaryMenuOpen ? "app-nav is-open" : "app-nav"} aria-label="Primary">
         <a href="/app" className={navItemClass("/app")}>Wallet</a>
         <a href="/merchant" className={navItemClass("/merchant")}>Merchant</a>
         <a href="/kitchen" className={navItemClass("/kitchen")}>Kitchen</a>
@@ -232,7 +242,7 @@ function App() {
         <a href="/help" className={navItemClass("/help")}>Help</a>
         {sessionProfile && (
           <span className="small" style={{ opacity: 0.85, padding: "0 0.4rem" }}>
-            {sessionProfile.subject} ({sessionProfile.primaryRole})
+            {sessionProfile.subject} (account: {sessionProfile.primaryRole})
           </span>
         )}
         {sessionProfile && (

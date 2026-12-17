@@ -370,10 +370,21 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const setSeat = (id: string, seatNumber: number | null) => setCart((c) =>
     c.map((x) => x.variantId === id ? { ...x, seatNumber } : x));
 
+  function clearDraftCart() {
+    setCart([]);
+    setDiscount("");
+    setDiscountReason("");
+    setDiscountManagerBadge("");
+    setDiscountManagerPin("");
+    setOrderKey(newKey());
+  }
+
   async function ensureOrder(): Promise<PosOrder> {
     if (order) return order;
+    if (orderType === "DINE_IN" && !tableId) throw new Error("Select a table for this dine-in order.");
     if (selectedTableOrderId) throw new Error("This table already has an order. Load its existing bill.");
     if (discountP === null) throw new Error("Enter the discount like 5.00");
+    if (discountP > subtotal) throw new Error("Discount cannot exceed the item subtotal.");
     if (!taxValid) throw new Error("Tax must be between 0 and 100%");
     if (effectiveDiscount > 0 && !discountReason.trim()) {
       throw new Error("Enter a discount reason before creating the order");
@@ -768,7 +779,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
           && effectiveDiscount === 0 && taxValid
           ? { branchId: terminal.branchId, terminalId: terminal.id, cashierId: cashier.id, lines: cart, taxPesewas: tax, totalPesewas: total, forKitchen: orderType !== "STANDARD" }
           : null}
-        onSaved={() => { setCart([]); setOrderKey(newKey()); }}
+        onSaved={clearDraftCart}
         onConnected={connected}
       />
 
@@ -890,7 +901,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
               <label style={{ margin: 0 }}>
                 Table
                 <select value={tableId} disabled={!!order || busy} onChange={(e) => { setTableOrder(null); setTableId(e.target.value); }}>
-                  <option value="">-- Select table --</option>
+                  <option value="">-- Select a table to continue --</option>
                   {tables.map((t) => (
                     <option key={t.id} value={t.id}>
                       Table {t.tableNumber} ({t.capacity} seats · {t.status})
@@ -903,13 +914,14 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
 
           {selectedTableOrderId && (
             <section className="notice" aria-label="Existing table bill">
+              {!tableOrder && <p>To take payment, select a terminal, sign in with your cashier PIN, and open a shift.</p>}
               {!tableOrder && (
                 <button type="button" disabled={busy || cart.length > 0}
                   onClick={() => void loadTableOrder(selectedTableOrderId)}>Load existing table bill</button>
               )}
               {cart.length > 0 && <p>
                 Clear this cart before loading the existing bill.{" "}
-                <button type="button" disabled={!!order || busy} onClick={() => setCart([])}>Clear new cart</button>
+                <button type="button" disabled={!!order || busy} onClick={clearDraftCart}>Clear new cart</button>
               </p>}
               {tableOrder && (
                 <>
@@ -1325,9 +1337,8 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
               onOrderPaid={finish}
               onModuleDisabled={disablePos}
               onClearCart={() => {
-                setCart([]);
+                clearDraftCart();
                 setOrder(null);
-                setOrderKey(newKey());
                 setSplitPlan(null);
                 setSelectedSplitKey(null);
                 setSplitOrderItems([]);

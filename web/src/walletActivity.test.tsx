@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { ExportStatements, walletActivityAvailable, walletBalanceDisplay } from "./Wallet";
+import { activityAmount, activityCounterparty, ExportStatements, walletActivityAvailable, walletBalanceDisplay } from "./Wallet";
 
 vi.mock("./config", async (original) => {
   const actual = await original<typeof import("./config")>();
@@ -14,6 +14,13 @@ const transactions = [
 ];
 
 describe("wallet history and balance accuracy", () => {
+  it("shows outgoing payments and transfers as debits, without flipping incoming amounts", () => {
+    expect(activityAmount({ kind: "payment", amount: 500 })).toBe(-500);
+    expect(activityAmount({ kind: "transfer_out", amount: -500 })).toBe(-500);
+    expect(activityAmount({ kind: "transfer_in", amount: 500 })).toBe(500);
+    expect(activityCounterparty({ kind: "transfer_in", counterparty: null })).toBe("Counterparty not recorded");
+    expect(activityCounterparty({ kind: "transfer_out", counterparty: "Test merchant" })).toBe("Test merchant");
+  });
   it("formats the balance using the account currency rather than the UI default", () => {
     expect(walletBalanceDisplay([account], "available", false, false)).toBe("GH₵12.34");
   });

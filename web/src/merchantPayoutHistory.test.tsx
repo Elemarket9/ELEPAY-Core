@@ -5,13 +5,13 @@ import { useApiQuery } from "./useApiQuery";
 
 vi.mock("./useApiQuery", () => ({ useApiQuery: vi.fn() }));
 
-function renderPayouts(data: object[] | null, error: string | null, destinationError: string | null = null) {
+function renderPayouts(data: object[] | null, error: string | null, destinationError: string | null = null, canManage = false) {
   vi.mocked(useApiQuery).mockImplementation((path) => {
     const payout = path === "/v1/merchants/test-merchant/payouts";
     return { data: payout ? data : destinationError ? null : [], error: payout ? error : destinationError,
       loading: payout && data === null && error === null, reload: vi.fn() };
   });
-  return renderToStaticMarkup(<Payouts id="test-merchant" />);
+  return renderToStaticMarkup(<Payouts id="test-merchant" canManage={canManage} />);
 }
 
 describe("merchant payout history", () => {
@@ -31,6 +31,14 @@ describe("merchant payout history", () => {
     expect(html).toContain("test-payout");
     expect(html).toContain("Settlement destinations unavailable");
     expect(html).not.toContain("No payouts recorded yet");
+  });
+  it("only shows destination registration to merchant managers", () => {
+    expect(renderPayouts([], null, null, false)).not.toContain("Add a payout destination");
+    expect(renderPayouts([], null, null, true)).toContain("Add a payout destination");
+  });
+  it("only shows destination registration to merchant managers", () => {
+    expect(renderPayouts([], null, null, false)).not.toContain("Add a payout destination");
+    expect(renderPayouts([], null, null, true)).toContain("Add a payout destination");
   });
   it("only shows the empty state for a successful empty read", () => {
     expect(renderPayouts([], null)).toContain("No payouts recorded yet");

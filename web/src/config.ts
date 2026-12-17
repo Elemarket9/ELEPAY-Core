@@ -137,8 +137,8 @@ export function buildConfig(env: EnvRecord): WebConfig {
     phoneNationalLength: envPositiveInt(env, "VITE_PHONE_NATIONAL_LENGTH", 9),
     defaultTaxPercent,
 
-    brandName: envStr(env, "VITE_BRAND_NAME", "ELEPAY"),
-    brandRegionTag: envStr(env, "VITE_BRAND_REGION_TAG", "GH"),
+    brandName: envStr(env, "VITE_BRAND_NAME", "ELEPAY Core"),
+    brandRegionTag: envStr(env, "VITE_BRAND_REGION_TAG", ""),
     supportEmail: envStr(env, "VITE_SUPPORT_EMAIL", ""),
     supportUrl: envStr(env, "VITE_SUPPORT_URL", ""),
 

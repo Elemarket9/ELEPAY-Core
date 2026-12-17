@@ -491,7 +491,8 @@ public class InvoiceAndQuoteService {
         if (newPaid > inv.totalPesewas()) {
             long remaining = Math.max(0L, inv.totalPesewas() - inv.paidAmountPesewas());
             throw ApiException.conflict("invoice_overpayment",
-                    "Payment amount (" + paymentAmountPesewas + ") exceeds remaining balance (" + remaining + ")");
+                    "Payment of " + inv.currency() + " " + BigDecimal.valueOf(paymentAmountPesewas, 2).toPlainString()
+                    + " exceeds the remaining balance of " + inv.currency() + " " + BigDecimal.valueOf(remaining, 2).toPlainString());
         }
 
         String newStatus = newPaid == inv.totalPesewas() ? "PAID" : "PARTIALLY_PAID";

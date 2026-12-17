@@ -38,6 +38,10 @@ export function resolveInitialMethod(methods: Pick<MethodTotal, "method">[], cur
   return methods[0]?.method ?? "momo";
 }
 
+export function checkoutTotalLabel(status: string | undefined): string {
+  return status === "paid" ? "Total paid" : "Total due";
+}
+
 export function checkoutMethodLabel(method: string): string {
   switch (method) {
     case "momo": return "Mobile money";
@@ -300,7 +304,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                 {checkout.description && <p className="small muted" style={{ margin: 0 }}>{checkout.description}</p>}
               </div>
               <div style={{ textAlign: "right" }}>
-                <div className="small muted">Total due</div>
+                <div className="small muted">{checkoutTotalLabel(status?.status)}</div>
                 <div className="big mono" style={{ fontSize: "1.4rem", color: "var(--green-deep)" }}>
                   {formatMoney(displayTotal, checkout.currency)}
                 </div>
