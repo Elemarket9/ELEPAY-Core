@@ -168,11 +168,17 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
     let pending = false;
     setBillRequests(new Set());
     async function refreshBillRequests() {
-      if (pending) return;
+      if (pending || document.hidden) return;
       pending = true;
       try {
         const ids = await api<string[]>(`/v1/restaurant/waiter/${merchantId}/bill-requests`);
-        if (active) setBillRequests(new Set(ids));
+        if (!active) return;
+        setBillRequests(new Set(ids));
+        // A waiter may have opened this table after the cashier opened the floor plan.
+        if (ids.length > 0) {
+          const latestTables = await api<DiningTable[]>(tablesPath);
+          if (active) setTables(latestTables);
+        }
       } catch {
         // Keep the floor plan usable if the bill-request list is unavailable.
       } finally {
@@ -185,7 +191,7 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
       active = false;
       window.clearInterval(interval);
     };
-  }, [merchantId]);
+  }, [merchantId, tablesPath]);
 
   const sectionNames = useMemo(() => {
     const map = new Map<string, string>();
