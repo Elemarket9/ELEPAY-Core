@@ -24,8 +24,8 @@ import org.springframework.stereotype.Service;
 /**
  * The record of who gave which staff role to whom, when, and who approved it ({@code staff_role_grant}).
  *
- * <p>Maker-checker asks this before every approval: the checker must not have granted (or approved the grant of)
- * the maker's current role, and neither person's role may still be in its cooling period. Together with dual
+ * <p>Maker-checker asks this before every approval: neither person may have granted (or approved the grant of)
+ * the other's current role, and neither person's role may still be in its cooling period. Together with dual
  * control on the grant itself, this stops one person from creating a second account and approving their own work.
  */
 @Service
@@ -164,8 +164,9 @@ public class StaffRoleGrants {
     }
 
     /**
-     * Why the checker may not approve the maker's request, if at all: the same account on both sides, the checker
-     * granted (or approved the grant of) the maker's current role, or either person's role is still cooling.
+     * Why the checker may not approve the maker's request, if at all: the same account on both sides, either person
+     * granted the other's current role, or either person's role is still cooling. Approving someone's role grant is
+     * not a link: the approver may check that person's requests, so a small team is not left with nobody to check.
      */
     public Optional<Conflict> approvalConflict(Set<UUID> makerAccounts, Set<UUID> checkerAccounts) {
         for (UUID maker : makerAccounts) {
@@ -174,13 +175,25 @@ public class StaffRoleGrants {
                         "Dual control violation: the maker and the checker are the same account"));
             }
         }
+        // Both ways: a second account set up by one person must neither check that person's requests nor
+        // have its own requests checked by them. The reverse direction leaves out bootstrap grants: those were made
+        // when nobody else could check them (audited and still cooling), and the first administrators must be able
+        // to check each other, as before.
         for (UUID maker : makerAccounts) {
             for (Grant g : currentGrants(maker)) {
-                if ((g.grantedByAccountId() != null && checkerAccounts.contains(g.grantedByAccountId()))
-                        || (g.approvedByAccountId() != null && checkerAccounts.contains(g.approvedByAccountId()))) {
+                if (linked(g, checkerAccounts)) {
                     return Optional.of(new Conflict("maker_checker_grantor_conflict",
-                            "Dual control violation: you granted or approved the " + g.role()
+                            "Dual control violation: you granted the " + g.role()
                                     + " role of the person who made this request; someone else must approve it"));
+                }
+            }
+        }
+        for (UUID checker : checkerAccounts) {
+            for (Grant g : currentGrants(checker)) {
+                if (!"bootstrap".equals(g.kind()) && linked(g, makerAccounts)) {
+                    return Optional.of(new Conflict("maker_checker_grantor_conflict",
+                            "Dual control violation: the person who made this request granted your "
+                                    + g.role() + " role; someone else must approve it"));
                 }
             }
         }
@@ -200,6 +213,11 @@ public class StaffRoleGrants {
             }
         }
         return Optional.empty();
+    }
+
+    /** Whether any of these accounts granted this role. Approving the grant does not count. */
+    private static boolean linked(Grant g, Set<UUID> accounts) {
+        return g.grantedByAccountId() != null && accounts.contains(g.grantedByAccountId());
     }
 
     private static Grant map(java.sql.ResultSet rs, int i) throws java.sql.SQLException {

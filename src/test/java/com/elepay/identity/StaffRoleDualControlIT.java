@@ -132,8 +132,6 @@ class StaffRoleDualControlIT extends PostgresTestBase {
         var byGrantor = approve(proposal.id(), key(adminA));
         assertThat(byGrantor.status()).isEqualTo(403);
         assertThat(byGrantor.body().get("code").asString()).isEqualTo("maker_checker_grantor_conflict");
-        var byApprover = approve(proposal.id(), key(adminB));
-        assertThat(byApprover.body().get("code").asString()).isEqualTo("maker_checker_grantor_conflict");
 
         // A checker whose own ops_admin role is a day old is still cooling.
         var newAdmin = StaffTokens.account(db, "ops_admin", "active");
@@ -145,6 +143,12 @@ class StaffRoleDualControlIT extends PostgresTestBase {
         var ok = approve(proposal.id(), key(adminC));
         assertThat(ok.status()).as(ok.body().toString()).isEqualTo(200);
 
+        // adminB only approved the finance officer's role, so adminB may check their requests.
+        var second = makerChecker.propose("SETTLEMENT_RULE_CHANGE", "settlement_rule", "zt-" + UUID.randomUUID(),
+                null, Map.of("rule", "test"), "test", finance.email());
+        var byApprover = approve(second.id(), key(adminB));
+        assertThat(byApprover.status()).as(byApprover.body().toString()).isEqualTo(200);
+
         // A maker whose role is still cooling cannot have anything approved.
         var freshFinance = StaffTokens.account(db, "finance_ops", "active");
         insertGrant(freshFinance.id(), "finance_ops", adminA.id(), adminB.id(), OffsetDateTime.now().minusHours(2));
@@ -153,6 +157,31 @@ class StaffRoleDualControlIT extends PostgresTestBase {
         assertThat(approve(early.id(), key(adminC)).body().get("code").asString())
                 .isEqualTo("maker_checker_cooling_period");
         makerChecker.reject(early.id(), "cleanup", "test");
+    }
+
+    @Test
+    void whoeverGrantedTheCheckersRoleCannotHaveTheirOwnRequestsCheckedByThem() {
+        // adminA set up a second administrator four days ago, and adminB approved it.
+        var second = StaffTokens.account(db, "ops_admin", "active");
+        insertGrant(second.id(), "ops_admin", adminA.id(), adminB.id(), OffsetDateTime.now().minusDays(4));
+
+        var fromGrantor = makerChecker.propose("SETTLEMENT_RULE_CHANGE", "settlement_rule", "zt-" + UUID.randomUUID(),
+                null, Map.of("rule", "test"), "test", adminA.email());
+        var refused = approve(fromGrantor.id(), key(second));
+        assertThat(refused.status()).isEqualTo(403);
+        assertThat(refused.body().get("code").asString()).isEqualTo("maker_checker_grantor_conflict");
+        makerChecker.reject(fromGrantor.id(), "cleanup", "test");
+
+        // adminB only approved that role, so the second administrator may check adminB's requests.
+        var fromApprover = makerChecker.propose("SETTLEMENT_RULE_CHANGE", "settlement_rule", "zt-" + UUID.randomUUID(),
+                null, Map.of("rule", "test"), "test", adminB.email());
+        var allowed = approve(fromApprover.id(), key(second));
+        assertThat(allowed.status()).as(allowed.body().toString()).isEqualTo(200);
+        // Someone with no part in the second administrator's role is checked by them as normal.
+        var fromC = makerChecker.propose("SETTLEMENT_RULE_CHANGE", "settlement_rule", "zt-" + UUID.randomUUID(),
+                null, Map.of("rule", "test"), "test", adminC.email());
+        var ok = approve(fromC.id(), key(second));
+        assertThat(ok.status()).as(ok.body().toString()).isEqualTo(200);
     }
 
     @Test
