@@ -98,11 +98,12 @@ describe("@elepay/mobile-core", () => {
       terminalId: "term-1",
       cashierId: "c1",
       orderType: "DINE_IN",
+      tableId: "table-1",
       lines: [{ variantId: "v1", label: "Jollof", unitPricePesewas: 4500, qty: 2, seatNumber: 1 }],
       discountPesewas: 0,
       taxPesewas: 0,
     });
-    expect("tableId" in payload).toBe(false);
+    expect(payload.tableId).toBe("table-1");
     expect("notes" in payload).toBe(false);
     expect(payload.items[0].seatNumber).toBe(1);
   });
@@ -115,6 +116,7 @@ describe("@elepay/mobile-core", () => {
       terminalId: "term-1",
       cashierId: "c1",
       orderType: "TAKEAWAY",
+      tableId: "stale-selection",
       lines: [{ variantId: "v1", label: "Kelewele", unitPricePesewas: 2000, qty: 1 }],
       discountPesewas: 0,
       taxPesewas: 0,
@@ -123,6 +125,7 @@ describe("@elepay/mobile-core", () => {
       expect(typeof payload[field]).toBe("number");
     }
     expect(payload.tipPesewas).toBe(0);
+    expect(payload).not.toHaveProperty("tableId");
   });
 
   it("manages offline-first KDS sync, optimistic bump, server settle, and 4xx full-resync recovery", () => {

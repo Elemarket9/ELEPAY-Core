@@ -2165,3 +2165,15 @@ body.kitchen-body {
 /* End-of-day reconciliation differences */
 .text-danger { color: var(--danger); }
 .text-warn { color: var(--warn); }
+
+/* Keep the unpaid table bill separate from the rest of the merchant workspace on paper. */
+@media print {
+  body:has(> #table-bill-preview) > :not(#table-bill-preview) { display: none !important; }
+  #table-bill-preview { position: static; display: block; padding: 0; background: white; }
+  #table-bill-preview .modal-content {
+    padding: 0; width: auto; max-width: none; max-height: none; overflow: visible;
+    box-shadow: none; border: 0; animation: none;
+  }
+  #table-bill-preview tr { break-inside: avoid; }
+  #table-bill-preview .table-bill-actions { display: none !important; }
+}

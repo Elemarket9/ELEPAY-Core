@@ -15,6 +15,7 @@ import com.elepay.merchanttools.payroll.PayrollManagementService;
 import com.elepay.merchanttools.restaurant.Course;
 import com.elepay.merchanttools.restaurant.KdsService;
 import com.elepay.merchanttools.restaurant.ModifierService;
+import com.elepay.merchanttools.restaurant.RecipeCostingService;
 import com.elepay.merchanttools.restaurant.RestaurantSplitBillService;
 import com.elepay.merchanttools.restaurant.RestaurantTableService;
 import com.elepay.merchanttools.restaurant.TableStatus;
@@ -52,6 +53,7 @@ class PosMerchantStressRemediationTest extends PostgresTestBase {
     @Autowired private WarehouseService warehouseService;
     @Autowired private ProductCatalogService catalogService;
     @Autowired private ModifierService modifierService;
+    @Autowired private RecipeCostingService recipeCostingService;
     @Autowired private RestaurantTableService tableService;
     @Autowired private RestaurantSplitBillService restaurantSplitBillService;
     @Autowired private KdsService kdsService;
@@ -200,6 +202,82 @@ class PosMerchantStressRemediationTest extends PostgresTestBase {
         }
         var finalStock = stockService.getOrCreateStock(wh.id(), variant.id());
         assertThat(finalStock.quantityOnHand()).isEqualByComparingTo(BigDecimal.valueOf(60));
+    }
+
+    @Test
+    void paidOrderWithoutLocationWarehouseQueuesReconciliationAndNeverDebitsAnotherBranch() {
+        UUID saleBranch = createInventoryBranch("Sale branch");
+        UUID otherBranch = createInventoryBranch("Other branch");
+        var distantWarehouse = warehouseService.createWarehouse(merchantId, otherBranch, "OTHER", "Other stock", "Accra");
+        var category = catalogService.createCategory(merchantId, "Test Drinks");
+        var product = catalogService.createProduct(merchantId, category.id(), "Cola", "Cold", "Brand");
+        var variant = catalogService.createVariant(merchantId, product.id(), "RECON-SKU", null, "Can", "{}", 100L, 200L, true);
+        stockService.adjustStock(distantWarehouse.id(), variant.id(), BigDecimal.TEN,
+                MovementType.RECEIVED, null, "Stock fixture");
+        var lines = List.of(new PosOrderService.OrderItemInput(variant.id(), "Cola", BigDecimal.ONE,
+                200L, 0L, 0L, "[]", null, null, null));
+        var order = orderService.createOrder(merchantId, saleBranch, null, null, null,
+                lines, 0L, 0L, 0L, "STANDARD");
+        assertThat(orderService.addTenderPayment(order.id(), TenderType.CASH, 200L, "CASH-MISSING").status())
+                .isEqualTo("PAID");
+        assertThat(stockService.getOrCreateStock(distantWarehouse.id(), variant.id()).quantityOnHand())
+                .isEqualByComparingTo(BigDecimal.TEN);
+        assertThat(db.sql("""
+                SELECT details ->> 'reason' FROM ops_item WHERE kind = 'pos_inventory_location' AND subject = :subject
+                """).param("subject", "pos-order:" + order.id()).query(String.class).single())
+                .isEqualTo("no_eligible_warehouse");
+
+        var localWarehouse = warehouseService.createWarehouse(merchantId, saleBranch, "LOCAL", "Local stock", "Accra");
+        stockService.adjustStock(localWarehouse.id(), variant.id(), BigDecimal.TEN,
+                MovementType.RECEIVED, null, "Stock fixture");
+        var restockedOrder = orderService.createOrder(merchantId, saleBranch, null, null, null,
+                lines, 0L, 0L, 0L, "STANDARD");
+        assertThat(orderService.addTenderPayment(restockedOrder.id(), TenderType.CASH, 200L, "CASH-LOCAL").status())
+                .isEqualTo("PAID");
+        assertThat(stockService.getOrCreateStock(localWarehouse.id(), variant.id()).quantityOnHand())
+                .isEqualByComparingTo("9");
+        assertThat(stockService.getOrCreateStock(distantWarehouse.id(), variant.id()).quantityOnHand())
+                .isEqualByComparingTo(BigDecimal.TEN);
+    }
+
+    @Test
+    void untrackedProductsDoNotAlertOrDeductButRecipeIngredientsStillCount() {
+        UUID branch = createInventoryBranch("Recipe branch");
+        var category = catalogService.createCategory(merchantId, "Lunch");
+        var product = catalogService.createProduct(merchantId, category.id(), "Rice dish", "Made to order", "Brand");
+        var dish = catalogService.createVariant(merchantId, product.id(), "RECIPE-DISH", null, "Rice plate",
+                "{}", 100L, 200L, false);
+        var ingredient = catalogService.createVariant(merchantId, product.id(), "RECIPE-RICE", null, "Rice portion",
+                "{}", 100L, 200L, true);
+        var lines = List.of(new PosOrderService.OrderItemInput(dish.id(), "Rice plate", BigDecimal.ONE,
+                200L, 0L, 0L, "[]", null, null, null));
+        var untrackedSale = orderService.createOrder(merchantId, branch, null, null, null,
+                lines, 0L, 0L, 0L, "STANDARD");
+        assertThat(orderService.addTenderPayment(untrackedSale.id(), TenderType.CASH, 200L, "CASH-UNTRACKED").status())
+                .isEqualTo("PAID");
+        assertThat(db.sql("SELECT count(*) FROM ops_item WHERE subject = :subject")
+                .param("subject", "pos-order:" + untrackedSale.id()).query(Long.class).single()).isZero();
+
+        var warehouse = warehouseService.createWarehouse(merchantId, branch, "RECIPE", "Recipe stock", "Accra");
+        stockService.adjustStock(warehouse.id(), ingredient.id(), BigDecimal.TEN,
+                MovementType.RECEIVED, null, "Ingredients fixture");
+        recipeCostingService.createRecipe(merchantId, dish.id(), "Rice plate", BigDecimal.ONE, null,
+                List.of(new RecipeCostingService.IngredientInput(ingredient.id(), BigDecimal.valueOf(2), "portion")));
+        var cookedSale = orderService.createOrder(merchantId, branch, null, null, null,
+                lines, 0L, 0L, 0L, "STANDARD");
+        assertThat(orderService.addTenderPayment(cookedSale.id(), TenderType.CASH, 200L, "CASH-RECIPE").status())
+                .isEqualTo("PAID");
+        assertThat(stockService.getOrCreateStock(warehouse.id(), ingredient.id()).quantityOnHand())
+                .isEqualByComparingTo("8");
+        assertThat(db.sql("SELECT count(*) FROM inventory_stock WHERE warehouse_id = :warehouse AND variant_id = :dish")
+                .param("warehouse", warehouse.id()).param("dish", dish.id()).query(Long.class).single()).isZero();
+    }
+
+    private UUID createInventoryBranch(String name) {
+        UUID branch = UUID.randomUUID();
+        db.sql("INSERT INTO merchant_branch (id, merchant_id, name, active) VALUES (:b, :m, :n, true)")
+                .param("b", branch).param("m", merchantId).param("n", name).update();
+        return branch;
     }
 
     @Test

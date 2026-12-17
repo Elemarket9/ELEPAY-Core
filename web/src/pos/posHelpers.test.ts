@@ -63,13 +63,14 @@ describe("POS & Terminal Helpers", () => {
     expect(computeLineTotal({ unitPricePesewas: 1, qty: 0.49 })).toBe(0);
   });
 
-  it("builds POS order payload with terminalId, cashierId, orderType, and seatNumber without dead tableId", () => {
+  it("builds POS order payload with terminalId, cashierId, orderType, a dine-in tableId and seatNumber", () => {
     const payload = buildPosOrderPayload({
       merchantId: "m-1",
       branchId: "b-1",
       terminalId: "term-123",
       cashierId: "cash-456",
       orderType: "DINE_IN",
+      tableId: "table-1",
       lines: [
         { variantId: "v-1", label: "Jollof Rice", unitPricePesewas: 4500, qty: 2, seatNumber: 3 },
       ],
@@ -80,7 +81,7 @@ describe("POS & Terminal Helpers", () => {
     expect(payload.terminalId).toBe("term-123");
     expect(payload.cashierId).toBe("cash-456");
     expect(payload.orderType).toBe("DINE_IN");
-    expect("tableId" in payload).toBe(false);
+    expect(payload.tableId).toBe("table-1");
     expect(payload.items[0].seatNumber).toBe(3);
 
     const retailPayload = buildPosOrderPayload({
@@ -88,6 +89,7 @@ describe("POS & Terminal Helpers", () => {
       terminalId: "term-123",
       cashierId: "cash-456",
       orderType: "STANDARD",
+      tableId: "stale-selection",
       lines: [
         { variantId: "v-1", label: "Water", unitPricePesewas: 500, qty: 1, seatNumber: 2 },
       ],

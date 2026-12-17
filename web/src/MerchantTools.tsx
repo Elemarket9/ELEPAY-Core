@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, newKey } from "./api";
 import { config } from "./config";
 import { useApiQuery } from "./useApiQuery";
+import { InvoicePreview } from "./InvoicePreview";
 import { formatMoney, parseMoney } from "./money";
 import {
   buildPosOrderPayload,
@@ -19,9 +20,11 @@ import {
   PosOrder,
   PosOrderItem,
   PosReceipt,
+  PosShift,
   PosTerminal,
 } from "./pos/posHelpers";
 import { PosTerminalBar } from "./pos/PosTerminalBar";
+import { canParkKitchenTableOrder, tableCashBlockReason } from "./pos/tableWorkflow";
 import {
   buildItemSplitGroups,
   normalizeSplitPlan,
@@ -223,6 +226,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const disablePos = useCallback(() => setModuleDisabled(true), []);
 
   const [terminal, setTerminal] = useState<PosTerminal | null>(null);
+  const [activeShift, setActiveShift] = useState<PosShift | null>(null);
   const [cashier, setCashier] = useState<{ id: string; badgeNumber: string; name?: string } | null>(null);
 
   const [search, setSearch] = useState("");
@@ -234,6 +238,11 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const [tableCash, setTableCash] = useState("");
   const tableCashKey = useRef<{ signature: string; key: string } | null>(null);
   const tableRequest = useRef(0);
+  const kitchenFiring = useRef(false);
+  const tenderAttempted = useRef(false);
+  const parking = useRef(false);
+  const [parkedNotice, setParkedNotice] = useState<{ orderNumber: string; tableNumber: string } | null>(null);
+  const tableCashBlock = tableCashBlockReason(terminal, cashier, activeShift);
   const selectedTableOrderId = orderType === "DINE_IN"
     ? tables.find((t) => t.id === tableId)?.currentOrderId : null;
 
@@ -254,10 +263,12 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   }
 
   async function acceptTableCash() {
-    if (busy || !tableOrder || !terminal || !cashier) return;
+    if (busy || parking.current || !tableOrder) return;
+    if (tableCashBlock || !terminal || !cashier) { setError(tableCashBlock); return; }
     const cash = money(tableCash);
     const due = tableOrder.totalPesewas - tableOrder.paidPesewas;
     if (cash === null || cash < due || due <= 0) { setError("Enter the cash received, at least the balance due."); return; }
+    tenderAttempted.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -377,6 +388,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
     setDiscountManagerBadge("");
     setDiscountManagerPin("");
     setOrderKey(newKey());
+    tenderAttempted.current = false;
   }
 
   async function ensureOrder(): Promise<PosOrder> {
@@ -396,6 +408,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
         terminalId: terminal?.id ?? null,
         cashierId: cashier?.id ?? null,
         orderType,
+        tableId,
         lines: cart,
         discountPesewas: effectiveDiscount,
         taxPesewas: tax,
@@ -409,20 +422,69 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
       });
       setOrder(created);
       setUnreachable(false);
-      if (orderType === "DINE_IN" && tableId) {
-        try {
-          await api(`/v1/restaurant/tables/${tableId}/seat?orderId=${encodeURIComponent(created.id)}`, { method: "POST" });
-          void reloadTables();
-        } catch (seatErr) {
-          setError(`Order created, but could not seat table: ${message(seatErr)}`);
-        }
-      }
+      if (orderType === "DINE_IN") void reloadTables();
       return created;
     } catch (e) {
       if (isFeatureNotEnabled(e)) setModuleDisabled(true);
       setUnreachable(isConnectionProblem(e));
       throw e;
     }
+  }
+
+  async function fireCurrentOrder() {
+    if (busy || kitchenFiring.current || parking.current) return;
+    kitchenFiring.current = true;
+    setBusy(true);
+    try { await sendToKitchen(await ensureOrder()); }
+    catch (e) { setError(message(e)); }
+    finally { kitchenFiring.current = false; setBusy(false); }
+  }
+
+  async function parkKitchenOrder() {
+    if (!order || busy || parking.current || kitchenFiring.current || !kdsTicket
+      || splitPlan || tenderAttempted.current || orderType !== "DINE_IN" || !tableId) return;
+    parking.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      // Verify that this saved order is still attached to a table before releasing the cart.
+      const [freshTables, freshOrder] = await Promise.all([
+        api<PosDiningTable[]>(`/v1/restaurant/tables/merchant/${merchant.id}`),
+        api<PosOrder>(`/v1/pos/orders/${order.id}`),
+      ]);
+      const linkedTable = freshTables.find(t => t.id === tableId);
+      if (!linkedTable || !canParkKitchenTableOrder(freshOrder, linkedTable)) {
+        setError("This order is not linked to that table anymore. It is still open here; refresh the table before switching.");
+        return;
+      }
+      // A tender must not have started while the table link was being checked.
+      if (tenderAttempted.current) return;
+      setParkedNotice({ orderNumber: order.orderNumber, tableNumber: linkedTable.tableNumber });
+      setOrder(null);
+      clearDraftCart();
+      setTableId("");
+      setTableOrder(null);
+      setTableCash("");
+      setHoldCustomer("");
+      setKdsTicket(null);
+      setSplitPlan(null);
+      setSelectedSplitKey(null);
+      setSplitOrderItems([]);
+      setItemAssignments({});
+      setVoidModalOpen(false);
+      setVoidReason("");
+      setVoidManagerBadge("");
+      setVoidManagerPin("");
+      setVoidRefundPayments(false);
+      void reloadTables();
+    } catch (err) { setError(`Could not check the saved table order: ${message(err)}`); }
+    finally { parking.current = false; setBusy(false); }
+  }
+
+  async function ensureTenderOrder() {
+    if (parking.current || kitchenFiring.current) throw new Error("Wait for the current order action to finish.");
+    tenderAttempted.current = true;
+    return ensureOrder();
   }
 
   async function sendToKitchen(targetOrder: PosOrder) {
@@ -470,6 +532,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
         },
       });
       setOrder(null);
+      tenderAttempted.current = false;
       setCart([]);
       setDiscount("");
       setDiscountReason("");
@@ -513,6 +576,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
     setKdsTicket(null);
     setTableId("");
     setOrder(null);
+    tenderAttempted.current = false;
     setOrderKey(newKey());
     setSplitPlan(null);
     setSelectedSplitKey(null);
@@ -772,6 +836,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
         onSelectTerminal={setTerminal}
         onSelectCashier={setCashier}
         onModuleDisabled={disablePos}
+        onActiveShiftChange={setActiveShift}
       />
       <OfflineSalesPanel
         merchantId={merchant.id}
@@ -912,14 +977,19 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
             )}
           </div>
 
+          {parkedNotice && <p className="notice ok" role="status">
+            Order <strong>{parkedNotice.orderNumber}</strong> stayed open on table {parkedNotice.tableNumber}. Select that table and load its bill to continue.
+            <button type="button" className="link small" onClick={() => setParkedNotice(null)}>Dismiss</button>
+          </p>}
+
           {selectedTableOrderId && (
             <section className="notice" aria-label="Existing table bill">
               {!tableOrder && <p>To take payment, select a terminal, sign in with your cashier PIN, and open a shift.</p>}
               {!tableOrder && (
-                <button type="button" disabled={busy || cart.length > 0}
+                <button type="button" disabled={busy || (cart.length > 0 && order?.id !== selectedTableOrderId)}
                   onClick={() => void loadTableOrder(selectedTableOrderId)}>Load existing table bill</button>
               )}
-              {cart.length > 0 && <p>
+              {cart.length > 0 && order?.id !== selectedTableOrderId && <p>
                 Clear this cart before loading the existing bill.{" "}
                 <button type="button" disabled={!!order || busy} onClick={clearDraftCart}>Clear new cart</button>
               </p>}
@@ -929,14 +999,15 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
                   {tableOrder.status === "PAID" ? (
                     <button type="button" onClick={() => void finish(tableOrder)
                       .then(() => setTableOrder(null)).catch(e => setError(message(e)))}>Open receipt</button>
-                  ) : terminal && cashier ? (
+                  ) : tableCashBlock ? (
+                    <p role="status">{tableCashBlock}</p>
+                  ) : (
                     <>
                       <label>Cash received for table bill<input inputMode="decimal" value={tableCash}
                         onChange={e => setTableCash(e.target.value)} /></label>
                       <button type="button" disabled={busy} onClick={() => void acceptTableCash()}>Record table cash</button>
-                      <p>Use an open cashier shift.</p>
                     </>
-                  ) : <p>Select a terminal and authenticate a cashier before recording cash.</p>}
+                  )}
                 </>
               )}
             </section>
@@ -1047,10 +1118,14 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
                       className="secondary small"
                       style={{ margin: 0 }}
                       disabled={busy}
-                      onClick={() => void sendToKitchen(order)}
+                      onClick={() => void fireCurrentOrder()}
                     >
                       <IconChefHat size={14} /> Send to Kitchen
                     </button>
+                  )}
+                  {kdsTicket && orderType === "DINE_IN" && !splitPlan && !tenderAttempted.current && (
+                    <button type="button" className="secondary small" disabled={busy}
+                      onClick={() => void parkKitchenOrder()}>Keep table order open and start next</button>
                   )}
                   <button
                     type="button"
@@ -1168,7 +1243,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
                   className="secondary small"
                   style={{ margin: 0 }}
                   disabled={busy}
-                  onClick={() => void ensureOrder().then(sendToKitchen).catch((e) => setError(message(e)))}
+                  onClick={() => void fireCurrentOrder()}
                 >
                   <IconChefHat size={14} /> Send to Kitchen
                 </button>
@@ -1333,7 +1408,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
               merchantId={merchant.id}
               terminalId={terminal?.id ?? null}
               totalPesewas={total}
-              ensureOrder={ensureOrder}
+              ensureOrder={ensureTenderOrder}
               onOrderPaid={finish}
               onModuleDisabled={disablePos}
               onClearCart={() => {
@@ -1378,6 +1453,8 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
   const [creating, setCreating] = useState<"invoice" | "quote" | null>(null);
   const [customer, setCustomer] = useState({ name: "", phone: "", email: "", due: "" });
   const [lines, setLines] = useState<DocLine[]>([{ description: "", quantity: "1", price: "", tax: config.defaultTaxPercent }]);
+  const [invoiceView, setInvoiceView] = useState<{ merchantId: string; invoiceId: string } | null>(null);
+  const invoiceViewTrigger = useRef<HTMLButtonElement | null>(null);
   const [payment, setPayment] = useState<{ invoice: Invoice; amount: string; method: "CASH" | "BANK" | "MOMO" } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1426,6 +1503,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
         idempotencyKey: paymentKeyRef.current.key,
       });
       paymentKeyRef.current = null;
+      if (invoiceView?.invoiceId === payment.invoice.id) setInvoiceView(null);
       setPayment(null);
       reloadInvoices();
     } catch (err) { setError(message(err)); }
@@ -1475,10 +1553,11 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
               <td className="mono">{inv.invoiceNumber}</td><td>{inv.customerName}</td><td className="small">{inv.dueDate}</td>
               <td>{formatMoney(inv.totalPesewas, inv.currency)}</td><td>{formatMoney(inv.paidAmountPesewas, inv.currency)}</td>
               <td><span className={`tag ${statusTag(inv.status)}`}>{inv.status.replace("_", " ").toLowerCase()}</span></td>
-              <td>{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" disabled={busy} onClick={() => { paymentKeyRef.current = null; setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" }); }}>Record payment</button>}</td>
+              <td><button type="button" className="secondary small" onClick={(event) => { invoiceViewTrigger.current = event.currentTarget; setInvoiceView({ merchantId, invoiceId: inv.id }); }}>View invoice</button>{" "}{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" disabled={busy} onClick={() => { paymentKeyRef.current = null; setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" }); }}>Record payment</button>}</td>
             </tr>))}</tbody>
         </table>
       )}
+      {invoiceView?.merchantId === merchantId && <InvoicePreview key={invoiceView.invoiceId} invoiceId={invoiceView.invoiceId} onClose={() => { setInvoiceView(null); invoiceViewTrigger.current?.focus(); }} />}
       {payment && (
         <form className="panel" onSubmit={recordPayment} style={{ marginTop: "1rem" }}>
           <h4>Payment received for {payment.invoice.invoiceNumber}</h4>

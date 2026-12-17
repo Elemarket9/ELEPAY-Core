@@ -65,3 +65,21 @@ Payment debits the customer's wallet, or the rail clearing account, once for the
 Settlement destinations are verified through the network's name enquiry when one is connected. Otherwise operations verify them from documents (`POST /v1/ops/merchants/{id}/settlement-destinations/{d}/verify`). A destination the network reports as not found is rejected.
 
 Recurring or off-session payments need a customer mandate that the payment method supports. Mandates are not implemented yet; every payment needs explicit customer approval.
+
+### Dine-in orders and POS inventory
+
+For `POST /v1/pos/orders`, send `tableId` with `orderType: "DINE_IN"` and the order's
+existing `Idempotency-Key`. The order and table assignment commit together.
+The table must be available and belong to the merchant and branch. An unassigned
+table is eligible for an unscoped merchant operator; branch-scoped staff need a
+table assigned to their branch. If the table is already occupied, open its active
+order or choose another table. Clients no longer need to call the seat endpoint
+after creation. Update older POS clients before enabling this backend change.
+
+A paid POS sale with tracked items or configured recipe ingredients uses the one active warehouse for that
+branch (or the merchant-wide warehouse for a branchless order). If there is
+no active warehouse or more than one eligible for the location, ELEPAY does
+not guess or debit another branch. It keeps the payment and opens a
+`pos_inventory_location` operations item with the order and quantities to
+reconcile. Fix the setup and reconcile the original sale; do not retry the
+payment to adjust stock.

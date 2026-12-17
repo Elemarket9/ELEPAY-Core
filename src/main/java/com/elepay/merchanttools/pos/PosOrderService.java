@@ -37,6 +37,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Service
 public class PosOrderService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PosOrderService.class);
     private java.util.Set<String> configuredNetworks = com.elepay.common.MomoNetworks.DEFAULTS;
 
     @org.springframework.beans.factory.annotation.Value(com.elepay.common.MomoNetworks.COLLECTION)
@@ -735,7 +736,12 @@ public class PosOrderService {
         int round = Math.max(kdsNext, itemNext);
         String clientRef = "pos:" + orderId + ":r" + round;
 
-        UUID tableId = tableIdOverride != null ? tableIdOverride : resolveOrderTableId(order.merchantId(), orderId);
+        UUID boundTable = resolveOrderTableId(order.merchantId(), orderId);
+        if (mode == DiningMode.DINE_IN && boundTable != null && tableIdOverride != null
+                && !boundTable.equals(tableIdOverride)) {
+            throw ApiException.conflict("order_table_mismatch", "This dine-in order is already assigned to another table");
+        }
+        UUID tableId = tableIdOverride != null ? tableIdOverride : boundTable;
         String serverName = (serverNameOverride != null && !serverNameOverride.isBlank())
                 ? serverNameOverride
                 : (order.cashierId() == null ? null
@@ -1436,87 +1442,95 @@ public class PosOrderService {
                 .orElse(null);
     }
 
-    private void deductInventoryForOrder(PosOrder order) {
-        UUID orderId = order.id();
-        UUID merchantId = order.merchantId();
-        Optional<UUID> warehouseOpt;
-        if (order.branchId() != null) {
-            warehouseOpt = db.sql("""
-                    SELECT id FROM inventory_warehouse
-                    WHERE merchant_id = :m AND branch_id = :b AND is_active = true
-                    LIMIT 1
-                    """)
-                    .param("m", merchantId)
-                    .param("b", order.branchId())
-                    .query(UUID.class)
-                    .optional();
-        } else {
-            warehouseOpt = db.sql("""
-                    SELECT id FROM inventory_warehouse
-                    WHERE merchant_id = :m AND branch_id IS NULL AND is_active = true
-                    LIMIT 1
-                    """)
-                    .param("m", merchantId)
-                    .query(UUID.class)
-                    .optional()
-                    .or(() -> db.sql("""
-                            SELECT id FROM inventory_warehouse
-                            WHERE merchant_id = :m AND is_active = true
-                            ORDER BY created_at ASC LIMIT 1
-                            """).param("m", merchantId).query(UUID.class).optional());
-        }
+    private record StockDeductionLine(UUID variantId, String itemName, BigDecimal quantity,
+                                      boolean trackInventory, boolean hasRecipe) {}
 
-        if (warehouseOpt.isEmpty()) {
+    private void deductInventoryForOrder(PosOrder order) {
+        List<UUID> eligible;
+        List<StockDeductionLine> stockLines;
+        try {
+            // Tracking the sellable SKU is distinct from tracking ingredients for a configured recipe.
+            stockLines = savepointTx.execute(st -> db.sql("""
+                    SELECT i.variant_id, i.item_name, i.quantity, v.track_inventory,
+                           EXISTS (SELECT 1 FROM restaurant_recipe r
+                                   JOIN restaurant_recipe_ingredient ri ON ri.recipe_id = r.id
+                                   WHERE r.merchant_id = :merchant AND r.menu_item_variant_id = i.variant_id
+                           ) AS has_recipe
+                    FROM pos_order_item i
+                    JOIN inventory_variant v ON v.id = i.variant_id AND v.merchant_id = :merchant
+                    WHERE i.order_id = :order AND NOT i.voided
+                    ORDER BY i.id
+                    """).param("merchant", order.merchantId()).param("order", order.id())
+                    .query(StockDeductionLine.class).list().stream()
+                    .filter(line -> line.trackInventory() || line.hasRecipe()).toList());
+            if (stockLines.isEmpty()) return;
+            // A branch sale only draws from its own location. A branchless sale needs a
+            // merchant-wide warehouse; never guess another location, even if it has stock.
+            eligible = savepointTx.execute(st -> db.sql("""
+                    SELECT id FROM inventory_warehouse
+                    WHERE merchant_id = :merchant AND branch_id IS NOT DISTINCT FROM :branch
+                      AND is_active = true
+                    ORDER BY id
+                    LIMIT 2
+                    """)
+                    .param("merchant", order.merchantId()).param("branch", order.branchId())
+                    .query(UUID.class).list());
+        } catch (RuntimeException e) {
+            log.warn("Inventory configuration lookup failed for paid POS order {}", order.id(), e);
+            queueInventoryIssue("pos_inventory_location", "pos-order:" + order.id(), Map.of(
+                    "orderId", order.id(), "merchantId", order.merchantId(),
+                    "reason", "warehouse_lookup_failed", "action", "Check warehouse configuration and reconcile this paid order."));
             return;
         }
 
-        UUID warehouseId = warehouseOpt.get();
-        List<PosOrderItem> items = listOrderItems(orderId);
-        for (PosOrderItem item : items) {
-            if (item.variantId() != null) {
+        if (eligible.size() != 1) {
+            String reason = eligible.isEmpty() ? "no_eligible_warehouse" : "ambiguous_warehouse";
+            queueInventoryIssue("pos_inventory_location", "pos-order:" + order.id(), Map.of(
+                    "orderId", order.id(), "merchantId", order.merchantId(),
+                    "branchId", order.branchId() == null ? "merchant-wide" : order.branchId().toString(),
+                    "reason", reason,
+                    "lines", stockLines.stream().map(line -> Map.of("variantId", line.variantId(),
+                            "item", line.itemName(), "quantity", line.quantity())).toList(),
+                    "action", "Configure one active warehouse for this location and reconcile this paid order."));
+            return;
+        }
+
+        UUID warehouseId = eligible.getFirst();
+        for (StockDeductionLine item : stockLines) {
+            if (item.trackInventory()) {
                 try {
                     savepointTx.executeWithoutResult(st -> stockService.deductStock(
-                            warehouseId,
-                            item.variantId(),
-                            item.quantity(),
-                            MovementType.SALE_DEDUCTION,
-                            orderId,
-                            "POS Sale Order " + orderId
-                    ));
-                } catch (Exception e) {
-                    opsQueue.raise(
-                            "pos_low_stock",
-                            "medium",
-                            "pos-order:" + orderId + ":variant:" + item.variantId(),
-                            Map.of(
-                                    "orderId", orderId.toString(),
-                                    "merchantId", merchantId.toString(),
-                                    "warehouseId", warehouseId.toString(),
-                                    "variantId", item.variantId().toString(),
-                                    "quantity", item.quantity().toPlainString(),
-                                    "error", String.valueOf(e.getMessage())
-                            )
-                    );
-                }
-                try {
-                    savepointTx.executeWithoutResult(st ->
-                            recipeCostingService.deductRecipeStock(item.variantId(), item.quantity(), warehouseId, orderId));
-                } catch (Exception e) {
-                    opsQueue.raise(
-                            "pos_recipe_low_stock",
-                            "medium",
-                            "pos-order:" + orderId + ":recipe:" + item.variantId(),
-                            Map.of(
-                                    "orderId", orderId.toString(),
-                                    "merchantId", merchantId.toString(),
-                                    "warehouseId", warehouseId.toString(),
-                                    "variantId", item.variantId().toString(),
-                                    "quantity", item.quantity().toPlainString(),
-                                    "error", String.valueOf(e.getMessage())
-                            )
-                    );
+                            warehouseId, item.variantId(), item.quantity(), MovementType.SALE_DEDUCTION,
+                            order.id(), "POS Sale Order " + order.id()));
+                } catch (RuntimeException e) {
+                    log.warn("Stock deduction failed for paid POS order {}, variant {}", order.id(), item.variantId(), e);
+                    queueInventoryIssue("pos_low_stock", "pos-order:" + order.id() + ":variant:" + item.variantId(),
+                            inventoryIssue(order, warehouseId, item, "Check available stock and reconcile this paid order."));
                 }
             }
+            if (item.hasRecipe()) {
+                try {
+                    savepointTx.executeWithoutResult(st ->
+                            recipeCostingService.deductRecipeStock(item.variantId(), item.quantity(), warehouseId, order.id()));
+                } catch (RuntimeException e) {
+                    log.warn("Recipe stock deduction failed for paid POS order {}, variant {}", order.id(), item.variantId(), e);
+                    queueInventoryIssue("pos_recipe_low_stock", "pos-order:" + order.id() + ":recipe:" + item.variantId(),
+                            inventoryIssue(order, warehouseId, item, "Check ingredient stock and reconcile this paid order."));
+                }
+            }
+        }
+    }
+
+    private static Map<String, Object> inventoryIssue(PosOrder order, UUID warehouseId, StockDeductionLine item, String action) {
+        return Map.of("orderId", order.id(), "merchantId", order.merchantId(), "warehouseId", warehouseId,
+                "variantId", item.variantId(), "quantity", item.quantity(), "action", action);
+    }
+
+    private void queueInventoryIssue(String kind, String subject, Map<String, ?> details) {
+        try {
+            savepointTx.executeWithoutResult(st -> opsQueue.raise(kind, "medium", subject, details));
+        } catch (RuntimeException e) {
+            log.error("Could not queue inventory reconciliation for {} ({})", subject, kind, e);
         }
     }
 }

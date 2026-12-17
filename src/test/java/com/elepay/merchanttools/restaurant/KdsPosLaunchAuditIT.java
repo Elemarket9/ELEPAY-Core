@@ -15,6 +15,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Regressions found in the KDS + POS pre-launch audit, exercised through the real HTTP entry points. */
 class KdsPosLaunchAuditIT extends PostgresTestBase {
     @LocalServerPort int port;
+    @org.springframework.beans.factory.annotation.Autowired RestaurantTableService tables;
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.simple.JdbcClient db;
 
     TestApi api;
     String owner;
@@ -48,6 +50,14 @@ class KdsPosLaunchAuditIT extends PostgresTestBase {
     }
 
     private UUID order(UUID terminal, String type) {
+        Map<String, Object> body = orderBody(terminal, type);
+        if ("DINE_IN".equals(type)) body.put("tableId", createTable(merchant, null));
+        var r = api.call("POST", "/v1/pos/orders", owner, idem(), body);
+        assertThat(r.status()).as(String.valueOf(r.body())).isEqualTo(200);
+        return UUID.fromString(r.body().get("id").asString());
+    }
+
+    private Map<String, Object> orderBody(UUID terminal, String type) {
         Map<String, Object> body = new HashMap<>();
         body.put("merchantId", merchant.toString());
         if (terminal != null) body.put("terminalId", terminal.toString());
@@ -57,9 +67,71 @@ class KdsPosLaunchAuditIT extends PostgresTestBase {
         body.put("discountPesewas", 0);
         body.put("taxPesewas", 0);
         body.put("tipPesewas", 0);
-        var r = api.call("POST", "/v1/pos/orders", owner, idem(), body);
-        assertThat(r.status()).as(String.valueOf(r.body())).isEqualTo(200);
-        return UUID.fromString(r.body().get("id").asString());
+        return body;
+    }
+
+    private UUID createTable(UUID ownerMerchantId, UUID branchId) {
+        var floor = tables.createFloorPlan(ownerMerchantId, "Audit " + idem(), "{}");
+        return tables.createTable(ownerMerchantId, floor.id(), "T-" + idem().substring(0, 8), 4, branchId).id();
+    }
+
+    private long orderCount() {
+        return db.sql("SELECT count(*) FROM pos_order WHERE merchant_id = :id")
+                .param("id", merchant).query(Long.class).single();
+    }
+
+    @Test
+    void dineInRejectsMissingTableAndAtomicallyClaimsAnAvailableTable() {
+        var request = orderBody(null, "dine_in");
+        var missing = api.call("POST", "/v1/pos/orders", owner, idem(), request);
+        assertThat(missing.status()).isEqualTo(400);
+        assertThat(missing.body().path("code").asString()).isEqualTo("table_required");
+
+        var table = createTable(merchant, null);
+        request.put("tableId", table);
+        var key = idem();
+        var created = api.call("POST", "/v1/pos/orders", owner, key, request);
+        assertThat(created.status()).as(String.valueOf(created.body())).isEqualTo(200);
+        assertThat(created.body().path("orderType").asString()).isEqualTo("DINE_IN");
+        var orderId = UUID.fromString(created.body().path("id").asString());
+        assertThat(tables.getTable(table).orElseThrow().currentOrderId()).isEqualTo(orderId);
+
+        var replay = api.call("POST", "/v1/pos/orders", owner, key, request);
+        assertThat(replay.status()).as(String.valueOf(replay.body())).isEqualTo(200);
+        assertThat(replay.body().path("id").asString()).isEqualTo(orderId.toString());
+
+        var busyTable = api.call("POST", "/v1/pos/orders", owner, idem(), request);
+        assertThat(busyTable.status()).isEqualTo(409);
+        assertThat(busyTable.body().path("code").asString()).isEqualTo("table_in_use");
+        assertThat(orderCount()).isEqualTo(1);
+        var otherTable = createTable(merchant, null);
+        var wrongTicket = api.call("POST", "/v1/pos/orders/" + orderId + "/fire-kds", owner, idem(),
+                Map.of("tableId", otherTable));
+        assertThat(wrongTicket.status()).isEqualTo(409);
+        assertThat(wrongTicket.body().path("code").asString()).isEqualTo("order_table_mismatch");
+        var correctTicket = api.call("POST", "/v1/pos/orders/" + orderId + "/fire-kds", owner, idem(), Map.of());
+        assertThat(correctTicket.status()).as(String.valueOf(correctTicket.body())).isEqualTo(200);
+        assertThat(correctTicket.body().path("tableId").asString()).isEqualTo(table.toString());
+    }
+
+    @Test
+    void dineInRejectsWrongBranchAndNonDineInCannotClaimATable() {
+        var branch = UUID.randomUUID();
+        db.sql("INSERT INTO merchant_branch (id, merchant_id, name, active) VALUES (:b, :m, 'Audit branch', true)")
+                .param("b", branch).param("m", merchant).update();
+        var table = createTable(merchant, branch);
+        var request = orderBody(null, "DINE_IN");
+        request.put("tableId", table);
+        var wrongBranch = api.call("POST", "/v1/pos/orders", owner, idem(), request);
+        assertThat(wrongBranch.status()).isEqualTo(404);
+        assertThat(tables.getTable(table).orElseThrow().currentOrderId()).isNull();
+        assertThat(orderCount()).isZero();
+        request.put("branchId", branch);
+        request.put("orderType", "TAKEAWAY");
+        var takeout = api.call("POST", "/v1/pos/orders", owner, idem(), request);
+        assertThat(takeout.status()).isEqualTo(400);
+        assertThat(takeout.body().path("code").asString()).isEqualTo("table_not_applicable");
+        assertThat(orderCount()).isZero();
     }
 
     @Test

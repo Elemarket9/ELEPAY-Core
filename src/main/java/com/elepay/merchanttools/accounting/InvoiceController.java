@@ -1,10 +1,13 @@
 package com.elepay.merchanttools.accounting;
 
 import com.elepay.common.ApiException;
+import com.elepay.merchant.MerchantAccess;
 import com.elepay.merchanttools.MerchantToolAccess;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import static com.elepay.merchanttools.MerchantToolAccess.Resource.*;
@@ -14,11 +17,14 @@ import static com.elepay.merchanttools.MerchantToolAccess.Resource.*;
 @RequestMapping("/v1/invoicing")
 public class InvoiceController {
     private final MerchantToolAccess access;
+    private final MerchantAccess merchants;
     private final InvoiceAndQuoteService invoices;
     private final MerchantGeneralLedgerService ledger;
 
-    public InvoiceController(MerchantToolAccess access, InvoiceAndQuoteService invoices, MerchantGeneralLedgerService ledger) {
+    public InvoiceController(MerchantToolAccess access, MerchantAccess merchants, InvoiceAndQuoteService invoices,
+                             MerchantGeneralLedgerService ledger) {
         this.access = access;
+        this.merchants = merchants;
         this.invoices = invoices;
         this.ledger = ledger;
     }
@@ -33,6 +39,13 @@ public class InvoiceController {
     public List<InvoiceAndQuoteService.InvoiceSummary> listInvoices(@PathVariable UUID merchantId) {
         access.manage(merchantId);
         return invoices.listInvoices(merchantId);
+    }
+
+    @GetMapping("/invoices/{invoiceId}")
+    public ResponseEntity<InvoiceAndQuoteService.InvoiceDocument> invoiceDocument(@PathVariable UUID invoiceId) {
+        UUID merchantId = access.manage(INVOICE, invoiceId);
+        String issuer = merchants.find(merchantId).orElseThrow(() -> ApiException.notFound("Merchant not found")).tradingName();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(invoices.document(merchantId, invoiceId, issuer));
     }
 
     @GetMapping("/quotes/merchant/{merchantId}")

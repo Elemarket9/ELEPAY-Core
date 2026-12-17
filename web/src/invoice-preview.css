@@ -1,0 +1,30 @@
+.invoice-sheet {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  margin: 1rem 0;
+  padding: 1.25rem;
+  background: #fff;
+  color: #202630;
+}
+.invoice-sheet header { position: static; display: block; height: auto; min-height: 0; background: none; color: inherit; padding: 0; border: 0; box-shadow: none; }
+.invoice-sheet header p, .invoice-sheet h2 { margin: .2rem 0; }
+.invoice-sheet dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1.5rem; }
+.invoice-sheet dd { margin: 0; }
+.invoice-sheet .invoice-lines { overflow: auto; }
+.invoice-sheet table { width: 100%; border-collapse: collapse; text-align: left; }
+.invoice-sheet th, .invoice-sheet td { border-bottom: 1px solid #c2c8cf; padding: .45rem; }
+.invoice-sheet tr { break-inside: avoid; }
+.invoice-sheet .invoice-status { font-weight: 700; }
+.invoice-sheet .invoice-totals { width: max-content; margin-left: auto; }
+.invoice-notes p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.invoice-sheet footer { font-size: .875rem; color: #3a4350; }
+#elepay-print-invoice { display: none; }
+
+@media print {
+  body.printing-invoice { min-height: 0; background: #fff; }
+  body.printing-invoice > :not(#elepay-print-invoice) { display: none !important; }
+  body.printing-invoice #elepay-print-invoice { display: block; padding: 10mm; }
+  #elepay-print-invoice .invoice-sheet { margin: 0; padding: 0; border: 0; }
+  #elepay-print-invoice .invoice-sheet header { display: block !important; }
+  #elepay-print-invoice .invoice-lines { overflow: visible; }
+}
