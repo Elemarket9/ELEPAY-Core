@@ -131,4 +131,24 @@ class Mt940StatementParserHardeningTest {
         assertThatThrownBy(() -> parser.ingestStatement("TEST", statement))
                 .isInstanceOf(ApiException.class).hasMessageContaining("Malformed :61:");
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "'INVALID','C260101GHS110,00'",
+            "'C260101GHS100,00','INVALID'",
+            "'C260101GHS100,00TRAILING','C260101GHS110,00'",
+            "'C260101GHS100,00','C260101GHS110,00TRAILING'"
+    })
+    void rejectsPresentButMalformedBalanceFields(String opening, String closing) {
+        var parser = new Mt940StatementParser(null, null);
+        String statement = """
+                :20:TEST-BALANCE
+                :25:TEST-ACCOUNT
+                :60F:%s
+                :61:260101C10,00NTRFORDER1//BANK1
+                :62F:%s
+                """.formatted(opening, closing);
+        assertThatThrownBy(() -> parser.ingestStatement("TEST", statement))
+                .isInstanceOf(ApiException.class).hasMessageContaining("balance");
+    }
 }

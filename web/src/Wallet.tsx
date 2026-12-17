@@ -3,13 +3,24 @@ import { api, ApiError, newKey } from "./api";
 import { config } from "./config";
 import { formatMoney, normalizeGhanaPhone, parseMoney } from "./money";
 
-interface Account { code: string; bucket: string; balance: number }
+interface Account { code: string; bucket: string; balance: number; currency: string }
 interface Lookup {
   status: string; rail: string; destination: string; verifiedName: string | null;
   confirmationId: string | null; expiresAt: string | null; message: string | null;
 }
 interface Preview { verifiedName: string; destination: string; amount: number; fee: number; total: number; expiresAt: string; rail: string }
 interface Operation { reference: string; kind: string; amount: number; status: string; counterparty: string | null; createdAt: string }
+
+export function walletBalanceDisplay(accounts: Account[], bucket: string, loading: boolean, unavailable: boolean): string {
+  if (loading) return "Loading…";
+  if (unavailable) return "Unavailable";
+  const account = accounts.find((a) => a.bucket === bucket);
+  return account ? formatMoney(account.balance, account.currency) : "Unavailable";
+}
+
+export function walletActivityAvailable(loading: boolean, activityError: string | null, walletError: string | null, moduleDisabled: boolean): boolean {
+  return !activityError && !loading && !walletError && !moduleDisabled;
+}
 
 const WALLET_TABS = ["Send Money", "Airtime & Data", "Pay Bills", "Virtual Cards", "Savings Goals", "Export Statements"] as const;
 
@@ -31,6 +42,7 @@ export function Wallet() {
     setModuleDisabled(false);
     setLoading(true);
     setActivityError(null);
+    setAccounts([]);
     setOperations([]);
     try {
       const w = await api<{ accounts: Account[] }>("/v1/wallet");
@@ -56,11 +68,7 @@ export function Wallet() {
   }
   useEffect(() => { void load(); }, []);
 
-  const bal = (bucket: string): string => {
-    if (loading) return "Loading…";
-    const account = accounts.find((a) => a.bucket === bucket);
-    return account ? formatMoney(account.balance) : "Unavailable";
-  };
+  const bal = (bucket: string): string => walletBalanceDisplay(accounts, bucket, loading, !!error || moduleDisabled);
 
   return (
     <main>
@@ -88,7 +96,7 @@ export function Wallet() {
       {activeTab === "Pay Bills" && <PayBills />}
       {activeTab === "Virtual Cards" && <VirtualCards />}
       {activeTab === "Savings Goals" && <SavingsGoals />}
-      {activeTab === "Export Statements" && (activityError || loading ? <p>Load wallet activity before exporting a statement.</p> : <ExportStatements operations={operations} />)}
+      {activeTab === "Export Statements" && (!walletActivityAvailable(loading, activityError, error, moduleDisabled) ? <p>Load wallet activity before exporting a statement.</p> : <ExportStatements operations={operations} />)}
 
       <h2 style={{ marginTop: "2rem" }}>Recent Activity</h2>
       {(activityError || error) && <p role="alert">{activityError} <button type="button" onClick={() => void load()}>Retry wallet</button></p>}
@@ -122,7 +130,7 @@ export function Wallet() {
             </tr>
           ))}
           {operations.length === 0 && (
-            <tr><td colSpan={6} className="muted">{loading ? "Loading…" : (activityError || error) ? "Wallet activity not loaded." : "No transactions found."}</td></tr>
+            <tr><td colSpan={6} className="muted">{loading ? "Loading…" : (activityError || error || moduleDisabled) ? "Wallet activity not loaded." : "No transactions found."}</td></tr>
           )}
         </tbody>
       </table>
@@ -339,7 +347,7 @@ export function filterOperationsByRange<T extends { createdAt: string }>(
   });
 }
 
-function ExportStatements({ operations }: { operations: Operation[] }) {
+export function ExportStatements({ operations }: { operations: Operation[] }) {
   const [range, setRange] = useState<StatementRange>("all");
   const currentYear = statementBusinessYear(new Date());
 
@@ -372,10 +380,8 @@ function ExportStatements({ operations }: { operations: Operation[] }) {
   return (
     <section className="panel">
       <h2>Export Account Statements &amp; Receipts</h2>
-      <p className="muted small">Download bank-grade financial statements for tax filing, loan verification, or accounting records.</p>
-      {operations.length >= 200 && (
-        <p className="notice warn small">Showing the latest 200 operations (server export limit). Older history is omitted from this CSV.</p>
-      )}
+      <p className="muted small">Export wallet activity for your records. This is not a certified account statement.</p>
+      <p className="notice warn small">Export is limited to the {operations.length} loaded operations and the selected date range. Older history may be omitted.</p>
 
       <div className="flex-row" style={{ margin: "1rem 0" }}>
         <label className="choice">Date Range:
