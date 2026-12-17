@@ -5,16 +5,24 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import com.elepay.common.OpsQueue;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @Service
 public class StockService {
     private final JdbcClient db;
+    private final OpsQueue opsQueue;
+    private final ObjectMapper json;
 
-    public StockService(JdbcClient db) {
+    public StockService(JdbcClient db, OpsQueue opsQueue, ObjectMapper json) {
         this.db = db;
+        this.opsQueue = opsQueue;
+        this.json = json;
     }
 
     public record Stock(
@@ -301,26 +309,39 @@ public class StockService {
     public record UnrecordedSale(UUID orderId, String problem, String branchId, String itemsJson, OffsetDateTime createdAt) {}
 
     /** Open problems where a paid till sale did not reduce stock, newest first. Operations see the same items. */
+    private static final List<String> UNRECORDED_KINDS =
+            List.of("pos_inventory_location", "pos_low_stock", "pos_recipe_low_stock");
+
     public List<UnrecordedSale> listUnrecordedSales(UUID merchantId) {
-        return db.sql("""
-            SELECT CAST(details ->> 'orderId' AS uuid) AS order_id,
-                   CASE WHEN kind = 'pos_low_stock' THEN 'not_enough_stock'
-                        WHEN kind = 'pos_recipe_low_stock' THEN 'not_enough_ingredients'
-                        WHEN details ->> 'reason' = 'ambiguous_warehouse' THEN 'two_stores'
-                        ELSE 'no_store' END AS problem,
-                   details ->> 'branchId' AS branch_id,
-                   CAST(CASE WHEN details -> 'lines' IS NOT NULL THEN details -> 'lines'
-                        ELSE jsonb_build_array(jsonb_build_object('variantId', details -> 'variantId',
-                                                                  'quantity', details -> 'quantity')) END AS text) AS items_json,
-                   created_at
-            FROM ops_item
-            WHERE kind IN ('pos_inventory_location', 'pos_low_stock', 'pos_recipe_low_stock')
-              AND status = 'open' AND details ->> 'merchantId' = :merchantId
-            ORDER BY created_at DESC
-            LIMIT 100
-            """)
-            .param("merchantId", merchantId.toString())
-            .query(UnrecordedSale.class)
-            .list();
+        // The operations queue belongs to common, so it is read through its API.
+        return opsQueue.openWithDetail(UNRECORDED_KINDS, "merchantId", merchantId.toString(), 100).stream()
+                .map(this::unrecordedSale).toList();
+    }
+
+    private UnrecordedSale unrecordedSale(OpsQueue.Item item) {
+        JsonNode d = json.readTree(item.details() == null ? "{}" : item.details());
+        String problem = switch (item.kind()) {
+            case "pos_low_stock" -> "not_enough_stock";
+            case "pos_recipe_low_stock" -> "not_enough_ingredients";
+            default -> "ambiguous_warehouse".equals(text(d, "reason")) ? "two_stores" : "no_store";
+        };
+        JsonNode lines = d.path("lines");
+        String items;
+        if (!lines.isMissingNode() && !lines.isNull()) {
+            items = lines.toString();
+        } else {
+            ObjectNode one = json.createObjectNode();
+            one.set("variantId", d.path("variantId").isMissingNode() ? null : d.get("variantId"));
+            one.set("quantity", d.path("quantity").isMissingNode() ? null : d.get("quantity"));
+            items = json.createArrayNode().add(one).toString();
+        }
+        String orderId = text(d, "orderId");
+        return new UnrecordedSale(orderId == null ? null : UUID.fromString(orderId), problem, text(d, "branchId"),
+                items, item.createdAt());
+    }
+
+    private static String text(JsonNode d, String key) {
+        JsonNode v = d.path(key);
+        return v.isMissingNode() || v.isNull() ? null : v.asString();
     }
 }

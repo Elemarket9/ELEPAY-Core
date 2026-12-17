@@ -123,6 +123,19 @@ public class OpsQueue {
                 .list();
     }
 
+    /** Open items of these kinds whose {@code details} field {@code key} equals {@code value}, newest first. */
+    public List<Item> openWithDetail(java.util.Collection<String> kinds, String key, String value, int limit) {
+        return db.sql("""
+                SELECT id, kind, severity, subject, details::text, status, created_at, resolved_by, resolution
+                FROM ops_item WHERE status = 'open' AND kind IN (:kinds) AND details ->> :key = :value
+                ORDER BY created_at DESC LIMIT :limit""")
+                .param("kinds", kinds).param("key", key).param("value", value).param("limit", limit)
+                .query((rs, i) -> new Item(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                        rs.getString(4), rs.getString(5), rs.getString(6),
+                        rs.getObject(7, java.time.OffsetDateTime.class), rs.getString(8), rs.getString(9)))
+                .list();
+    }
+
     public long openCount(String kind, String subject) {
         return db.sql("SELECT count(*) FROM ops_item WHERE status = 'open' AND kind = :k AND subject = :s")
                 .param("k", kind).param("s", subject).query(Long.class).single();
