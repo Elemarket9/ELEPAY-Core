@@ -154,13 +154,14 @@ public class Mt940StatementParser {
             } else if (line.startsWith(":60F:") || line.startsWith(":60M:")) {
                 String val = line.substring(5).trim();
                 Matcher m = BALANCE_PATTERN.matcher(val);
-                if (m.find()) {
-                    String dOrC = m.group(1);
-                    statementDate = parseDate6(m.group(2));
-                    currency = m.group(3);
-                    long rawAmt = parseAmountPesewas(m.group(4));
-                    openingBalance = "D".equalsIgnoreCase(dOrC) ? -rawAmt : rawAmt;
+                if (!m.matches()) {
+                    throw ApiException.badRequest("invalid_statement_balance", "Malformed MT940 opening balance field");
                 }
+                String dOrC = m.group(1);
+                statementDate = parseDate6(m.group(2));
+                currency = m.group(3);
+                long rawAmt = parseAmountPesewas(m.group(4));
+                openingBalance = "D".equalsIgnoreCase(dOrC) ? -rawAmt : rawAmt;
             } else if (line.startsWith(":61:")) {
                 lineCounter++;
                 String val = line.substring(4).trim();
@@ -196,18 +197,19 @@ public class Mt940StatementParser {
             } else if (line.startsWith(":62F:") || line.startsWith(":62M:")) {
                 String val = line.substring(5).trim();
                 Matcher m = BALANCE_PATTERN.matcher(val);
-                if (m.find()) {
-                    String dOrC = m.group(1);
-                    parseDate6(m.group(2)); // Validate the closing date as well as the opening date.
-                    String closingCurrency = m.group(3);
-                    if (currency != null && !currency.equalsIgnoreCase(closingCurrency)) {
-                        throw ApiException.badRequest("currency_mismatch",
-                                "MT940 closing balance currency " + closingCurrency + " does not match opening currency " + currency);
-                    }
-                    currency = closingCurrency;
-                    long rawAmt = parseAmountPesewas(m.group(4));
-                    closingBalance = "D".equalsIgnoreCase(dOrC) ? -rawAmt : rawAmt;
+                if (!m.matches()) {
+                    throw ApiException.badRequest("invalid_statement_balance", "Malformed MT940 closing balance field");
                 }
+                String dOrC = m.group(1);
+                parseDate6(m.group(2)); // Validate the closing date as well as the opening date.
+                String closingCurrency = m.group(3);
+                if (currency != null && !currency.equalsIgnoreCase(closingCurrency)) {
+                    throw ApiException.badRequest("currency_mismatch",
+                            "MT940 closing balance currency " + closingCurrency + " does not match opening currency " + currency);
+                }
+                currency = closingCurrency;
+                long rawAmt = parseAmountPesewas(m.group(4));
+                closingBalance = "D".equalsIgnoreCase(dOrC) ? -rawAmt : rawAmt;
             }
         }
 
