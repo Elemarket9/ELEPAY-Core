@@ -275,12 +275,12 @@ export function MerchantDashboard() {
             {tab === "Overview" && <Overview id={merchant.id} custodial={custodial} onNavigate={setTab} />}
             {tab === "POS Register" && <PosRegister key={merchant.id} merchant={merchant} />}
             {tab === "Orders & Receipts" && <OrdersAndReceipts merchantId={merchant.id} />}
-            {tab === "End of Day" && <EndOfDayReconciliation merchantId={merchant.id} />}
+            {tab === "End of Day" && <EndOfDayReconciliation key={merchant.id} merchantId={merchant.id} />}
             {tab === "Traction" && <TractionReportView merchantId={merchant.id} />}
             {tab === "Inventory & Stock" && <InventoryAndStock merchantId={merchant.id} />}
             {tab === "Restaurant & KDS" && <RestaurantAndKds key={merchant.id} merchantId={merchant.id}
               canManage={merchant.role === "owner" || merchant.role === "admin"} openRegister={() => setTab("POS Register")} />}
-            {tab === "Invoices & Quotes" && <InvoicesAndQuotes merchantId={merchant.id} />}
+            {tab === "Invoices & Quotes" && <InvoicesAndQuotes key={merchant.id} merchantId={merchant.id} />}
             {tab === "Payroll & Employees" && <PayrollAndEmployees merchantId={merchant.id} />}
             {tab === "Customers & Loyalty" && <CustomersAndLoyalty merchantId={merchant.id} />}
             {tab === "Business Accounting" && <BusinessAccounting merchantId={merchant.id} />}

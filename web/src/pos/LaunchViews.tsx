@@ -4,7 +4,7 @@ import { config } from "../config";
 import { useApiQuery } from "../useApiQuery";
 import { formatMoney, parseMoney } from "../money";
 import { IconAlertTriangle, IconCheckCircle, IconDownload, IconRefresh, IconShieldCheck } from "../ui/Icons";
-import { formatTenderLabel, todayInAccra, type BranchView, type DailyReport } from "./reportingHelpers";
+import { formatPesewasDecimal, formatTenderLabel, todayInAccra, type BranchView, type DailyReport } from "./reportingHelpers";
 
 // -------------------------------------------------------------------------------------------------
 // Custody mode: whether ELEPAY may collect and hold this merchant's funds (licensed) or only records
@@ -112,61 +112,64 @@ function StatusTag({ status }: { status: "MATCHED" | "VARIANCE" }) {
 }
 
 export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
-  const [branches, setBranches] = useState<BranchView[]>([]);
   const [branchId, setBranchId] = useState("");
   const [date, setDate] = useState(() => todayInAccra());
-  const [recorded, setRecorded] = useState<Record<string, { amount: number; count: number }>>({});
-  const [declared, setDeclared] = useState<Record<DeclarableTender, string>>(
-    () => Object.fromEntries(DECLARABLE_TENDERS.map((t) => [t, ""])) as Record<DeclarableTender, string>,
-  );
-  const [tolerance, setTolerance] = useState("");
-  const [notes, setNotes] = useState("");
-  const [result, setResult] = useState<Reconciliation | null>(null);
-  const [history, setHistory] = useState<Reconciliation[]>([]);
+  const branchesQuery = useApiQuery<BranchView[]>(`/v1/merchants/${merchantId}/branches`);
+  const reportParams = new URLSearchParams({ merchantId, date });
+  const historyParams = new URLSearchParams({ merchantId });
+  if (branchId) {
+    reportParams.set("branchId", branchId);
+    historyParams.set("branchId", branchId);
+  }
+  const reportQuery = useApiQuery<DailyReport>(date ? `/v1/pos/reports/daily?${reportParams.toString()}` : null);
+  const historyQuery = useApiQuery<Reconciliation[]>(`/v1/pos/reconciliations?${historyParams.toString()}`);
+  const selectedParams = new URLSearchParams(historyParams);
+  selectedParams.set("from", date);
+  selectedParams.set("to", date);
+  const selectedQuery = useApiQuery<Reconciliation[]>(date ? `/v1/pos/reconciliations?${selectedParams.toString()}` : null);
+  const branches = (branchesQuery.data ?? []).filter((br) => br.active);
+  const history = historyQuery.data ?? [];
+  const recorded: Record<string, { amount: number; count: number }> = {};
+  for (const t of reportQuery.data?.tenderMix ?? []) recorded[t.tenderType] = { amount: t.amountPesewas, count: t.count };
+
+  type DeclarationDraft = { declared: Record<DeclarableTender, string>; tolerance: string; notes: string };
+  const [draft, setDraft] = useState<DeclarationDraft | null>(null);
+  const [submitted, setSubmitted] = useState<Reconciliation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The daily report carries the server-resolved branch, including for branch-scoped staff.
+  const effectiveBranchId = reportQuery.data ? reportQuery.data.branchId ?? "" : branchId;
+  const matchesScope = (h: Reconciliation) =>
+    h.merchantId === merchantId && h.businessDate === date && (h.branchId ?? "") === effectiveBranchId;
+  const saved = selectedQuery.data?.find(matchesScope);
+  const currentSubmission = submitted && matchesScope(submitted) ? submitted : null;
+  const result = currentSubmission && (!saved || currentSubmission.revision > saved.revision) ? currentSubmission : saved ?? null;
 
-  useEffect(() => {
-    api<BranchView[]>(`/v1/merchants/${merchantId}/branches`)
-      .then((list) => setBranches(list.filter((br) => br.active)))
-      .catch(() => setBranches([]));
-  }, [merchantId]);
+  const initialDeclared = Object.fromEntries(DECLARABLE_TENDERS.map((t) => {
+    const line = result?.lines.find((l) => l.tenderType === t);
+    return [t, line ? formatPesewasDecimal(line.declaredPesewas) : ""];
+  })) as Record<DeclarableTender, string>;
+  const form = draft ?? { declared: initialDeclared, tolerance: result ? formatPesewasDecimal(result.tolerancePesewas) : "", notes: result?.notes ?? "" };
+  const { declared, tolerance, notes } = form;
+  const setDeclared = (next: Record<DeclarableTender, string>) => setDraft({ ...form, declared: next });
+  const setTolerance = (next: string) => setDraft({ ...form, tolerance: next });
+  const setNotes = (next: string) => setDraft({ ...form, notes: next });
+  const canSave = !!date && branchesQuery.data !== null && reportQuery.data !== null && selectedQuery.data !== null;
 
-  const loadRecorded = useCallback(async () => {
-    const params = new URLSearchParams({ merchantId, date });
-    if (branchId) params.set("branchId", branchId);
-    try {
-      const report = await api<DailyReport>(`/v1/pos/reports/daily?${params.toString()}`);
-      const next: Record<string, { amount: number; count: number }> = {};
-      for (const t of report.tenderMix) next[t.tenderType] = { amount: t.amountPesewas, count: t.count };
-      setRecorded(next);
-    } catch {
-      setRecorded({});
-    }
-  }, [merchantId, branchId, date]);
+  function selectScope(nextBranch: string, nextDate: string) {
+    setBranchId(nextBranch);
+    setDate(nextDate);
+    setDraft(null);
+    setSubmitted(null);
+    setError(null);
+  }
 
-  const loadHistory = useCallback(async () => {
-    const params = new URLSearchParams({ merchantId });
-    if (branchId) params.set("branchId", branchId);
-    try {
-      setHistory(await api<Reconciliation[]>(`/v1/pos/reconciliations?${params.toString()}`));
-    } catch {
-      setHistory([]);
-    }
-  }, [merchantId, branchId]);
-
-  useEffect(() => {
-    setResult(null);
-    void loadRecorded();
-  }, [loadRecorded]);
-
-  useEffect(() => { void loadHistory(); }, [loadHistory]);
-
-  // Show the saved reconciliation for the selected day, if there is one.
-  useEffect(() => {
-    const saved = history.find((h) => h.businessDate === date && (h.branchId ?? "") === branchId);
-    if (saved) setResult(saved);
-  }, [history, date, branchId]);
+  function refresh() {
+    branchesQuery.reload();
+    reportQuery.reload();
+    historyQuery.reload();
+    selectedQuery.reload();
+  }
 
   const visibleTenders = DECLARABLE_TENDERS.filter(
     (t) => t === "CASH" || t === "EXTERNAL_MOMO" || (recorded[t]?.amount ?? 0) > 0 || declared[t] !== "",
@@ -174,6 +177,7 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
   const hiddenTenders = DECLARABLE_TENDERS.filter((t) => !visibleTenders.includes(t));
 
   async function submit() {
+    if (busy || !canSave) return;
     setError(null);
     const body: Record<string, number> = {};
     for (const t of DECLARABLE_TENDERS) {
@@ -214,8 +218,10 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
           notes: notes.trim() || null,
         },
       });
-      setResult(saved);
-      void loadHistory();
+      setSubmitted(saved);
+      setDraft(null);
+      selectedQuery.reload();
+      historyQuery.reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -235,14 +241,14 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
           </div>
           <div className="flex-row" style={{ flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
             {branches.length > 0 && (
-              <select aria-label="Branch" value={branchId} onChange={(e) => setBranchId(e.target.value)} style={{ width: "auto", margin: 0 }}>
+              <select aria-label="Branch" value={branchId} disabled={busy} onChange={(e) => selectScope(e.target.value, date)} style={{ width: "auto", margin: 0 }}>
                 <option value="">Whole business</option>
                 {branches.map((br) => <option key={br.id} value={br.id}>{br.name}</option>)}
               </select>
             )}
             <input type="date" aria-label="Business date" value={date} max={todayInAccra()}
-              onChange={(e) => setDate(e.target.value)} style={{ width: "auto", margin: 0 }} />
-            <button type="button" className="small secondary" onClick={() => { void loadRecorded(); void loadHistory(); }}>
+              disabled={busy} onChange={(e) => selectScope(branchId, e.target.value)} style={{ width: "auto", margin: 0 }} />
+            <button type="button" className="small secondary" disabled={busy} onClick={refresh}>
               <IconRefresh size={13} /> Refresh
             </button>
           </div>
@@ -250,6 +256,13 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
       </div>
 
       {error && <p className="notice error" role="alert">{error}</p>}
+      {branchesQuery.error && <p className="notice error" role="alert">Branches unavailable. {branchesQuery.error}</p>}
+      {reportQuery.loading && <p className="muted" role="status">Loading recorded takings…</p>}
+      {reportQuery.error && <p className="notice error" role="alert">Recorded takings unavailable. {reportQuery.error}</p>}
+      {selectedQuery.loading && <p className="muted" role="status">Loading saved reconciliation for the selected day…</p>}
+      {selectedQuery.error && <p className="notice error" role="alert">Selected reconciliation unavailable. {selectedQuery.error}</p>}
+      {historyQuery.loading && <p className="muted" role="status">Loading reconciliation history…</p>}
+      {historyQuery.error && <p className="notice error" role="alert">Reconciliation history unavailable. {historyQuery.error}</p>}
 
       <div className="grid-2" style={{ alignItems: "start" }}>
         <div className="panel" style={{ margin: 0 }}>
@@ -258,12 +271,12 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
             <label key={t}>
               {formatTenderLabel(t)}{" "}
               <span className="small muted">
-                · recorded {formatMoney(recorded[t]?.amount ?? 0)} ({recorded[t]?.count ?? 0})
+                {reportQuery.data ? <>· recorded {formatMoney(recorded[t]?.amount ?? 0)} ({recorded[t]?.count ?? 0})</> : "· recorded amount unavailable"}
               </span>
               <input
                 inputMode="decimal"
                 placeholder={DECLARE_HINT[t]}
-                value={declared[t]}
+                value={declared[t]} disabled={busy || !canSave}
                 onChange={(e) => setDeclared({ ...declared, [t]: e.target.value })}
               />
             </label>
@@ -271,7 +284,7 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
           {hiddenTenders.length > 0 && (
             <div className="flex-row" style={{ flexWrap: "wrap", gap: "0.4rem", marginBottom: "0.6rem" }}>
               {hiddenTenders.map((t) => (
-                <button key={t} type="button" className="small secondary" onClick={() => setDeclared({ ...declared, [t]: "0" })}>
+                <button key={t} type="button" className="small secondary" disabled={busy || !canSave} onClick={() => setDeclared({ ...declared, [t]: "0" })}>
                   + {formatTenderLabel(t)}
                 </button>
               ))}
@@ -279,13 +292,13 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
           )}
           <label>
             Allowed difference ({config.defaultCurrencySymbol}, optional)
-            <input inputMode="decimal" placeholder="0.00" value={tolerance} onChange={(e) => setTolerance(e.target.value)} />
+            <input inputMode="decimal" placeholder="0.00" value={tolerance} disabled={busy || !canSave} onChange={(e) => setTolerance(e.target.value)} />
           </label>
           <label>
             Notes (optional)
-            <input maxLength={1000} placeholder={`e.g. ${config.defaultCurrencySymbol}2 short, given as change`} value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <input maxLength={1000} placeholder={`e.g. ${config.defaultCurrencySymbol}2 short, given as change`} value={notes} disabled={busy || !canSave} onChange={(e) => setNotes(e.target.value)} />
           </label>
-          <button type="button" disabled={busy} onClick={() => void submit()}>
+          <button type="button" disabled={busy || !canSave} onClick={() => void submit()}>
             {busy ? "Saving…" : result && result.businessDate === date ? "Update end of day" : "Save end of day"}
           </button>
         </div>
@@ -344,7 +357,7 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
             </thead>
             <tbody>
               {history.map((h) => (
-                <tr key={h.id} style={{ cursor: "pointer" }} onClick={() => { setDate(h.businessDate); setBranchId(h.branchId ?? ""); setResult(h); }}>
+                <tr key={h.id} style={{ cursor: "pointer" }} onClick={() => { if (!busy) selectScope(h.branchId ?? "", h.businessDate); }}>
                   <td className="mono">{h.businessDate}</td>
                   <td>{h.branchId ? (branches.find((b) => b.id === h.branchId)?.name ?? "Branch") : "Whole business"}</td>
                   <td><StatusTag status={h.status} /></td>
@@ -352,7 +365,7 @@ export function EndOfDayReconciliation({ merchantId }: { merchantId: string }) {
                   <td className={`num mono ${varianceClass(h.varianceTotalPesewas)}`}>{signedMoney(h.varianceTotalPesewas)}</td>
                 </tr>
               ))}
-              {history.length === 0 && (
+              {historyQuery.data !== null && history.length === 0 && (
                 <tr><td colSpan={5} className="muted" style={{ textAlign: "center" }}>No end-of-day checks yet.</td></tr>
               )}
             </tbody>
