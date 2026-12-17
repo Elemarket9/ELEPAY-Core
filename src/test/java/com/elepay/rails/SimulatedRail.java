@@ -86,7 +86,7 @@ public class SimulatedRail implements PaymentRail {
                 .param("o", outcome).param("s", status).update();
         if (outcome.equals("timeout_succeeded")) return Result.unknown("Simulated timeout after rail accepted request");
         if (outcome.equals("decline")) return new Result(Status.FAILED, "SIM-" + reference, amount, "GHS", 0L, null, "Declined by simulated rail");
-        String redirect = "card".equals(channel) ? baseUrl + "/v1/public/sandbox-rail/authorize/" + reference
+        String redirect = "card".equals(channel) ? baseUrl + SandboxCardAuthorization.PATH + "/" + reference
                 // A simulated QR charge returns the code to display (carrying the rail reference).
                 : "ghqr".equals(channel) ? com.elepay.common.qr.EmvcoQr.builder().merchantName("Sandbox Merchant")
                         .reference(reference).build()
