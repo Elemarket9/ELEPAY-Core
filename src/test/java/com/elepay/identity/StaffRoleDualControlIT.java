@@ -156,6 +156,27 @@ class StaffRoleDualControlIT extends PostgresTestBase {
     }
 
     @Test
+    void whoeverGrantedTheCheckersRoleCannotHaveTheirOwnRequestsCheckedByThem() {
+        // adminA set up a second administrator four days ago, and adminB approved it.
+        var second = StaffTokens.account(db, "ops_admin", "active");
+        insertGrant(second.id(), "ops_admin", adminA.id(), adminB.id(), OffsetDateTime.now().minusDays(4));
+
+        for (var maker : List.of(adminA, adminB)) {
+            var request = makerChecker.propose("SETTLEMENT_RULE_CHANGE", "settlement_rule", "zt-" + UUID.randomUUID(),
+                    null, Map.of("rule", "test"), "test", maker.email());
+            var refused = approve(request.id(), key(second));
+            assertThat(refused.status()).isEqualTo(403);
+            assertThat(refused.body().get("code").asString()).isEqualTo("maker_checker_grantor_conflict");
+            makerChecker.reject(request.id(), "cleanup", "test");
+        }
+        // Someone with no part in the second administrator's role is checked by them as normal.
+        var fromC = makerChecker.propose("SETTLEMENT_RULE_CHANGE", "settlement_rule", "zt-" + UUID.randomUUID(),
+                null, Map.of("rule", "test"), "test", adminC.email());
+        var ok = approve(fromC.id(), key(second));
+        assertThat(ok.status()).as(ok.body().toString()).isEqualTo(200);
+    }
+
+    @Test
     void resettingAnotherAdministratorsKeysGoesThroughMakerChecker() {
         var held = api.call("POST", "/v1/auth/admin/accounts/" + adminB.id() + "/security-keys/reset", key(adminA),
                 null, Map.of("reason", "lost key"));
