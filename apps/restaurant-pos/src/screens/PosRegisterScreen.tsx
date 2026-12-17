@@ -607,12 +607,7 @@ export function PosRegisterScreen({
       setAddOnKey(newKey());
       return updated;
     }
-    if (tableId && orderType === "DINE_IN") {
-      const current = await client.call<DiningTable[]>(`/v1/restaurant/tables/merchant/${merchant.id}`);
-      if (current.find((t) => t.id === tableId)?.currentOrderId) {
-        throw new Error("Table has an existing order. Open it instead of creating another.");
-      }
-    }
+    if (orderType === "DINE_IN" && !tableId) throw new Error("Select a table for this dine-in order.");
     if (discountP === null) throw new Error("Enter discount like 5.00");
     if (effectiveDiscount > 0 && !discountReason.trim()) {
       throw new Error("Enter a discount reason or clear the discount before checkout.");
@@ -623,6 +618,7 @@ export function PosRegisterScreen({
       terminalId: selectedTerminal?.id ?? null,
       cashierId: cashier?.id ?? null,
       orderType,
+      tableId,
       lines: cart,
       discountPesewas: effectiveDiscount,
       taxPesewas: tax,
@@ -637,11 +633,6 @@ export function PosRegisterScreen({
     setServerItems(createdItems);
     setCart([]);
     setAddOnKey(newKey());
-    if (orderType === "DINE_IN" && tableId) {
-      await client
-        .call(`/v1/restaurant/tables/${tableId}/seat?orderId=${encodeURIComponent(created.id)}`, { method: "POST" })
-        .catch((e) => setError(`Order created, but could not seat table: ${e instanceof Error ? e.message : String(e)}`));
-    }
     return created;
   }
 

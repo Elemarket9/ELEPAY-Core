@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import QRCode from "qrcode";
 import { api, ApiError, newKey } from "../api";
+import { formatMoney } from "../money";
+import type { PosOrder, PosOrderItem } from "./posHelpers";
+import { buildTableBill, type TableBill } from "./tableWorkflow";
 
 export interface FloorPlan {
   id: string;
@@ -73,6 +77,7 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [billPreview, setBillPreview] = useState<{ table: DiningTable; bill: TableBill } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<TableActionDialog | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState<string>("");
@@ -249,13 +254,15 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
   }
 
   async function setStatus(t: DiningTable, status: TableStatus) {
+    if (status === "BILL_PRINTED") {
+      await previewBill(t);
+      return;
+    }
     setError(null);
     setNotice(null);
     setBusyId(t.id);
     try {
-      if (status === "BILL_PRINTED" && t.currentOrderId) {
-        await api(`/v1/restaurant/tables/${t.id}/print-bill`, { method: "POST" });
-      } else if (status === "AVAILABLE" && t.status !== "RESERVED") {
+      if (status === "AVAILABLE" && t.status !== "RESERVED") {
         await api(`/v1/restaurant/tables/${t.id}/vacate?markDirty=false`, { method: "POST" });
       } else {
         await api(`/v1/restaurant/tables/${t.id}/status?status=${status}`, { method: "POST" });
@@ -268,15 +275,47 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
     }
   }
 
-  async function printBill(t: DiningTable) {
+  async function previewBill(t: DiningTable) {
+    if (!t.currentOrderId || busyId) return;
     setError(null);
     setNotice(null);
+    setBillPreview(null);
     setBusyId(t.id);
     try {
+      const [order, items] = await Promise.all([
+        api<PosOrder>(`/v1/pos/orders/${t.currentOrderId}`),
+        api<PosOrderItem[]>(`/v1/pos/orders/${t.currentOrderId}/items`),
+      ]);
+      const bill = buildTableBill(order, items);
+      if (!bill) { setError("This table has no unpaid bill to print."); return; }
+      setBillPreview({ table: t, bill });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function markBillPrinted() {
+    if (!billPreview || busyId) return;
+    const { table: t, bill } = billPreview;
+    setError(null);
+    setBusyId(t.id);
+    try {
+      // Do not mark an unrelated bill if a server has moved or changed the table.
+      const latest = await api<DiningTable[]>(tablesPath);
+      if (!latest.some(row => row.id === t.id && row.currentOrderId === bill.orderId)) {
+        setBillPreview(null);
+        setError("This table’s order has changed. Open its latest bill.");
+        await reloadTables();
+        return;
+      }
       await api(`/v1/restaurant/tables/${t.id}/print-bill`, { method: "POST" });
       setNotice(`Bill marked printed for ${t.tableNumber}.`);
+      setBillPreview(null);
       await reloadTables();
     } catch (err) {
+      setBillPreview(null);
       setError(errorMessage(err));
     } finally {
       setBusyId(null);
@@ -329,6 +368,40 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
 
   return (
     <div>
+      {billPreview && createPortal(
+        <div className="modal-backdrop" id="table-bill-preview">
+          <section className="modal-content" role="dialog" aria-modal="true" aria-labelledby="table-bill-title">
+            <div className="table-bill-paper">
+              <h2 id="table-bill-title">Table bill · {billPreview.table.tableNumber}</h2>
+              <p>Order {billPreview.bill.orderNumber} · Unpaid bill, not a receipt</p>
+              <table className="grid">
+                <thead><tr><th>Item</th><th>Quantity</th><th className="num">Amount</th></tr></thead>
+                <tbody>{billPreview.bill.lines.map(line => (
+                  <tr key={line.id}><td>{line.label}</td><td>{line.quantity}</td>
+                    <td className="num">{formatMoney(line.totalPesewas)}</td></tr>
+                ))}</tbody>
+              </table>
+              <dl className="confirm">
+                {billPreview.bill.discountPesewas > 0 && <><dt>Order discount</dt><dd>−{formatMoney(billPreview.bill.discountPesewas)}</dd></>}
+                {billPreview.bill.taxPesewas > 0 && <><dt>Order tax</dt><dd>{formatMoney(billPreview.bill.taxPesewas)}</dd></>}
+                {billPreview.bill.tipPesewas > 0 && <><dt>Tip</dt><dd>{formatMoney(billPreview.bill.tipPesewas)}</dd></>}
+                <dt>Total</dt><dd>{formatMoney(billPreview.bill.totalPesewas)}</dd>
+                {billPreview.bill.paidPesewas > 0 && <><dt>Already paid</dt><dd>{formatMoney(billPreview.bill.paidPesewas)}</dd></>}
+                <dt><strong>Balance due</strong></dt><dd><strong>{formatMoney(billPreview.bill.balancePesewas)}</strong></dd>
+              </dl>
+            </div>
+            <div className="table-bill-actions">
+              <p className="small muted">Open your browser’s print dialog. Mark it printed only after it comes out.</p>
+              <div className="flex-row">
+                <button type="button" autoFocus onClick={() => window.print()}>Print bill</button>
+                <button type="button" className="secondary" disabled={busyId !== null} onClick={() => void markBillPrinted()}>Mark printed</button>
+                <button type="button" className="secondary" onClick={() => setBillPreview(null)}>Close</button>
+              </div>
+            </div>
+          </section>
+        </div>,
+        document.body,
+      )}
       {(loadError || error) && <p className="notice error">{loadError ?? error}</p>}
       {notice && <p className="notice ok">{notice}</p>}
 
@@ -424,14 +497,14 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
                       )}
                       {hasActiveOrder && (
                         <div className="dining-table-actions">
-                          {t.status === "OCCUPIED" && (
+                          {(t.status === "OCCUPIED" || t.status === "BILL_PRINTED") && (
                             <button
                               type="button"
                               className="dining-table-action-btn bill"
                               disabled={isBusy}
-                              onClick={() => void printBill(t)}
+                              onClick={() => void previewBill(t)}
                             >
-                              Print bill
+                              Preview / print bill
                             </button>
                           )}
                           <button

@@ -1677,6 +1677,11 @@
           "orderType" : {
             "type" : "string"
           },
+          "tableId" : {
+            "description" : "Required for DINE_IN; must be an available table for this branch.",
+            "format" : "uuid",
+            "type" : "string"
+          },
           "taxPesewas" : {
             "format" : "int64",
             "type" : "integer"
@@ -3794,6 +3799,94 @@
           "unbalancedTransactions" : {
             "format" : "int64",
             "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
+      "InvoiceDocument" : {
+        "properties" : {
+          "invoice" : {
+            "$ref" : "#/components/schemas/InvoiceDocumentHead"
+          },
+          "lines" : {
+            "items" : {
+              "$ref" : "#/components/schemas/InvoiceDocumentLine"
+            },
+            "type" : "array"
+          },
+          "merchantName" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "InvoiceDocumentHead" : {
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "customerName" : {
+            "type" : "string"
+          },
+          "discountPesewas" : {
+            "type" : "string"
+          },
+          "dueDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "invoiceNumber" : {
+            "type" : "string"
+          },
+          "issueDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "notes" : {
+            "type" : "string"
+          },
+          "paidAmountPesewas" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "subtotalPesewas" : {
+            "type" : "string"
+          },
+          "taxPesewas" : {
+            "type" : "string"
+          },
+          "totalPesewas" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "InvoiceDocumentLine" : {
+        "properties" : {
+          "description" : {
+            "type" : "string"
+          },
+          "discountPesewas" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "number"
+          },
+          "taxRateBps" : {
+            "format" : "int32",
+            "type" : "integer"
+          },
+          "totalPesewas" : {
+            "type" : "string"
+          },
+          "unitPricePesewas" : {
+            "type" : "string"
           }
         },
         "type" : "object"
@@ -13867,6 +13960,33 @@
                     "$ref" : "#/components/schemas/InvoiceSummary"
                   },
                   "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "invoice-controller" ]
+      }
+    },
+    "/v1/invoicing/invoices/{invoiceId}" : {
+      "get" : {
+        "operationId" : "invoiceDocument",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "invoiceId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/InvoiceDocument"
                 }
               }
             },

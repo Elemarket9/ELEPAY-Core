@@ -269,6 +269,7 @@ export function buildPosOrderPayload(args: {
   terminalId: string | null;
   cashierId: string | null;
   orderType: OrderType;
+  tableId?: string | null;
   lines: PosCartLine[];
   discountPesewas: number;
   taxPesewas: number;
@@ -285,6 +286,7 @@ export function buildPosOrderPayload(args: {
     terminalId: args.terminalId,
     cashierId: args.cashierId,
     orderType: args.orderType,
+    ...(args.orderType === "DINE_IN" && args.tableId ? { tableId: args.tableId } : {}),
     items: args.lines.map((c) => ({
       variantId: c.variantId,
       itemName: c.label,

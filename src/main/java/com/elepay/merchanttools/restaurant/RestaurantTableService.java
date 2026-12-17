@@ -202,6 +202,35 @@ public class RestaurantTableService {
         return getTable(tableId).orElseThrow();
     }
 
+    /** Claims a vacant table for a newly created POS order inside that order's transaction. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void claimPosTable(UUID merchantId, UUID branchId, UUID tableId, UUID orderId,
+                              boolean allowUnassignedTable) {
+        var table = db.sql("""
+                SELECT COALESCE(branch_id, waiter_branch_id) AS branch_id, status, current_order_id
+                FROM restaurant_table WHERE id = :table AND merchant_id = :merchant
+                FOR UPDATE
+                """)
+                .param("table", tableId).param("merchant", merchantId)
+                .query((rs, row) -> new PosTableClaim(
+                        rs.getObject("branch_id", UUID.class), rs.getString("status"),
+                        rs.getObject("current_order_id", UUID.class)))
+                .optional().orElseThrow(() -> ApiException.notFound("Table not found"));
+        if (!java.util.Objects.equals(branchId, table.branchId())
+                && !(allowUnassignedTable && table.branchId() == null)) {
+            throw ApiException.notFound("Table not found in branch");
+        }
+        if (table.orderId() != null || !"AVAILABLE".equals(table.status())) {
+            throw ApiException.conflict("table_in_use", "Table is not available. Choose another table or open its active order.");
+        }
+        db.sql("""
+                UPDATE restaurant_table SET status = 'OCCUPIED', current_order_id = :order
+                WHERE id = :table AND merchant_id = :merchant
+                """).param("order", orderId).param("table", tableId).param("merchant", merchantId).update();
+    }
+
+    private record PosTableClaim(UUID branchId, String status, UUID orderId) {}
+
     @Transactional
     public RestaurantTable seatTable(UUID tableId, UUID orderId) {
         int changed = db.sql("""
