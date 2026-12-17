@@ -105,6 +105,32 @@ class WaiterKitchenBillIT extends PostgresTestBase {
     }
 
     @Test
+    void requestingAndPreviewingABillDoNotMarkItPrinted() {
+        String order = send(jollof).get("orderId").asString();
+        String request = waiterPath("/orders/" + order + "/bill");
+        String print = "/v1/restaurant/tables/" + table + "/print-bill";
+
+        assertThat(api.call("POST", request, ama, null, null).status()).isEqualTo(200);
+        assertThat(api.call("POST", request, ama, null, null).status()).isEqualTo(200);
+        var requests = api.call("GET", waiterPath("/bill-requests"), owner, null, null);
+        assertThat(requests.status()).isEqualTo(200);
+        assertThat(requests.body().size()).isEqualTo(1);
+        assertThat(requests.body().get(0).asString()).isEqualTo(order);
+        assertThat(tables.getTable(table).orElseThrow().status()).isEqualTo("OCCUPIED");
+
+        // These are the two read-only calls the web bill preview makes.
+        assertThat(api.call("GET", "/v1/pos/orders/" + order, owner, null, null).status()).isEqualTo(200);
+        assertThat(api.call("GET", "/v1/pos/orders/" + order + "/items", owner, null, null).status()).isEqualTo(200);
+        assertThat(tables.getTable(table).orElseThrow().status()).isEqualTo("OCCUPIED");
+
+        var confirmed = api.call("POST", print, owner, null, null);
+        assertThat(confirmed.status()).isEqualTo(200);
+        assertThat(confirmed.body().get("status").asString()).isEqualTo("BILL_PRINTED");
+        assertThat(api.call("POST", request, ama, null, null).status()).isEqualTo(200);
+        assertThat(tables.getTable(table).orElseThrow().status()).isEqualTo("BILL_PRINTED");
+    }
+
+    @Test
     void aColleagueAtTheSameBranchCanTakeOverATable() {
         String order = send(jollof).get("orderId").asString();
         assertThat(api.call("POST", waiterPath("/orders/" + order + "/bill"), kofi, "b1-" + s, null).status()).isEqualTo(404);

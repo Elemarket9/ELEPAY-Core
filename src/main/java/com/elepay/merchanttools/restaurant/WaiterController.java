@@ -28,7 +28,6 @@ public class WaiterController {
     private final ProductCatalogService catalog;
     private final PosOrderService orders;
     private final KdsService kitchen;
-    private final RestaurantTableService tableService;
     private final Idempotency idempotency;
     private final NativeAuthService nativeAuth;
     private final com.elepay.common.Audit audit;
@@ -36,12 +35,12 @@ public class WaiterController {
 
     public WaiterController(JdbcClient db, MerchantAccess merchants, MerchantToolAccess access,
             ProductCatalogService catalog, PosOrderService orders, KdsService kitchen,
-            RestaurantTableService tableService, Idempotency idempotency,
+            Idempotency idempotency,
             NativeAuthService nativeAuth, com.elepay.common.Audit audit, GuestTableService guests) {
         this.audit = audit;
         this.guests = guests;
         this.db = db; this.merchants = merchants; this.access = access; this.catalog = catalog;
-        this.orders = orders; this.kitchen = kitchen; this.tableService = tableService;
+        this.orders = orders; this.kitchen = kitchen;
         this.idempotency = idempotency; this.nativeAuth = nativeAuth;
     }
 
@@ -397,7 +396,6 @@ public class WaiterController {
         ownedTicket(merchant, caller, order);
         db.sql("UPDATE restaurant_waiter_order SET bill_requested_at = COALESCE(bill_requested_at, now()) WHERE order_id = :o")
                 .param("o", order).update();
-        tableService.markBillPrintedForOrder(merchant, order);
     }
 
     @PostMapping("/{merchant}/orders/{order}/close-table")

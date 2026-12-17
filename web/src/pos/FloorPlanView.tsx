@@ -74,6 +74,7 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
   const [newTableBranch,setNewTableBranch] = useState("");
   const [plans, setPlans] = useState<FloorPlan[]>([]);
   const [tables, setTables] = useState<DiningTable[]>([]);
+  const [billRequests, setBillRequests] = useState<ReadonlySet<string>>(new Set());
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -160,6 +161,31 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
       cancelled = true;
     };
   }, [merchantId, tablesPath]);
+
+  // Requests are independent from table status and may arrive from another device.
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    setBillRequests(new Set());
+    async function refreshBillRequests() {
+      if (pending) return;
+      pending = true;
+      try {
+        const ids = await api<string[]>(`/v1/restaurant/waiter/${merchantId}/bill-requests`);
+        if (active) setBillRequests(new Set(ids));
+      } catch {
+        // Keep the floor plan usable if the bill-request list is unavailable.
+      } finally {
+        pending = false;
+      }
+    }
+    void refreshBillRequests();
+    const interval = window.setInterval(() => void refreshBillRequests(), 15000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [merchantId]);
 
   const sectionNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -254,10 +280,7 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
   }
 
   async function setStatus(t: DiningTable, status: TableStatus) {
-    if (status === "BILL_PRINTED") {
-      await previewBill(t);
-      return;
-    }
+    if (status === "BILL_PRINTED") return;
     setError(null);
     setNotice(null);
     setBusyId(t.id);
@@ -462,6 +485,9 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
                         <strong style={{ fontSize: "1rem" }}>{t.tableNumber}</strong>
                         <span className={`tag ${statusTagClass(t.status)}`}>{statusLabel(t.status)}</span>
                       </div>
+                      {t.status === "OCCUPIED" && t.currentOrderId && billRequests.has(t.currentOrderId) && (
+                        <span className="tag pending">Bill requested</span>
+                      )}
                       <span className="small muted">{t.capacity} seats</span>
                       {canManageBranches && branchChoices.length>0 && <label>Branch
                         <select aria-label={`Branch for ${t.tableNumber}`} value={t.branchId??""}
@@ -484,7 +510,7 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
                       >
                         <option value="AVAILABLE">Available</option>
                         <option value="OCCUPIED">Occupied</option>
-                        <option value="BILL_PRINTED">Bill printed</option>
+                        {t.status === "BILL_PRINTED" && <option value="BILL_PRINTED">Bill printed</option>}
                         <option value="RESERVED">Reserved</option>
                         <option value="DIRTY">Needs cleaning</option>
                       </select>

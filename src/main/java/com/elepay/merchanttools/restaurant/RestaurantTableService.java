@@ -186,7 +186,10 @@ public class RestaurantTableService {
             .query(RestaurantTable.class)
             .optional()
             .orElseThrow(() -> ApiException.notFound("Table not found"));
-        if (table.currentOrderId() != null && status != TableStatus.OCCUPIED && status != TableStatus.BILL_PRINTED) {
+        if (status == TableStatus.BILL_PRINTED) {
+            throw ApiException.conflict("bill_print_confirmation_required", "Use the bill print confirmation action");
+        }
+        if (table.currentOrderId() != null && status != TableStatus.OCCUPIED) {
             throw ApiException.conflict("table_in_use",
                     "Cannot change status to " + status.name() + " while table has an active order");
         }
@@ -294,23 +297,6 @@ public class RestaurantTableService {
             .update();
 
         return getTable(tableId).orElseThrow();
-    }
-
-    @Transactional
-    public int markBillPrintedForOrder(UUID merchantId, UUID orderId) {
-        if (merchantId == null || orderId == null) {
-            return 0;
-        }
-        return db.sql("""
-            UPDATE restaurant_table
-            SET status = 'BILL_PRINTED'
-            WHERE merchant_id = :merchantId
-              AND current_order_id = :orderId
-              AND status = 'OCCUPIED'
-            """)
-            .param("merchantId", merchantId)
-            .param("orderId", orderId)
-            .update();
     }
 
     @Transactional
