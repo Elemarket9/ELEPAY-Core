@@ -25,6 +25,15 @@ describe("offline cash sales", () => {
     expect(() => newOfflineSale({ ...base, lines: [] })).toThrow();
   });
 
+  it("uses the same line rounding as online POS for fractional quantities", () => {
+    const sale = newOfflineSale({ ...base, lines: [
+      { ...line, variantId: "a", unitPricePesewas: 101, qty: 0.5 },
+      { ...line, variantId: "b", unitPricePesewas: 100, qty: 1.005 },
+    ], taxPesewas: 0, cashPesewas: 200 });
+    expect(sale.payload.totalPesewas).toBe(152);
+    expect(sale.changePesewas).toBe(48);
+  });
+
   it("keeps every sale and its key when the connection drops midway", async () => {
     const first = newOfflineSale(base, 1);
     const second = newOfflineSale(base, 2);

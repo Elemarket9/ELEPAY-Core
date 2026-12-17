@@ -3,6 +3,7 @@ import { ApiError } from "../api";
 import {
   buildPosOrderPayload,
   computeCartTotals,
+  computeLineTotal,
   formatKdsStatusLabel,
   isFeatureNotEnabled,
   isPollStatusFailed,
@@ -45,6 +46,21 @@ describe("POS & Terminal Helpers", () => {
     const clamped = computeCartTotals([{ unitPricePesewas: 500, qty: 1 }], 9000, 0);
     expect(clamped.effectiveDiscount).toBe(500);
     expect(clamped.total).toBe(0);
+  });
+
+  it("rounds each fractional quantity line half-up before summing, like the backend", () => {
+    const totals = computeCartTotals([
+      { unitPricePesewas: 101, qty: 0.5 },
+      { unitPricePesewas: 100, qty: 1.005 },
+    ], 0, 0);
+    expect(totals.subtotal).toBe(152);
+    expect(totals.total).toBe(152);
+  });
+
+  it("handles fractional quantities in exponent notation and integer quantities", () => {
+    expect(computeLineTotal({ unitPricePesewas: 50_000_000, qty: 1e-8 })).toBe(1);
+    expect(computeLineTotal({ unitPricePesewas: 150, qty: 3 })).toBe(450);
+    expect(computeLineTotal({ unitPricePesewas: 1, qty: 0.49 })).toBe(0);
   });
 
   it("builds POS order payload with terminalId, cashierId, orderType, and seatNumber without dead tableId", () => {
