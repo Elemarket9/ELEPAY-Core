@@ -156,6 +156,8 @@ function App() {
   const [callbackDone, setCallbackDone] = useState(false);
   const [callbackError, setCallbackError] = useState<string | null>(null);
   const [sessionProfile, setSessionProfile] = useState<CallerProfile | null>(null);
+  const [marketplaceWorkspace, setMarketplaceWorkspace] = useState(false);
+  const marketHeader = marketplaceWorkspace && path.startsWith("/merchant");
 
   useEffect(() => {
     void getToken().then(async (t) => {
@@ -234,11 +236,15 @@ function App() {
         Menu
       </button>
       <nav id="primary-navigation" className={primaryMenuOpen ? "app-nav is-open" : "app-nav"} aria-label="Primary">
-        <a href="/app" className={navItemClass("/app")}>Wallet</a>
-        <a href="/merchant" className={navItemClass("/merchant")}>Merchant</a>
-        <a href="/kitchen" className={navItemClass("/kitchen")}>Kitchen</a>
-        <a href="/developer" className={navItemClass("/developer")}>Developer</a>
-        <a href="/ops" className={navItemClass("/ops")}>Operations</a>
+        {marketHeader ? (
+          <a href="/merchant" className={navItemClass("/merchant")}>Marketplace Finance</a>
+        ) : <>
+          <a href="/app" className={navItemClass("/app")}>Wallet</a>
+          <a href="/merchant" className={navItemClass("/merchant")}>Merchant</a>
+          <a href="/kitchen" className={navItemClass("/kitchen")}>Kitchen</a>
+          <a href="/developer" className={navItemClass("/developer")}>Developer</a>
+          <a href="/ops" className={navItemClass("/ops")}>Operations</a>
+        </>}
         <a href="/help" className={navItemClass("/help")}>Help</a>
         {sessionProfile && (
           <span className="small" style={{ opacity: 0.85, padding: "0 0.4rem" }}>
@@ -260,7 +266,7 @@ function App() {
   if (path === "/merchant/waiter") return <>{header}<SignedIn onAuthChange={setSessionProfile}>{sessionProfile?.subject && sessionProfile.subject !== "authenticated"
     ? <WaiterWorkspace key={sessionProfile.subject} subject={sessionProfile.subject} />
     : <main className="narrow"><p role="alert">Could not load your waiter account. Reload or sign in again.</p></main>}</SignedIn></>;
-  if (path.startsWith("/merchant")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><MerchantDashboard /></SignedIn></>;
+  if (path.startsWith("/merchant")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><MerchantDashboard onMarketplaceWorkspace={setMarketplaceWorkspace} /></SignedIn></>;
   if (path.startsWith("/developer")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><DeveloperPortal /></SignedIn></>;
   if (path.startsWith("/ops")) return <>{header}<SignedIn roles={["ops"]} onAuthChange={setSessionProfile}><OpsConsole /></SignedIn></>;
   if (path.startsWith("/app")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><Wallet /></SignedIn></>;

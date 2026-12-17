@@ -1,4 +1,5 @@
 import { RestaurantSetup } from "./RestaurantSetup";
+import { MarketplaceFinance } from "./MarketplaceFinance";
 import { kitchenPairingLink } from "./restaurantSetupLinks";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
@@ -138,10 +139,11 @@ const CUSTODIAL_TABS: ReadonlySet<MerchantTab> = new Set<MerchantTab>([
 ]);
 
 /** Merchant BackOffice & Business Management Dashboard */
-export function MerchantDashboard() {
+export function MerchantDashboard({ onMarketplaceWorkspace }: { onMarketplaceWorkspace?: (active: boolean) => void } = {}) {
   const [merchants, setMerchants] = useState<MerchantView[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [current, setCurrent] = useState<string | null>(null);
+  const [marketplacePaymentTools, setMarketplacePaymentTools] = useState(false);
   const [tab, setTab] = useState<MerchantTab>(() => TABS.find(candidate => candidate === new URLSearchParams(window.location.search).get("view")) ?? "Overview");
   const [copiedCode, setCopiedCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -154,15 +156,25 @@ export function MerchantDashboard() {
   }, []);
 
   const merchant = merchants.find((m) => m.id === current);
-  const custodyMode = useCustodyMode(merchant?.id ?? null);
+  const isMarketplace = merchant?.kind === "marketplace" && merchant.role !== "waiter";
+  useEffect(() => {
+    onMarketplaceWorkspace?.(isMarketplace);
+  }, [isMarketplace, onMarketplaceWorkspace]);
+  const custodyMode = useCustodyMode(isMarketplace && !marketplacePaymentTools ? null : (merchant?.id ?? null));
   const custodial = custodyMode === "CUSTODIAL";
   const navGroups = NAV_GROUPS
-    .map((g) => ({ ...g, items: g.items.filter((i) => custodial || !CUSTODIAL_TABS.has(i.tab)) }))
+    .map((g) => ({ ...g, items: g.items.filter((i) => isMarketplace ? custodial && CUSTODIAL_TABS.has(i.tab) : custodial || !CUSTODIAL_TABS.has(i.tab)) }))
     .filter((g) => g.items.length > 0);
 
   useEffect(() => {
-    if (custodyMode === "NON_CUSTODIAL" && CUSTODIAL_TABS.has(tab)) setTab("Overview");
-  }, [custodyMode, tab]);
+    if (!isMarketplace && custodyMode === "NON_CUSTODIAL" && CUSTODIAL_TABS.has(tab)) setTab("Overview");
+  }, [custodyMode, tab, isMarketplace]);
+
+  function switchWorkspace(id: string) {
+    setCurrent(id);
+    setMarketplacePaymentTools(false);
+    setTab("Overview");
+  }
 
   function copyMerchantCode(code: string) {
     void navigator.clipboard?.writeText(code).then(() => {
@@ -173,12 +185,17 @@ export function MerchantDashboard() {
 
   if (merchant?.role === "waiter") return <main className="narrow">
     <h1>Restaurant team</h1>
-    {merchants.length>1&&<label>Workspace<select value={merchant.id} onChange={e=>setCurrent(e.target.value)}>
+    {merchants.length>1&&<label>Workspace<select value={merchant.id} onChange={e=>switchWorkspace(e.target.value)}>
       {merchants.map(m=><option key={m.id} value={m.id}>{m.tradingName} ({m.role})</option>)}
     </select></label>}
     <p>You’re assigned as a waiter at {merchant.tradingName}.</p>
     <a href={`/merchant/waiter?shop=${encodeURIComponent(merchant.id)}`}>Open waiter workspace</a>
   </main>;
+
+  if (merchant?.kind === "marketplace" && !marketplacePaymentTools) {
+    return <MarketplaceFinance key={merchant.id} marketplace={merchant} workspaces={merchants} onSwitch={switchWorkspace}
+      onOpenPaymentTools={() => { setTab("Collect"); setMarketplacePaymentTools(true); }} />;
+  }
 
   return (
     <main className="workspace-main">
@@ -198,7 +215,7 @@ export function MerchantDashboard() {
       )}
       {merchant && (
         <div className="workspace-shell">
-          <aside className="workspace-sidebar" aria-label="Merchant navigation">
+          <aside className="workspace-sidebar" aria-label={isMarketplace ? "Marketplace payment tools navigation" : "Merchant navigation"}>
             <div className="sidebar-context">
               <div className="sidebar-context-title">{merchant.tradingName}</div>
               <div className="sidebar-context-meta">
@@ -217,7 +234,7 @@ export function MerchantDashboard() {
                 <select
                   aria-label="Switch merchant"
                   value={current ?? ""}
-                  onChange={(e) => setCurrent(e.target.value)}
+                  onChange={(e) => switchWorkspace(e.target.value)}
                   style={{ marginTop: "0.65rem", padding: "0.42rem 0.6rem", fontSize: "0.82rem" }}
                 >
                   {merchants.map((m) => <option key={m.id} value={m.id}>{m.tradingName} ({m.role})</option>)}
@@ -225,6 +242,9 @@ export function MerchantDashboard() {
               )}
             </div>
 
+            {isMarketplace && <button type="button" className="sidebar-btn" onClick={() => setMarketplacePaymentTools(false)}>
+              Back to Marketplace Finance
+            </button>}
             {navGroups.map((group) => (
               <div key={group.label} className="sidebar-group">
                 <div className="sidebar-group-label">{group.label}</div>
@@ -259,7 +279,7 @@ export function MerchantDashboard() {
                 </p>
               </div>
               <div className="flex-row" style={{ gap: "0.45rem" }}>
-                {tab !== "POS Register" && (
+                {!isMarketplace && tab !== "POS Register" && (
                   <button type="button" className="secondary small" onClick={() => setTab("POS Register")}>
                     <IconMonitor size={14} /> Open POS
                   </button>
@@ -287,6 +307,7 @@ export function MerchantDashboard() {
             {custodyMode === "UNAVAILABLE" && CUSTODIAL_TABS.has(tab) &&
               <p role="alert">Merchant payment settings could not load. Refresh to try again.</p>}
             {custodyMode === null && CUSTODIAL_TABS.has(tab) && <p role="status">Checking merchant payment settings…</p>}
+            {isMarketplace && custodyMode === "NON_CUSTODIAL" && <p className="notice">Payment tools are unavailable in this custody mode.</p>}
             {custodial && tab === "Transactions" && <Transactions id={merchant.id} />}
             {custodial && tab === "Settlements" && <Rows id={merchant.id} path="settlements" columns={["reference", "amount", "lines", "createdAt"]} />}
             {custodial && tab === "Refunds" && <MerchantRefunds id={merchant.id} />}
