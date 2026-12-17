@@ -302,32 +302,46 @@ export function sanitizeCsvCell(value: string | number | null | undefined): stri
 
 export type StatementRange = "all" | "30d" | "90d" | "ytd";
 
+function statementBusinessYear(date: Date, timeZone = config.defaultTimezone): number {
+  try {
+    const year = new Intl.DateTimeFormat("en", { timeZone, calendar: "gregory", year: "numeric" })
+      .formatToParts(date).find(part => part.type === "year")?.value;
+    if (year) return Number(year);
+  } catch {
+    // As with other business-date formatting, fall back to UTC for an unsupported timezone.
+  }
+  return date.getUTCFullYear();
+}
+
 export function filterOperationsByRange<T extends { createdAt: string }>(
   operations: T[],
   range: StatementRange | string,
   now: Date = new Date(),
+  timeZone = config.defaultTimezone,
 ): T[] {
   if (range === "all") return operations;
   const nowMs = now.getTime();
-  let cutoffMs: number;
+  let cutoffMs = Number.NEGATIVE_INFINITY;
+  let year: number | undefined;
   if (range === "30d") {
     cutoffMs = nowMs - 30 * 24 * 60 * 60 * 1000;
   } else if (range === "90d") {
     cutoffMs = nowMs - 90 * 24 * 60 * 60 * 1000;
   } else if (range === "ytd") {
-    cutoffMs = new Date(now.getFullYear(), 0, 1).getTime();
+    year = statementBusinessYear(now, timeZone);
   } else {
     return operations;
   }
   return operations.filter((op) => {
     const t = Date.parse(op.createdAt);
-    return Number.isFinite(t) && t >= cutoffMs;
+    return Number.isFinite(t) && t >= cutoffMs && t <= nowMs
+      && (year === undefined || statementBusinessYear(new Date(t), timeZone) === year);
   });
 }
 
 function ExportStatements({ operations }: { operations: Operation[] }) {
   const [range, setRange] = useState<StatementRange>("all");
-  const currentYear = new Date().getFullYear();
+  const currentYear = statementBusinessYear(new Date());
 
   function exportCsv() {
     const filtered = filterOperationsByRange(operations, range);

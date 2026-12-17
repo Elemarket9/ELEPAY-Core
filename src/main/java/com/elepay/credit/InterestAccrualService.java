@@ -1,5 +1,6 @@
 package com.elepay.credit;
 
+import java.math.BigInteger;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
@@ -48,11 +49,14 @@ public class InterestAccrualService {
         if (principalPesewas <= 0 || rateBps <= 0 || !endDate.isAfter(startDate)) {
             return 0L;
         }
-        double yearFraction = convention.yearFraction(startDate, endDate);
-        // Annual rate in bps: 10000 bps = 100.0%
-        // Accrual = principal * (rateBps / 10000.0) * yearFraction
-        double accrued = (principalPesewas * (double) rateBps * yearFraction) / 10000.0;
-        return Math.round(accrued);
+        long days = convention.daysBetween(startDate, endDate);
+        // Preserve exact minor-unit arithmetic through the single final half-up rounding.
+        BigInteger numerator = BigInteger.valueOf(principalPesewas)
+                .multiply(BigInteger.valueOf(rateBps))
+                .multiply(BigInteger.valueOf(days));
+        BigInteger divisor = BigInteger.valueOf(10_000L)
+                .multiply(BigInteger.valueOf(convention.daysInYear()));
+        return numerator.add(divisor.shiftRight(1)).divide(divisor).longValueExact();
     }
 
     /**
