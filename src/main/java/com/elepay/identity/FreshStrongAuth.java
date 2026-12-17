@@ -22,7 +22,9 @@ import org.springframework.stereotype.Component;
  * resets, approving platform-setting and staff-role changes). A valid token is not enough: it must come from a
  * sign-in that used a security key ({@code amr} contains {@value SecurityKeyService#AMR_KEY}) no more than
  * {@code elepay.auth.step-up.max-age-seconds} (default 300) ago. The sign-in time is the token's {@code auth_time}
- * claim when present, otherwise its {@code iat} (ELEPAY tokens are minted at sign-in).
+ * claim when present. Only a native ELEPAY token may fall back to its {@code iat}, because native tokens are minted at
+ * sign-in and never refreshed. An identity provider's refreshed access token keeps the original {@code amr} with a
+ * new {@code iat}, so a token from another issuer without {@code auth_time} is treated as too old.
  *
  * <p>Refusals are {@code 403} with problem code {@value #PROBLEM_CODE} and a {@code reason}
  * ({@code security_key_not_used} or {@code sign_in_too_old}); the console should ask the person to sign in again
@@ -92,7 +94,7 @@ public class FreshStrongAuth {
                 // fall through to iat
             }
         }
-        return jwt.getIssuedAt();
+        return NativeJwtDecoderConfig.isNativeToken(jwt) ? jwt.getIssuedAt() : null;
     }
 
     /** 403 the console can act on: sign in again with a security key, then retry. */
