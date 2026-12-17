@@ -4,7 +4,6 @@ import com.elepay.common.RuntimeMode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.MessageDigest;
@@ -334,7 +333,9 @@ public final class MasterKeyRing {
         try {
             if (production) {
                 try {
-                    Set<PosixFilePermission> perms = Files.getPosixFilePermissions(p, LinkOption.NOFOLLOW_LINKS);
+                    // Check the file that is actually read. Secret volumes (Kubernetes, Docker) expose each key as a
+                    // symlink, and a symlink's own mode is always 0777.
+                    Set<PosixFilePermission> perms = Files.getPosixFilePermissions(p.toRealPath());
                     if (perms.contains(PosixFilePermission.OTHERS_READ) || perms.contains(PosixFilePermission.OTHERS_WRITE)
                             || perms.contains(PosixFilePermission.GROUP_WRITE)) {
                         throw new IllegalStateException(property + " (" + path + ") is readable or writable by other "

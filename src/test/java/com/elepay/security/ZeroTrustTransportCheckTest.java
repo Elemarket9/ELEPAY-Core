@@ -111,6 +111,12 @@ class ZeroTrustTransportCheckTest {
                 "elepay.auth.native-token.hs256-accept-until", now.plus(Duration.ofDays(2)).toString()), now)).isEmpty();
         assertThat(ZeroTrustTransportCheck.nativeTokenProblems(safe().withProperty(
                 "elepay.auth.native-token.hs256-accept-until", "soon"), now)).anyMatch(p -> p.contains("ISO-8601"));
+        // Every word the token key ring reads as a closed window is accepted here too.
+        for (String closed : new String[] {"off", "OFF", "none", "false"}) {
+            assertThat(ZeroTrustTransportCheck.nativeTokenProblems(safe().withProperty(
+                    "elepay.auth.native-token.hs256-accept-until", closed), now)).as(closed).isEmpty();
+            assertThat(NativeTokenKeyRing.parseWindow(closed, true)).as(closed).isNull();
+        }
     }
 
     @Test
