@@ -39,7 +39,10 @@ public class DeveloperController {
         }
     }
 
-    public record RotateKeyRequest(@Size(max = 100) String label) {}
+    /** {@code overlapHours}: how long the old key keeps working (0 to 168, default 24; 0 stops it at once). */
+    public record RotateKeyRequest(@Size(max = 100) String label,
+                                   @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(168)
+                                   Integer overlapHours) {}
 
     public record WebhookRegisterRequest(
             @NotBlank @Pattern(regexp = "https?://.+") @Size(max = 500) String url,
@@ -103,7 +106,9 @@ public class DeveloperController {
         Actor actor = Actor.current();
         actor.requireUser();
         String label = (request != null) ? request.label() : null;
-        return service.rotateApiKey(merchantId, keyId, label, actor.subject());
+        int overlap = (request != null && request.overlapHours() != null)
+                ? request.overlapHours() : DeveloperService.DEFAULT_ROTATION_OVERLAP_HOURS;
+        return service.rotateApiKey(merchantId, keyId, label, overlap, actor.subject());
     }
 
     // --- Webhook Endpoints ---

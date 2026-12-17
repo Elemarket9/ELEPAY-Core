@@ -300,7 +300,7 @@ public class ApiKeys {
 
     public record EnvironmentListed(UUID id, String prefix, String environment, String label, List<String> scopes,
                                     java.time.OffsetDateTime createdAt, java.time.OffsetDateTime revokedAt,
-                                    java.time.OffsetDateTime lastUsedAt) {}
+                                    java.time.OffsetDateTime lastUsedAt, java.time.OffsetDateTime expiresAt) {}
 
     /** A key tagged with its environment ({@code ek_live_…}, {@code pk_live_…}, {@code sk_live_…}, or {@code payout_live_…}). */
     @Transactional
@@ -438,14 +438,15 @@ public class ApiKeys {
     public List<EnvironmentListed> listWithEnvironment(UUID merchantId, String environment) {
         boolean filter = environment != null && !environment.isBlank();
         var client = db.sql("""
-                SELECT id, prefix, COALESCE(environment, 'live'), label, scopes, created_at, revoked_at, last_used_at
+                SELECT id, prefix, COALESCE(environment, 'live'), label, scopes, created_at, revoked_at, last_used_at,
+                       expires_at
                 FROM api_credential WHERE merchant_id = :m""" + (filter ? " AND environment = :env" : "")
                 + " ORDER BY created_at DESC").param("m", merchantId);
         if (filter) client = client.param("env", environment.toLowerCase());
         return client.query((rs, i) -> new EnvironmentListed(rs.getObject(1, UUID.class), rs.getString(2),
                 rs.getString(3), rs.getString(4), List.of((String[]) rs.getArray(5).getArray()),
                 rs.getObject(6, java.time.OffsetDateTime.class), rs.getObject(7, java.time.OffsetDateTime.class),
-                rs.getObject(8, java.time.OffsetDateTime.class))).list();
+                rs.getObject(8, java.time.OffsetDateTime.class), rs.getObject(9, java.time.OffsetDateTime.class))).list();
     }
 
     /** Environment, scopes, type and allowlist of an active key, copied on rotation. */
@@ -455,7 +456,7 @@ public class ApiKeys {
         return db.sql("""
                 SELECT COALESCE(environment, 'live'), scopes, label, COALESCE(key_type, 'secret'), COALESCE(allowed_ips, '{}')
                 FROM api_credential
-                WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL
+                WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL AND expires_at IS NULL
                 FOR UPDATE""")
                 .param("id", id).param("m", merchantId)
                 .query((rs, i) -> new RotationSource(rs.getString(1), List.of((String[]) rs.getArray(2).getArray()),
@@ -479,6 +480,18 @@ public class ApiKeys {
                         rs.getObject(5, java.time.OffsetDateTime.class), rs.getObject(6, java.time.OffsetDateTime.class),
                         rs.getString(7), List.of((String[]) rs.getArray(8).getArray())))
                 .list();
+    }
+
+    /**
+     * Rotation with an overlap: the key keeps working until {@code overlap} has passed, then stops by itself. Only an
+     * active key that has not been rotated already can be given an end. Revoking it still stops it at once.
+     */
+    @Transactional
+    public boolean expireAfter(UUID merchantId, UUID id, java.time.Duration overlap) {
+        return db.sql("""
+                UPDATE api_credential SET expires_at = now() + make_interval(secs => :secs)
+                WHERE id = :id AND merchant_id = :m AND revoked_at IS NULL AND expires_at IS NULL""")
+                .param("secs", (double) overlap.toSeconds()).param("id", id).param("m", merchantId).update() == 1;
     }
 
     @Transactional
@@ -582,7 +595,8 @@ public class ApiKeys {
         var authOpt = db.sql("""
                 SELECT id, merchant_id, scopes, signing_secret, COALESCE(key_type, 'secret'), COALESCE(allowed_ips, '{}')
                 FROM api_credential
-                WHERE secret_hash = :hash AND revoked_at IS NULL AND (environment = 'live' OR :test)""")
+                WHERE secret_hash = :hash AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())
+                  AND (environment = 'live' OR :test)""")
                 .param("hash", hash).param("test", testEnvironment)
                 .query((rs, i) -> {
                     UUID credId = rs.getObject(1, UUID.class);
@@ -645,7 +659,8 @@ public class ApiKeys {
 
     public Optional<String> getSigningSecretForCredential(UUID credentialId) {
         if (credentialId == null) return Optional.empty();
-        return db.sql("SELECT signing_secret FROM api_credential WHERE id = :id AND revoked_at IS NULL")
+        return db.sql("SELECT signing_secret FROM api_credential WHERE id = :id AND revoked_at IS NULL"
+                + " AND (expires_at IS NULL OR expires_at > now())")
                 .param("id", credentialId)
                 .query((rs, i) -> unprotectSigningSecret(credentialId, rs.getString(1)))
                 .optional();
@@ -655,7 +670,8 @@ public class ApiKeys {
         if (apiKey == null || !hasValidKeyPrefix(apiKey) || apiKey.length() > 120) return Optional.empty();
         String hash = Idempotency.sha256(apiKey);
         if (isRevokedInCache(null, hash)) return Optional.empty();
-        return db.sql("SELECT id, signing_secret FROM api_credential WHERE secret_hash = :hash AND revoked_at IS NULL AND (environment = 'live' OR :test)")
+        return db.sql("SELECT id, signing_secret FROM api_credential WHERE secret_hash = :hash AND revoked_at IS NULL"
+                + " AND (expires_at IS NULL OR expires_at > now()) AND (environment = 'live' OR :test)")
                 .param("hash", hash).param("test", testEnvironment)
                 .query((rs, i) -> unprotectSigningSecret(rs.getObject(1, UUID.class), rs.getString(2)))
                 .optional();

@@ -44,6 +44,8 @@ class SecurityRegressionIT extends PostgresTestBase {
     @Autowired Ledger ledger;
     @Autowired KillSwitchService killSwitch;
     @Autowired PayoutVelocityService velocity;
+    @Autowired com.elepay.identity.ApiKeys apiKeys;
+    @Autowired org.springframework.jdbc.core.simple.JdbcClient db;
     TestApi api;
     String ops;
     String owner;
@@ -165,6 +167,68 @@ class SecurityRegressionIT extends PostgresTestBase {
                         "reference", "rot-" + UUID.randomUUID().toString().substring(0, 6), "amount", 5000,
                         "type", "momo", "network", "mtn", "accountNumber", "0245558888", "accountName", "Any Attacker"))));
         assertThat(batch.status()).isNotEqualTo(200);
+    }
+
+    @Test
+    void rotatingAKeyKeepsTheOldOneWorkingDuringTheOverlapAndThenItStops() {
+        var created = api.call("POST", "/v1/developer/merchants/" + merchant + "/keys", owner, null,
+                Map.of("label", "shop", "environment", "live", "scopes", List.of("view")));
+        assertThat(created.status()).isEqualTo(200);
+        String id = created.body().get("id").asString();
+        String oldKey = created.body().get("apiKey").asString();
+        assertThat(apiKeys.authenticate(oldKey)).isPresent();
+
+        var rotated = api.call("POST", "/v1/developer/merchants/" + merchant + "/keys/" + id + "/rotate", owner, null, Map.of());
+        assertThat(rotated.status()).isEqualTo(200);
+        assertThat(rotated.body().get("oldKeyExpiresAt").isNull()).isFalse();
+        String newKey = rotated.body().get("apiKey").asString();
+        String newId = rotated.body().get("id").asString();
+        assertThat(apiKeys.authenticate(newKey)).isPresent();
+        assertThat(apiKeys.authenticate(oldKey)).as("old key works during the overlap").isPresent();
+        assertThat(apiKeys.getSigningSecretForApiKey(oldKey)).isPresent();
+
+        var listed = api.call("GET", "/v1/developer/merchants/" + merchant + "/keys", owner, null, null);
+        assertThat(listed.status()).isEqualTo(200);
+        var oldRow = java.util.stream.StreamSupport.stream(listed.body().spliterator(), false)
+                .filter(k -> k.get("id").asString().equals(id)).findFirst().orElseThrow();
+        assertThat(oldRow.get("expiresAt").isNull()).isFalse();
+        assertThat(oldRow.get("revokedAt").isNull()).isTrue();
+
+        // A key that is already being replaced cannot be rotated a second time.
+        assertThat(api.call("POST", "/v1/developer/merchants/" + merchant + "/keys/" + id + "/rotate", owner, null, Map.of())
+                .status()).isEqualTo(404);
+
+        // When the overlap ends the old key stops by itself.
+        db.sql("UPDATE api_credential SET expires_at = now() - interval '1 second' WHERE id = :id")
+                .param("id", UUID.fromString(id)).update();
+        assertThat(apiKeys.authenticate(oldKey)).isEmpty();
+        assertThat(apiKeys.getSigningSecretForApiKey(oldKey)).isEmpty();
+        assertThat(apiKeys.authenticate(newKey)).isPresent();
+
+        // Rotating with no overlap (a key that may have leaked) stops the old key at once.
+        var urgent = api.call("POST", "/v1/developer/merchants/" + merchant + "/keys/" + newId + "/rotate", owner, null,
+                Map.of("overlapHours", 0));
+        assertThat(urgent.status()).isEqualTo(200);
+        assertThat(urgent.body().get("oldKeyExpiresAt").isNull()).isTrue();
+        assertThat(apiKeys.authenticate(newKey)).isEmpty();
+        assertThat(apiKeys.authenticate(urgent.body().get("apiKey").asString())).isPresent();
+
+        assertThat(api.call("POST", "/v1/developer/merchants/" + merchant + "/keys/" + urgent.body().get("id").asString()
+                + "/rotate", owner, null, Map.of("overlapHours", 500)).status()).isEqualTo(400);
+    }
+
+    @Test
+    void revokingAKeyDuringItsOverlapStopsItAtOnce() {
+        var created = api.call("POST", "/v1/developer/merchants/" + merchant + "/keys", owner, null,
+                Map.of("label", "shop", "environment", "live", "scopes", List.of("view")));
+        String id = created.body().get("id").asString();
+        String oldKey = created.body().get("apiKey").asString();
+        assertThat(api.call("POST", "/v1/developer/merchants/" + merchant + "/keys/" + id + "/rotate", owner, null,
+                Map.of("overlapHours", 48)).status()).isEqualTo(200);
+        assertThat(apiKeys.authenticate(oldKey)).isPresent();
+        assertThat(api.call("DELETE", "/v1/developer/merchants/" + merchant + "/keys/" + id, owner, null, null)
+                .body().get("status").asString()).isEqualTo("revoked");
+        assertThat(apiKeys.authenticate(oldKey)).isEmpty();
     }
 
     @Test
