@@ -889,8 +889,12 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
 
     /**
      * Before anyone else could check a grant, the first administrators are set up directly: when no main
-     * administrator exists yet, or when the main administrator is the only active administrator. Every such grant
+     * administrator exists yet, or when the main administrator is the only administrator. Every such grant
      * is recorded as {@code bootstrap}, audited and still subject to the cooling period.
+     *
+     * <p>Suspended and unverified administrators count: a status change needs no second person, so otherwise one
+     * administrator could suspend the others, grant ops_admin to a second account of their own, and reactivate
+     * them. An administrator who is only suspended can be reactivated to check the grant.
      */
     private boolean bootstrapGrantAllowed(Actor actor, UUID actorAccount, UUID targetAccount) {
         boolean mainExists = mainAdminExists();
@@ -898,7 +902,7 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
         List<UUID> excluded = actorAccount == null ? List.of(targetAccount) : List.of(targetAccount, actorAccount);
         Integer otherAdmins = db.sql("""
                 SELECT count(*) FROM auth_account
-                WHERE status = 'active' AND id NOT IN (:excluded)
+                WHERE id NOT IN (:excluded)
                   AND 'ops_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))""")
                 .param("excluded", excluded)
                 .query(Integer.class).single();
