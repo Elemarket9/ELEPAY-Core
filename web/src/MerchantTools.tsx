@@ -5,6 +5,7 @@ import { formatMoney, parseMoney } from "./money";
 import {
   buildPosOrderPayload,
   computeCartTotals,
+  computeLineTotal,
   DiningTable as PosDiningTable,
   formatKdsStatusLabel,
   HeldCart,
@@ -959,7 +960,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
                           <button type="button" disabled={!!order} onClick={() => setQty(c.variantId, c.qty + 1)} aria-label="Increase quantity">+</button>
                         </div>
                       </td>
-                      <td className="num mono" style={{ fontWeight: 600 }}>{formatMoney(c.unitPricePesewas * c.qty)}</td>
+                      <td className="num mono" style={{ fontWeight: 600 }}>{formatMoney(computeLineTotal(c))}</td>
                     </tr>
                   ))}
                 </tbody>

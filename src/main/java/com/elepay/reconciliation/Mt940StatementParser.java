@@ -35,6 +35,8 @@ public class Mt940StatementParser {
             Pattern.CASE_INSENSITIVE
     );
 
+    private static final Pattern FIELD_TAG = Pattern.compile("^:[0-9]{2}[A-Z]?:");
+
     // Pattern for Field 60F/62F: :60F:C/D YYMMDD Currency Amount
     private static final Pattern BALANCE_PATTERN = Pattern.compile(
             "^(C|D)(\\d{6})([A-Z]{3})([0-9,.]+)",
@@ -116,11 +118,29 @@ public class Mt940StatementParser {
 
         List<StatementLine> statementLines = new ArrayList<>();
         StatementLine currentLine = null;
+        boolean inNarrative = false;
         int lineCounter = 0;
 
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i].trim();
-            if (line.isEmpty() || line.startsWith("-")) continue;
+            if (line.isEmpty()) continue;
+            if (line.equals("-") || line.equals("-}")) {
+                currentLine = null;
+                inNarrative = false;
+                continue;
+            }
+
+            if (FIELD_TAG.matcher(line).find()) {
+                inNarrative = false;
+                if (!line.startsWith(":61:") && !line.startsWith(":86:")) {
+                    currentLine = null;
+                }
+            } else if (inNarrative && currentLine != null) {
+                String existing = currentLine.supplementaryDetails();
+                currentLine = withNarrative(currentLine, existing.isEmpty() ? line : existing + "\n" + line);
+                statementLines.set(statementLines.size() - 1, currentLine);
+                continue;
+            }
 
             if (line.startsWith(":20:")) {
                 transactionReference = line.substring(4).trim();
@@ -168,20 +188,17 @@ public class Mt940StatementParser {
                 }
             } else if (line.startsWith(":86:")) {
                 String narrative = line.substring(4).trim();
-                if (currentLine != null && !statementLines.isEmpty()) {
-                    int lastIdx = statementLines.size() - 1;
-                    StatementLine existing = statementLines.get(lastIdx);
-                    statementLines.set(lastIdx, new StatementLine(
-                            existing.lineNumber(), existing.valueDate(), existing.entryDate(),
-                            existing.debitCreditMark(), existing.amountPesewas(), existing.transactionTypeCode(),
-                            existing.customerReference(), existing.bankReference(), narrative
-                    ));
+                if (currentLine != null && !"ERR".equals(currentLine.transactionTypeCode())) {
+                    currentLine = withNarrative(currentLine, narrative);
+                    statementLines.set(statementLines.size() - 1, currentLine);
+                    inNarrative = true;
                 }
             } else if (line.startsWith(":62F:") || line.startsWith(":62M:")) {
                 String val = line.substring(5).trim();
                 Matcher m = BALANCE_PATTERN.matcher(val);
                 if (m.find()) {
                     String dOrC = m.group(1);
+                    parseDate6(m.group(2)); // Validate the closing date as well as the opening date.
                     String closingCurrency = m.group(3);
                     if (currency != null && !currency.equalsIgnoreCase(closingCurrency)) {
                         throw ApiException.badRequest("currency_mismatch",
@@ -204,6 +221,14 @@ public class Mt940StatementParser {
         return new ParsedStatement(
                 transactionReference, accountNumber, statementNumber, sequenceNumber,
                 currency, openingBalance, closingBalance, statementDate, statementLines, sha256
+        );
+    }
+
+    private static StatementLine withNarrative(StatementLine line, String narrative) {
+        return new StatementLine(
+                line.lineNumber(), line.valueDate(), line.entryDate(),
+                line.debitCreditMark(), line.amountPesewas(), line.transactionTypeCode(),
+                line.customerReference(), line.bankReference(), narrative
         );
     }
 

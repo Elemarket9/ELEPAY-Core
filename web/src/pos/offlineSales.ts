@@ -1,5 +1,5 @@
 import { ApiError } from "../api";
-import type { PosCartLine } from "./posHelpers";
+import { computeLineTotal, type PosCartLine } from "./posHelpers";
 
 /**
  * Cash sales made while the till has no connection. A sale is on this device's disk before the cashier is told it
@@ -47,7 +47,7 @@ export function newOfflineSale(input: {
 }, now = Date.now()): OfflineSale {
   const { lines, taxPesewas, cashPesewas } = input;
   if (!lines.length) throw new Error("Add something to the sale first.");
-  const subtotal = lines.reduce((sum, l) => sum + l.unitPricePesewas * l.qty, 0);
+  const subtotal = lines.reduce((sum, l) => sum + computeLineTotal(l), 0);
   const total = subtotal + taxPesewas;
   if (!Number.isSafeInteger(total) || total <= 0) throw new Error("The sale total is not valid.");
   if (!Number.isSafeInteger(cashPesewas) || cashPesewas < total) throw new Error("Cash received must cover the total.");
