@@ -64,7 +64,7 @@ interface WebhookLog {
   createdAt: string;
 }
 
-const DEV_TABS = ["API Keys", "Webhooks", "Delivery Logs & Replay", "API Explorer", "SDK Snippets", "WooCommerce Plugin"] as const;
+const DEV_TABS = ["API Keys", "Checkout Return", "Webhooks", "Delivery Logs & Replay", "API Explorer", "SDK Snippets", "WooCommerce Plugin"] as const;
 
 export function DeveloperPortal() {
   const [merchants, setMerchants] = useState<MerchantView[]>([]);
@@ -112,6 +112,7 @@ export function DeveloperPortal() {
           </nav>
 
           {tab === "API Keys" && <ApiKeysView merchantId={merchant.id} />}
+          {tab === "Checkout Return" && <CheckoutReturnView key={merchant.id} merchantId={merchant.id} />}
           {tab === "Webhooks" && <WebhooksView merchantId={merchant.id} />}
           {tab === "Delivery Logs & Replay" && <DeliveryLogsView merchantId={merchant.id} />}
           {tab === "API Explorer" && <ApiExplorerView key={merchant.id} merchantId={merchant.id} />}
@@ -128,6 +129,81 @@ export function DeveloperPortal() {
 // -------------------------------------------------------------------------------------------------
 // 1. API Keys View
 // -------------------------------------------------------------------------------------------------
+interface StoreReturnSettings {
+  host: string | null;
+  pathTemplate: string | null;
+  dnsRecord: string | null;
+  dnsValue: string | null;
+  verifiedAt: string | null;
+}
+
+function CheckoutReturnView({ merchantId }: { merchantId: string }) {
+  const path = `/v1/merchants/${merchantId}/checkout-return`;
+  const [settings, setSettings] = useState<StoreReturnSettings | null>(null);
+  const [host, setHost] = useState("");
+  const [template, setTemplate] = useState("/order/{orderReference}");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    api<StoreReturnSettings>(path).then(value => {
+      if (!current) return;
+      setSettings(value);
+      setHost(value.host ?? "");
+      setTemplate(value.pathTemplate ?? "/order/{orderReference}");
+    }).catch(e => { if (current) setError(e instanceof Error ? e.message : String(e)); });
+    return () => { current = false; };
+  }, [path]);
+  async function update(method: "PUT" | "POST" | "DELETE") {
+    setBusy(true);
+    setError("");
+    try {
+      if (method === "DELETE") {
+        await api(path, { method });
+        setSettings({ host: null, pathTemplate: null, dnsRecord: null, dnsValue: null, verifiedAt: null });
+        setHost("");
+        setTemplate("/order/{orderReference}");
+      } else {
+        const value = await api<StoreReturnSettings>(method === "POST" ? `${path}/verify` : path, {
+          method, body: method === "PUT" ? { host: host.trim(), pathTemplate: template.trim() } : undefined,
+        });
+        setSettings(value);
+        setHost(value.host ?? "");
+        setTemplate(value.pathTemplate ?? "/order/{orderReference}");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="card">
+    <h2>Send buyers back to their order</h2>
+    <p>Use your store’s HTTPS domain. If a checkout has order reference <code>1042</code>, a path of
+      <code> /order/{"{orderReference}"}</code> returns the buyer to <code>/order/1042</code>.</p>
+    <p className="small muted">Use the order API or a verified webhook to show payment status. A return is not proof of payment.</p>
+    {error && <p className="error" role="alert">{error}</p>}
+    {settings && <>
+      <form onSubmit={event => { event.preventDefault(); void update("PUT"); }}>
+        <label>Store hostname <input required value={host} maxLength={253} placeholder="shop.example.com"
+          onChange={event => setHost(event.target.value)} /></label>
+        <label>Order path <input required value={template} maxLength={400}
+          onChange={event => setTemplate(event.target.value)} /></label>
+        <button disabled={busy}>Save checkout return</button>
+      </form>
+      {settings.host && <div className="notice info">
+        {settings.verifiedAt ? <p>Verified: {settings.host}. Enabled for new checkouts with an order reference.</p>
+          : <p>Add this TXT record to your DNS, then verify the hostname.</p>}
+        <p>Record name: <code>{settings.dnsRecord}</code><br />Value: <code>{settings.dnsValue}</code></p>
+        {!settings.verifiedAt && <button type="button" disabled={busy} onClick={() => void update("POST")}>Verify domain</button>}
+        <button type="button" className="secondary" disabled={busy} onClick={() => {
+          if (window.confirm("Disable returns to this domain, including links already created?")) void update("DELETE");
+        }}>Disable return</button>
+      </div>}
+    </>}
+  </section>;
+}
+
 function ApiKeysView({ merchantId }: { merchantId: string }) {
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [envFilter, setEnvFilter] = useState<string>("all");

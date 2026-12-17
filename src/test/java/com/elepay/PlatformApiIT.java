@@ -11,6 +11,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import tools.jackson.databind.JsonNode;
 
 /** Platform API orders, scoped credentials, delegated withdrawals and event recovery. */
+@org.springframework.test.context.TestPropertySource(properties = "elepay.rails.recovery-enabled=false")
 class PlatformApiIT extends PostgresTestBase {
     @LocalServerPort int port;
     @Autowired Ledger ledger;
@@ -207,9 +208,20 @@ class PlatformApiIT extends PostgresTestBase {
 
         String orderPath = base + "/orders/STORE-1042";
         assertThat(withKey("GET", orderPath, apiKey, null, null).body().get("status").asString()).isEqualTo("open");
-        var paid = api.call("POST", "/v1/public/checkouts/" + reference + "/pay", null, UUID.randomUUID().toString(),
-                Map.of("method", "momo", "phone", "0245550005", "network", "mtn"));
-        assertThat(paid.status()).as(paid.body().toString()).isEqualTo(200);
+        // Provider accepts the charge, but the phone never sees a definitive response.
+        var initiated = api.call("POST", "/v1/public/checkouts/" + reference + "/pay", null, UUID.randomUUID().toString(),
+                Map.of("method", "momo", "phone", "0245550002", "network", "mtn"));
+        assertThat(initiated.status()).as(initiated.body().toString()).isEqualTo(200);
+        assertThat(initiated.body().get("status").asString()).isEqualTo("processing");
+        assertThat(initiated.body().get("railStatus").asString()).isEqualTo("unknown");
+        assertThat(withKey("GET", orderPath, apiKey, null, null).body().get("status").asString()).isEqualTo("processing");
+        String eventsPath = base + "/events?after=0";
+        var beforeConfirmation = withKey("GET", eventsPath, apiKey, null, null);
+        assertThat(beforeConfirmation.status()).isEqualTo(200);
+        assertThat(beforeConfirmation.body().findValues("type").stream().map(JsonNode::asString).toList())
+                .doesNotContain("checkout.paid");
+
+        // No browser return or payment retry. Core asks the provider from the server.
         assertThat(api.call("POST", "/v1/ops/rails/recover", ops, null, null).status()).isEqualTo(200);
 
         var verified = withKey("GET", orderPath, apiKey, null, null);
@@ -217,9 +229,12 @@ class PlatformApiIT extends PostgresTestBase {
         assertThat(verified.body().get("status").asString()).isEqualTo("paid");
         assertThat(verified.body().get("reference").asString()).isEqualTo(reference);
         assertThat(verified.body().get("subtotal").asLong()).isEqualTo(12000L);
-        var events = withKey("GET", base + "/events?after=0", apiKey, null, null);
+        var events = withKey("GET", eventsPath, apiKey, null, null);
         assertThat(events.status()).isEqualTo(200);
-        assertThat(events.body().findValues("type").stream().map(JsonNode::asString).toList()).contains("checkout.paid");
+        assertThat(java.util.stream.StreamSupport.stream(events.body().spliterator(), false)
+                .filter(e -> e.path("type").asString().equals("checkout.paid")
+                        && e.path("aggregateId").asString().equals(reference))
+                .count()).isEqualTo(1L);
     }
 
     private TestApi.Response signedStorePost(String path, String body, String key, String apiKey, String secret) {
