@@ -457,6 +457,14 @@
         },
         "type" : "object"
       },
+      "Availability" : {
+        "properties" : {
+          "available" : {
+            "type" : "boolean"
+          }
+        },
+        "type" : "object"
+      },
       "AvailableTenders" : {
         "properties" : {
           "elepayPayments" : {
@@ -8177,6 +8185,28 @@
         },
         "type" : "object"
       },
+      "Result" : {
+        "properties" : {
+          "amount" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "id" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "reference" : {
+            "type" : "string"
+          },
+          "state" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Results" : {
         "properties" : {
           "alertsPerThousand" : {
@@ -11967,7 +11997,7 @@
     },
     "/v1/auth/verify" : {
       "post" : {
-        "operationId" : "verify",
+        "operationId" : "verify_1",
         "requestBody" : {
           "content" : {
             "application/json" : {
@@ -17032,7 +17062,7 @@
     },
     "/v1/ops/audit/verify" : {
       "get" : {
-        "operationId" : "verify_1",
+        "operationId" : "verify_2",
         "responses" : {
           "200" : {
             "content" : {
@@ -20736,6 +20766,93 @@
         "tags" : [ "pos-controller" ]
       }
     },
+    "/v1/pos/orders/{id}/managed-card" : {
+      "get" : {
+        "operationId" : "current",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Result"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "managed-card-terminal-controller" ]
+      },
+      "post" : {
+        "operationId" : "start",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Result"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "managed-card-terminal-controller" ]
+      }
+    },
+    "/v1/pos/orders/{id}/managed-card/verify" : {
+      "post" : {
+        "operationId" : "verify",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Result"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "managed-card-terminal-controller" ]
+      }
+    },
     "/v1/pos/orders/{orderId}" : {
       "get" : {
         "operationId" : "getOrder",
@@ -22294,6 +22411,33 @@
           }
         },
         "tags" : [ "pos-controller" ]
+      }
+    },
+    "/v1/pos/terminals/{terminalId}/managed-card" : {
+      "get" : {
+        "operationId" : "available",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "terminalId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Availability"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "managed-card-terminal-controller" ]
       }
     },
     "/v1/pos/terminals/{terminalId}/regulatory" : {
