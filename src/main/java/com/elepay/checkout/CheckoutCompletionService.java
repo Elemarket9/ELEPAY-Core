@@ -134,6 +134,9 @@ class CheckoutCompletionService {
         if (current.status().equals("paid")) return status(reference);
         String boundPhone = db.sql("SELECT payer_phone FROM checkout WHERE reference = :r")
                 .param("r", reference).query(String.class).optional().orElse(null);
+        if ("bank".equals(method) && boundPhone != null) {
+            throw ApiException.unprocessable("bank_transfer_not_allowed", "A bank transfer cannot verify this checkout's payer phone");
+        }
         if (boundPhone != null && (msisdn == null || !boundPhone.equals(msisdn))) {
             throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN,
                     "payer_phone_mismatch", "This checkout is bound to a different phone number");
@@ -151,15 +154,25 @@ class CheckoutCompletionService {
                     c.collectorId().toString(), null, null, msisdn, network, null, false, false, false, false, false, null), null, c.reference(), false);
         }
         UUID attempt = UUID.randomUUID();
-        var tx = rails.create(rails.defaultRail(), "charge", "checkout", attempt, total,
-                new RailTransactions.Request(method, msisdn, network, email, null,
-                        c.collectorName() + " " + c.reference(), returnUrl, null, null, null, null, null));
+        RailTransactions.RailTx tx;
+        if ("bank".equals(method)) {
+            var configuredExpiry = OffsetDateTime.now().plusMinutes(config.bankAccountExpiryMinutes());
+            var bankExpiry = c.expiresAt().isBefore(configuredExpiry) ? c.expiresAt() : configuredExpiry;
+            tx = rails.createTemporaryBankCharge(attempt, total, bankExpiry);
+        } else {
+            tx = rails.create(rails.defaultRail(), "charge", "checkout", attempt, total,
+                    new RailTransactions.Request(method, msisdn, network, email, null,
+                            c.collectorName() + " " + c.reference(), returnUrl, null, null, null, null, null));
+        }
         db.sql("INSERT INTO payment_attempt (id, checkout_id, method, rail_tx, status) VALUES (:id, :c, :m, :tx, 'pending')")
                 .param("id", attempt).param("c", c.id()).param("m", method).param("tx", tx.id()).update();
         db.sql("UPDATE checkout SET status = 'processing', payment_method = :m, customer_fee = :fee WHERE id = :id")
                 .param("m", method).param("fee", fee).param("id", c.id()).update();
-        String msg = "ghqr".equals(method) ? "Scan the GhQR code to complete payment"
-                : "Approve the payment on your phone";
+        String msg = switch (method) {
+            case "bank" -> "Waiting for bank transfer instructions";
+            case "ghqr" -> "Scan the GhQR code to complete payment";
+            default -> "Approve the payment on your phone";
+        };
         return new PaymentResult(c.reference(), "processing", method, c.subtotal(), fee, total, attempt, "created", null, msg);
     }
 
@@ -182,7 +195,8 @@ class CheckoutCompletionService {
             var txOpt = rails.find(railTxId);
             if (txOpt.isPresent()) {
                 String rs = txOpt.get().status();
-                if ("created".equals(rs) || "pending".equals(rs) || "unknown".equals(rs) || "succeeded".equals(rs)) {
+                if (("bank".equals(txOpt.get().channel()) && !"failed".equals(rs))
+                        || "created".equals(rs) || "pending".equals(rs) || "unknown".equals(rs) || "succeeded".equals(rs)) {
                     throw ApiException.conflict("rail_in_flight",
                             "Cannot reset checkout while payment rail transaction is " + rs + "; wait for finality or run rail recovery");
                 }
@@ -208,22 +222,36 @@ class CheckoutCompletionService {
                         rs.getObject(4, UUID.class))).optional();
         String railStatus = null;
         String redirect = null;
+        RailTransactions.BankInstructions bankInstructions = null;
+        boolean bankWindowEnded = false;
+        Long frozenBankAmount = null;
         if (attempt.isPresent() && attempt.get().railTx() != null) {
             var tx = rails.find(attempt.get().railTx()).orElseThrow();
             railStatus = tx.status();
             redirect = tx.status().equals("pending") ? tx.redirectUrl() : null;
+            if ("bank".equals(tx.channel()) && "processing".equals(c.status())) {
+                frozenBankAmount = tx.amount();
+                if (Set.of("pending", "unknown").contains(tx.status())) {
+                    bankInstructions = rails.bankInstructions(tx.id()).orElse(null);
+                }
+                bankWindowEnded = rails.bankInstructionWindowEnded(tx.id());
+            }
         }
         String method = c.paymentMethod() != null ? c.paymentMethod() : attempt.map(Attempt::method).orElse(null);
-        long fee = method == null ? 0 : (c.totalPaid() != null ? c.customerFee() : config.calculateCustomerFee(method, c.subtotal()));
+        long fee = method == null ? 0 : ((c.totalPaid() != null || frozenBankAmount != null)
+                ? c.customerFee() : config.calculateCustomerFee(method, c.subtotal()));
         String message = switch (c.status()) {
             case "paid" -> "Payment received";
-            case "processing" -> "Waiting for payment confirmation. You can safely reopen this link with reference " + c.reference();
+            case "processing" -> bankWindowEnded
+                    ? "The bank transfer window ended. Do not send another transfer until the bank confirms this payment."
+                    : "Waiting for payment confirmation. You can safely reopen this link with reference " + c.reference();
             case "expired" -> "This checkout expired before payment";
             default -> attempt.filter(a -> a.status().equals("failed")).isPresent()
                     ? "The last payment attempt failed. You can try again." : "Awaiting payment";
         };
-        return new PaymentResult(c.reference(), c.status(), method, c.subtotal(), fee, c.subtotal() + fee,
-                attempt.map(Attempt::id).orElse(null), railStatus, redirect, message);
+        return new PaymentResult(c.reference(), c.status(), method, c.subtotal(), fee,
+                frozenBankAmount != null ? frozenBankAmount : Math.addExact(c.subtotal(), fee),
+                attempt.map(Attempt::id).orElse(null), railStatus, redirect, message, bankInstructions);
     }
 
     /**

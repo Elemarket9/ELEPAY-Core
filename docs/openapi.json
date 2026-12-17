@@ -553,6 +553,24 @@
         },
         "type" : "object"
       },
+      "BankInstructions" : {
+        "properties" : {
+          "accountName" : {
+            "type" : "string"
+          },
+          "accountNumber" : {
+            "type" : "string"
+          },
+          "bankName" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Batch" : {
         "properties" : {
           "id" : {
@@ -6026,6 +6044,9 @@
             "format" : "uuid",
             "type" : "string"
           },
+          "bankInstructions" : {
+            "$ref" : "#/components/schemas/BankInstructions"
+          },
           "fee" : {
             "format" : "int64",
             "type" : "integer"
@@ -7339,7 +7360,7 @@
           },
           "method" : {
             "minLength" : 1,
-            "pattern" : "momo|card|ghqr",
+            "pattern" : "momo|card|ghqr|bank",
             "type" : "string"
           },
           "network" : {

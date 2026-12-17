@@ -1,0 +1,287 @@
+package com.elepay.rails;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.elepay.PostgresTestBase;
+import com.elepay.TestApi;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.TestPropertySource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+@Import(TemporaryBankCheckoutIT.BankTestConfiguration.class)
+@TestPropertySource(properties = {
+    "elepay.rails.temporary-bank-accounts.enabled=true",
+    "elepay.rails.temporary-bank-accounts.rail=bank-fixture",
+    "elepay.rails.recovery-enabled=false",
+    "elepay.ingestion.callbacks.async=true"
+})
+class TemporaryBankCheckoutIT extends PostgresTestBase {
+    @LocalServerPort int port;
+    @Autowired JdbcClient db;
+    @Autowired TestBank bank;
+
+    TestApi api;
+    String ops, owner, merchant;
+
+    @BeforeEach void setup() {
+        api = new TestApi(port);
+        ops = api.token("bankops-" + UUID.randomUUID(), "ops");
+        owner = api.token("bankowner-" + UUID.randomUUID());
+        merchant = api.call("POST", "/v1/merchants", owner, null, Map.of(
+                "legalName", "Temporary account buyer test", "tradingName", "Temporary account test",
+                "kind", "merchant", "contactPhone", "0241234567")).body().path("id").asString();
+        assertThat(api.call("POST", "/v1/ops/merchants/" + merchant + "/review", ops, null,
+                Map.of("decision", "approve")).status()).isEqualTo(200);
+    }
+
+    @Test void oneAccountPerOrderAndAnExactSignedBankCreditCompletesItOnce() {
+        String checkout = checkout("ORDER-1042", null);
+        JsonNode page = publicCheckout(checkout).body();
+        assertThat(page.path("methods").findValues("method").stream().map(JsonNode::asString).toList()).contains("bank");
+        int before = bank.issued.get();
+        String key = UUID.randomUUID().toString();
+        var pending = pay(checkout, key);
+        assertThat(pending.status()).as(pending.body().toString()).isEqualTo(200);
+        assertThat(pending.body().path("status").asString()).isEqualTo("processing");
+        assertThat(pending.body().path("total").asLong()).isEqualTo(12_000);
+        JsonNode instructions = pending.body().path("bankInstructions");
+        assertThat(instructions.path("accountNumber").asString()).matches("[0-9]{6,34}");
+        assertThat(instructions.path("bankName").asString()).isEqualTo("Test Bank, not a live account");
+        assertThat(OffsetDateTime.parse(instructions.path("expiresAt").asString()))
+                .isBeforeOrEqualTo(OffsetDateTime.parse(page.path("expiresAt").asString()));
+        assertThat(creditEvents(checkout)).isZero();
+        assertThat(pay(checkout, key).body().path("bankInstructions")).isEqualTo(instructions);
+        assertThat(pay(checkout, UUID.randomUUID().toString()).body().path("bankInstructions")).isEqualTo(instructions);
+        assertThat(bank.issued.get()).isEqualTo(before + 1);
+        assertThat(order("ORDER-1042").path("status").asString()).isEqualTo("processing");
+
+        String internalRef = railRef(checkout);
+        String creditId = UUID.randomUUID().toString();
+        var notice = bank.deposit(internalRef, creditId, 12_000, "GHS");
+        assertThat(callback(notice).status()).isEqualTo(200);
+        assertThat(callback(notice).body().path("status").asString()).isEqualTo("duplicate");
+        assertThat(order("ORDER-1042").path("status").asString()).isEqualTo("paid");
+        assertThat(status(checkout).path("bankInstructions").isNull()).isTrue();
+        assertThat(creditEvents(checkout)).isOne();
+        assertThat(db.sql("""
+                SELECT count(*) FROM rail_callback WHERE rail = :rail AND reference = :reference AND payload = '{}'::jsonb""")
+                .param("rail", bank.name()).param("reference", internalRef).query(Long.class).single()).isOne();
+    }
+
+    @Test void timedOutProvisioningRecoversBySameReferenceWithoutTheBrowser() {
+        bank.timeoutNext = true;
+        String checkout = checkout("ORDER-OFFLINE", null);
+        int before = bank.issued.get();
+        var pending = pay(checkout, UUID.randomUUID().toString());
+        assertThat(pending.status()).as(pending.body().toString()).isEqualTo(200);
+        assertThat(pending.body().path("status").asString()).isEqualTo("processing");
+        assertThat(pending.body().path("bankInstructions").isNull()).isTrue();
+        assertThat(api.call("POST", "/v1/ops/rails/recover", ops, null, null).status()).isEqualTo(200);
+        assertThat(status(checkout).path("bankInstructions").path("accountNumber").asString()).matches("[0-9]{6,34}");
+        bank.deposit(railRef(checkout), UUID.randomUUID().toString(), 12_000, "GHS");
+        // This is provider status polling, not a buyer or provider webhook request.
+        assertThat(api.call("POST", "/v1/ops/rails/recover", ops, null, null).status()).isEqualTo(200);
+        assertThat(order("ORDER-OFFLINE").path("status").asString()).isEqualTo("paid");
+        assertThat(bank.issued.get()).isEqualTo(before + 1);
+        assertThat(creditEvents(checkout)).isOne();
+    }
+
+    @Test void wrongAmountIsHeldAndCannotBeReusedForAnotherPayment() {
+        String checkout = checkout("ORDER-WRONG", null);
+        assertThat(pay(checkout, UUID.randomUUID().toString()).status()).isEqualTo(200);
+        String creditId = UUID.randomUUID().toString();
+        var wrong = bank.deposit(railRef(checkout), creditId, 11_900, "GHS");
+        assertThat(callback(wrong).status()).isEqualTo(200);
+        assertThat(order("ORDER-WRONG").path("status").asString()).isEqualTo("processing");
+        assertThat(creditEvents(checkout)).isZero();
+        assertThat(db.sql("SELECT disposition FROM temporary_bank_account_credit WHERE rail = :r AND credit_id = :id")
+                .param("r", bank.name()).param("id", creditId).query(String.class).single()).isEqualTo("suspense");
+
+        String second = checkout("ORDER-OTHER", null);
+        assertThat(pay(second, UUID.randomUUID().toString()).status()).isEqualTo(200);
+        assertThat(callback(bank.deposit(railRef(second), creditId, 12_000, "GHS")).status()).isEqualTo(200);
+        assertThat(order("ORDER-OTHER").path("status").asString()).isEqualTo("processing");
+        assertThat(creditEvents(second)).isZero();
+    }
+
+    @Test void aRealLateCreditNeverFulfilsTheOrderEvenWhenTheAmountIsExact() throws InterruptedException {
+        String checkout = checkout("ORDER-LATE", null);
+        bank.shortenNext = true;
+        var pending = pay(checkout, UUID.randomUUID().toString());
+        assertThat(pending.status()).as(pending.body().toString()).isEqualTo(200);
+        String ref = railRef(checkout);
+        OffsetDateTime deadline = bank.accounts.get(ref).expiresAt();
+        // Wait until the fake issuing bank's window ends, without modifying the system clock or DB.
+        for (int i = 0; i < 50 && !OffsetDateTime.now().isAfter(deadline); i++) Thread.sleep(100);
+        assertThat(OffsetDateTime.now()).isAfter(deadline);
+        var ended = status(checkout);
+        assertThat(ended.path("bankInstructions").isNull()).isTrue();
+        assertThat(ended.path("message").asString()).contains("window ended");
+        String creditId = UUID.randomUUID().toString();
+        assertThat(callback(bank.deposit(ref, creditId, 12_000, "GHS")).status()).isEqualTo(200);
+        assertThat(order("ORDER-LATE").path("status").asString()).isEqualTo("processing");
+        assertThat(creditEvents(checkout)).isZero();
+        assertThat(db.sql("SELECT disposition FROM temporary_bank_account_credit WHERE rail = :r AND credit_id = :id")
+                .param("r", bank.name()).param("id", creditId).query(String.class).single()).isEqualTo("suspense");
+    }
+
+    @Test void wrongCurrencyIsRecordedForReconciliationOnly() {
+        String checkout = checkout("ORDER-CURRENCY", null);
+        assertThat(pay(checkout, UUID.randomUUID().toString()).status()).isEqualTo(200);
+        String creditId = UUID.randomUUID().toString();
+        assertThat(callback(bank.deposit(railRef(checkout), creditId, 12_000, "USD")).status()).isEqualTo(200);
+        assertThat(order("ORDER-CURRENCY").path("status").asString()).isEqualTo("processing");
+        assertThat(creditEvents(checkout)).isZero();
+        assertThat(db.sql("SELECT disposition FROM temporary_bank_account_credit WHERE rail = :r AND credit_id = :id")
+                .param("r", bank.name()).param("id", creditId).query(String.class).single())
+                .isEqualTo("reconciliation");
+    }
+
+    @Test void checkoutWithAPayerPhoneDoesNotOfferUnverifiedBankTransfer() {
+        String checkout = checkout("ORDER-BOUND", "0241234567");
+        assertThat(publicCheckout(checkout).body().path("methods").findValues("method").stream().map(JsonNode::asString).toList())
+                .doesNotContain("bank");
+        assertThat(pay(checkout, UUID.randomUUID().toString()).status()).isEqualTo(422);
+    }
+
+    private String checkout(String order, String phone) {
+        var body = new java.util.HashMap<String, Object>(Map.of("amount", 12_000, "orderReference", order));
+        if (phone != null) body.put("payerPhone", phone);
+        var out = api.call("POST", "/v1/merchants/" + merchant + "/checkouts", owner, UUID.randomUUID().toString(), body);
+        assertThat(out.status()).as(out.body().toString()).isEqualTo(200);
+        return out.body().path("reference").asString();
+    }
+
+    private TestApi.Response pay(String reference, String key) {
+        return api.call("POST", "/v1/public/checkouts/" + reference + "/pay", null, key, Map.of("method", "bank"));
+    }
+
+    private TestApi.Response publicCheckout(String reference) {
+        return api.call("GET", "/v1/public/checkouts/" + reference, null, null, null);
+    }
+
+    private JsonNode status(String reference) {
+        return api.call("GET", "/v1/public/checkouts/" + reference + "/status", null, null, null).body();
+    }
+
+    private JsonNode order(String order) {
+        return api.call("GET", "/v1/merchants/" + merchant + "/orders/" + order, owner, null, null).body();
+    }
+
+    private String railRef(String checkout) {
+        return db.sql("""
+                SELECT r.reference FROM rail_transaction r JOIN payment_attempt p ON p.rail_tx = r.id
+                JOIN checkout c ON c.id = p.checkout_id WHERE c.reference = :reference""")
+                .param("reference", checkout).query(String.class).single();
+    }
+
+    private long creditEvents(String reference) {
+        return db.sql("SELECT count(*) FROM outbox_event WHERE aggregate_id = :reference AND event_type = 'checkout.paid'")
+                .param("reference", reference).query(Long.class).single();
+    }
+
+    private TestApi.Response callback(Notice notice) {
+        String raw = bank.json.writeValueAsString(notice);
+        return api.http.post().uri("/v1/rails/{rail}/callbacks", bank.name())
+                .contentType(MediaType.APPLICATION_JSON).header("X-Test-Bank-Signature", bank.sign(raw)).body(raw)
+                .exchange((request, response) -> new TestApi.Response(response.getStatusCode().value(),
+                        bank.json.readTree(response.getBody().readAllBytes())));
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class BankTestConfiguration {
+        @Bean TestBank testBank(ObjectMapper json) { return new TestBank(json); }
+    }
+
+    record Notice(String event, String reference, String credit, String assignment, long amount, String currency,
+                  String receivedAt, String extra) {}
+
+    /** No HTTP traffic or real account issuance. The callback uses an isolated test-only signing key. */
+    static final class TestBank implements TemporaryBankAccountRail {
+        final ObjectMapper json;
+        final AtomicInteger issued = new AtomicInteger();
+        final Map<String, Assignment> accounts = new ConcurrentHashMap<>();
+        final Map<String, Result> outcomes = new ConcurrentHashMap<>();
+        volatile boolean timeoutNext;
+        volatile boolean shortenNext;
+
+        TestBank(ObjectMapper json) { this.json = json; }
+
+        @Override public String name() { return "bank-fixture"; }
+
+        @Override public Result provisionTemporaryAccount(AccountRequest request) {
+            boolean shortWindow = shortenNext;
+            shortenNext = false;
+            var assignment = accounts.computeIfAbsent(request.reference(), ref -> new Assignment("A-" + ref,
+                    "Test Bank, not a live account", "Synthetic checkout", "99999000" + issued.incrementAndGet(),
+                    shortWindow ? OffsetDateTime.now().plusSeconds(2).truncatedTo(ChronoUnit.MICROS) : request.expiresAt()));
+            if (timeoutNext) {
+                timeoutNext = false;
+                return Result.unknown("Synthetic connection time-out");
+            }
+            return Result.bankAssigned(assignment);
+        }
+
+        Notice deposit(String reference, String creditId, long value, String currency) {
+            var notice = new Notice(UUID.randomUUID().toString(), reference, creditId, accounts.get(reference).id(),
+                    value, currency, OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS).toString(), "not stored");
+            outcomes.put(reference, confirmation(notice));
+            return notice;
+        }
+
+        @Override public Result query(String direction, String reference, String providerReference) {
+            var assignment = accounts.get(reference);
+            return outcomes.getOrDefault(reference, assignment != null
+                    ? Result.bankAssigned(assignment) : Result.bankClosedUnpaid(null));
+        }
+
+        @Override public boolean callbacksAreAuthoritative() { return true; }
+
+        @Override public Callback verifyCallback(Map<String, String> headers, String body) {
+            String claimed = headers.get("x-test-bank-signature");
+            if (claimed == null || !MessageDigest.isEqual(claimed.getBytes(StandardCharsets.UTF_8),
+                    sign(body).getBytes(StandardCharsets.UTF_8))) {
+                throw new InvalidCallbackException("Invalid test bank signature");
+            }
+            var notice = json.readValue(body, Notice.class);
+            return new Callback(notice.event(), "test.deposit", "charge", notice.reference(), notice.credit(),
+                    confirmation(notice));
+        }
+
+        private Result confirmation(Notice notice) {
+            return Result.bankCredit(notice.credit(), notice.amount(), notice.currency(), 0L,
+                    new Credit(notice.assignment(), OffsetDateTime.parse(notice.receivedAt())));
+        }
+
+        String sign(String message) {
+            try {
+                Mac mac = Mac.getInstance("HmacSHA256");
+                mac.init(new SecretKeySpec("temporary-bank-test-only-key".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+                return HexFormat.of().formatHex(mac.doFinal(message.getBytes(StandardCharsets.UTF_8)));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+}

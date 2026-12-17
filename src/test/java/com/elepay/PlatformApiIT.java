@@ -208,6 +208,15 @@ class PlatformApiIT extends PostgresTestBase {
 
         String orderPath = base + "/orders/STORE-1042";
         assertThat(withKey("GET", orderPath, apiKey, null, null).body().get("status").asString()).isEqualTo("open");
+        String publicCheckout = "/v1/public/checkouts/" + reference;
+        var offered = api.call("GET", publicCheckout, null, null, null);
+        assertThat(offered.status()).isEqualTo(200);
+        assertThat(offered.body().path("methods").findValues("method").stream().map(JsonNode::asString).toList())
+                .doesNotContain("bank");
+        assertThat(api.call("POST", publicCheckout + "/pay", null, UUID.randomUUID().toString(),
+                Map.of("method", "bank")).status()).isEqualTo(422);
+        assertThat(withKey("GET", orderPath, apiKey, null, null).body().get("status").asString()).isEqualTo("open");
+
         // Provider accepts the charge, but the phone never sees a definitive response.
         var initiated = api.call("POST", "/v1/public/checkouts/" + reference + "/pay", null, UUID.randomUUID().toString(),
                 Map.of("method", "momo", "phone", "0245550002", "network", "mtn"));

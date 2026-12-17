@@ -124,7 +124,13 @@ class CheckoutService {
     }
 
     record PaymentResult(String reference, String status, String method, long subtotal, long fee, long total,
-                         UUID attemptId, String railStatus, String redirectUrl, String message) {}
+                         UUID attemptId, String railStatus, String redirectUrl, String message,
+                         com.elepay.rails.RailTransactions.BankInstructions bankInstructions) {
+        PaymentResult(String reference, String status, String method, long subtotal, long fee, long total,
+                      UUID attemptId, String railStatus, String redirectUrl, String message) {
+            this(reference, status, method, subtotal, fee, total, attemptId, railStatus, redirectUrl, message, null);
+        }
+    }
 
     /**
      * How an amount taken back from a line (refund or dispute hold) splits between the seller, ELEPAY's fee
