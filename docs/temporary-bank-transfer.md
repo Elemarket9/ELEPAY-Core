@@ -18,7 +18,9 @@ Temporary bank transfer is an optional hosted-checkout method. One provider-issu
 
 The checkout page displays authenticated provider-issued account instructions while the transfer is pending. A screenshot, transfer receipt, expiry timer, browser return or customer pressing “Check payment status” is not proof of payment. A trusted provider callback or a provider status query must confirm the matching receiving account/issued instruction, unique credit reference, amount and currency. The paid checkout, ledger and merchant event commit together. The merchant still verifies the order API or signed payment webhook before fulfillment. Buyer internet is not needed once their bank has accepted the transfer.
 
-If an account instruction expires, the buyer should not send a new transfer to it. A transfer with a wrong amount/currency, an unexpected or late credit, or an ambiguous status must not mark the order paid. Use the partner's settlement/return process and reconcile against its statement. Do not move any merchant funds on a browser assertion.
+If an account instruction expires, the buyer should not send a new transfer to it. A transfer with a wrong amount/currency, an unexpected or late credit, or an ambiguous status must not mark the order paid. Use the partner's settlement/return process and reconcile against its statement. Do not move any merchant funds on a browser assertion. If a credit needs review, the old account
+instructions are hidden and later deposits to that account are held for
+reconciliation rather than triggering fulfillment.
 
 ## Production rollout
 
@@ -36,3 +38,7 @@ ELEPAY charge reference for provisioning retries, lookups and notifications.
 A bank account assignment is not a bank credit. Do not display a recycled
 account number from the same adapter, and do not consider an unknown payment
 unpaid just because the checkout or account window expired.
+
+The receiving-account contract does not send payouts or return transfers.
+Arrange bank transfer returns in the approved partner and operations workflow;
+do not present a return as complete without partner evidence.

@@ -81,12 +81,15 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
         var notice = bank.deposit(internalRef, creditId, 12_000, "GHS");
         assertThat(callback(notice).status()).isEqualTo(200);
         assertThat(callback(notice).body().path("status").asString()).isEqualTo("duplicate");
+        assertThat(callback(new Notice(UUID.randomUUID().toString(), notice.reference(), notice.credit(),
+                notice.assignment(), notice.amount(), notice.currency(), notice.receivedAt(), notice.extra())).status())
+                .isEqualTo(200);
         assertThat(order("ORDER-1042").path("status").asString()).isEqualTo("paid");
         assertThat(status(checkout).path("bankInstructions").isNull()).isTrue();
         assertThat(creditEvents(checkout)).isOne();
         assertThat(db.sql("""
                 SELECT count(*) FROM rail_callback WHERE rail = :rail AND reference = :reference AND payload = '{}'::jsonb""")
-                .param("rail", bank.name()).param("reference", internalRef).query(Long.class).single()).isOne();
+                .param("rail", bank.name()).param("reference", internalRef).query(Long.class).single()).isEqualTo(2);
     }
 
     @Test void timedOutProvisioningRecoversBySameReferenceWithoutTheBrowser() {
@@ -115,6 +118,14 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
         assertThat(callback(wrong).status()).isEqualTo(200);
         assertThat(order("ORDER-WRONG").path("status").asString()).isEqualTo("processing");
         assertThat(creditEvents(checkout)).isZero();
+        assertThat(status(checkout).path("bankInstructions").isNull()).isTrue();
+        assertThat(status(checkout).path("message").asString()).contains("needs review");
+        String followUp = UUID.randomUUID().toString();
+        assertThat(callback(bank.deposit(railRef(checkout), followUp, 12_000, "GHS")).status()).isEqualTo(200);
+        assertThat(order("ORDER-WRONG").path("status").asString()).isEqualTo("processing");
+        assertThat(creditEvents(checkout)).isZero();
+        assertThat(db.sql("SELECT disposition FROM temporary_bank_account_credit WHERE rail = :r AND credit_id = :id")
+                .param("r", bank.name()).param("id", followUp).query(String.class).single()).isEqualTo("suspense");
         assertThat(db.sql("SELECT disposition FROM temporary_bank_account_credit WHERE rail = :r AND credit_id = :id")
                 .param("r", bank.name()).param("id", creditId).query(String.class).single()).isEqualTo("suspense");
 
@@ -233,9 +244,13 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
         @Override public Result provisionTemporaryAccount(AccountRequest request) {
             boolean shortWindow = shortenNext;
             shortenNext = false;
-            var assignment = accounts.computeIfAbsent(request.reference(), ref -> new Assignment("A-" + ref,
-                    "Test Bank, not a live account", "Synthetic checkout", "99999000" + issued.incrementAndGet(),
-                    shortWindow ? OffsetDateTime.now().plusSeconds(2).truncatedTo(ChronoUnit.MICROS) : request.expiresAt()));
+            var assignment = accounts.computeIfAbsent(request.reference(), ref -> {
+                issued.incrementAndGet();
+                // Unique even when this test suite is run twice against the same persistent test database.
+                String testNumber = "99999000" + Long.toUnsignedString(UUID.randomUUID().getLeastSignificantBits());
+                return new Assignment("A-" + ref, "Test Bank, not a live account", "Synthetic checkout", testNumber,
+                        shortWindow ? OffsetDateTime.now().plusSeconds(2).truncatedTo(ChronoUnit.MICROS) : request.expiresAt());
+            });
             if (timeoutNext) {
                 timeoutNext = false;
                 return Result.unknown("Synthetic connection time-out");

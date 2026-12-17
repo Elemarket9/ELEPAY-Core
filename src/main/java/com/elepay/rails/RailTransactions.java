@@ -133,6 +133,10 @@ public class RailTransactions {
         return temporaryBank.instructions(railTx);
     }
 
+    public boolean bankTransferNeedsReview(UUID railTx) {
+        return temporaryBank.needsReview(railTx);
+    }
+
     public boolean bankInstructionWindowEnded(UUID railTx) {
         return temporaryBank.windowEnded(railTx);
     }
@@ -398,7 +402,12 @@ public class RailTransactions {
     private String applyLocked(UUID id, Result result, String source) {
         RailTx t = db.sql("SELECT * FROM rail_transaction WHERE id = :id FOR UPDATE")
                 .param("id", id).query(RailTransactions::map).single();
-        if (TemporaryBankTransfers.isBankCharge(t.direction(), t.channel()) && temporaryBank.knownAttempt(id)) {
+        if (TemporaryBankTransfers.isBankCharge(t.direction(), t.channel())) {
+            if (!temporaryBank.knownAttempt(id)) {
+                ops.raise("temporary_bank_account_review", "high", "rail_tx:" + t.reference(),
+                        Map.of("reason", "bank_account_binding_missing", "rail", t.rail()));
+                return "held:missing_bank_binding";
+            }
             result = temporaryBank.verify(t, result, source);
         }
         boolean terminal = Set.of("succeeded", "failed", "mismatch", "returned").contains(t.status());

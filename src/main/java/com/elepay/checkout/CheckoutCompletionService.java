@@ -224,6 +224,7 @@ class CheckoutCompletionService {
         String redirect = null;
         RailTransactions.BankInstructions bankInstructions = null;
         boolean bankWindowEnded = false;
+        boolean bankNeedsReview = false;
         Long frozenBankAmount = null;
         if (attempt.isPresent() && attempt.get().railTx() != null) {
             var tx = rails.find(attempt.get().railTx()).orElseThrow();
@@ -231,7 +232,8 @@ class CheckoutCompletionService {
             redirect = tx.status().equals("pending") ? tx.redirectUrl() : null;
             if ("bank".equals(tx.channel()) && "processing".equals(c.status())) {
                 frozenBankAmount = tx.amount();
-                if (Set.of("pending", "unknown").contains(tx.status())) {
+                bankNeedsReview = rails.bankTransferNeedsReview(tx.id());
+                if (!bankNeedsReview && Set.of("pending", "unknown").contains(tx.status())) {
                     bankInstructions = rails.bankInstructions(tx.id()).orElse(null);
                 }
                 bankWindowEnded = rails.bankInstructionWindowEnded(tx.id());
@@ -242,9 +244,11 @@ class CheckoutCompletionService {
                 ? c.customerFee() : config.calculateCustomerFee(method, c.subtotal()));
         String message = switch (c.status()) {
             case "paid" -> "Payment received";
-            case "processing" -> bankWindowEnded
-                    ? "The bank transfer window ended. Do not send another transfer until the bank confirms this payment."
-                    : "Waiting for payment confirmation. You can safely reopen this link with reference " + c.reference();
+            case "processing" -> {
+                if (bankNeedsReview) yield "Your bank transfer needs review. Do not send another transfer.";
+                if (bankWindowEnded) yield "The bank transfer window ended. Do not send another transfer until the bank confirms this payment.";
+                yield "Waiting for payment confirmation. You can safely reopen this link with reference " + c.reference();
+            }
             case "expired" -> "This checkout expired before payment";
             default -> attempt.filter(a -> a.status().equals("failed")).isPresent()
                     ? "The last payment attempt failed. You can try again." : "Awaiting payment";

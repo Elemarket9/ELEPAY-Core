@@ -54,11 +54,28 @@ final class TemporaryBankTransfers {
     }
 
     Optional<RailTransactions.BankInstructions> instructions(UUID id) {
-        return load(id).filter(a -> a.expiresAt() != null && a.expiresAt().isAfter(OffsetDateTime.now()))
-                .map(a -> new RailTransactions.BankInstructions(a.bankName(), a.accountName(), a.accountNumber(), a.expiresAt()));
+        // Read eligibility and the account details in one database snapshot.
+        return db.sql("""
+                SELECT a.bank_name, a.account_name, a.account_number, a.expires_at
+                FROM temporary_bank_account_attempt a
+                JOIN rail_transaction t ON t.id = a.rail_tx_id
+                WHERE a.rail_tx_id = :tx AND a.expires_at > clock_timestamp()
+                    AND t.status IN ('pending', 'unknown')
+                    AND NOT EXISTS (
+                        SELECT 1 FROM temporary_bank_account_credit c
+                        WHERE c.rail_tx_id = a.rail_tx_id AND c.disposition <> 'checkout')
+                """).param("tx", id).query((rs, row) -> new RailTransactions.BankInstructions(
+                        rs.getString(1), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class))).optional();
     }
 
     boolean knownAttempt(UUID id) { return load(id).isPresent(); }
+
+    boolean needsReview(UUID id) {
+        return db.sql("""
+                SELECT EXISTS(SELECT 1 FROM temporary_bank_account_credit
+                    WHERE rail_tx_id = :tx AND disposition <> 'checkout')""")
+                .param("tx", id).query(Boolean.class).single();
+    }
 
     boolean windowEnded(UUID id) {
         return load(id).map(a -> a.expiresAt() == null ? a.requestedExpiry() : a.expiresAt())
@@ -159,7 +176,8 @@ final class TemporaryBankTransfers {
         String creditId = result.railReference();
         Long value = result.amount();
         String currency = result.currency();
-        if (source.startsWith("submit") || credit == null || current.id() == null
+        if (!java.util.Set.of("callback", "recovery", "operator-recheck").contains(source)
+                || credit == null || current.id() == null
                 || !current.id().equals(credit.assignmentId()) || !validId(creditId) || value == null || value <= 0
                 || currency == null || !CURRENCY.matcher(currency).matches() || credit.creditedAt() == null
                 || credit.creditedAt().isBefore(tx.createdAt().truncatedTo(ChronoUnit.SECONDS))
@@ -172,7 +190,9 @@ final class TemporaryBankTransfers {
         boolean inWindow = normalizedCreditTime.isBefore(current.expiresAt());
         boolean exact = tx.amount() == value && tx.currency().equals(currency)
                 && (result.fee() == null || (result.fee() >= 0 && result.fee() <= value));
-        boolean pay = !terminal && inWindow && exact;
+        // Once any credit was quarantined on this account, reconciliation must resolve it before
+        // fulfilling the order. This method holds the same rail row lock across all credit decisions.
+        boolean pay = !terminal && inWindow && exact && !needsReview(tx.id());
         boolean canHold = !pay && tx.currency().equals(currency);
         String disposition = pay ? "checkout" : canHold ? "suspense" : "reconciliation";
         int first = db.sql("""
