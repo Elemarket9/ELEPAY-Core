@@ -130,7 +130,7 @@ class StoreCheckoutReturns {
         // Leave space for the TXT label. Use a DNS host only, not a URL, wildcard, port or IP.
         if (host.length() + RECORD.length() > 253 || !HOST.matcher(host).matches()
                 || host.equals("localhost") || host.endsWith(".localhost") || host.endsWith(".local")) {
-            throw ApiException.badRequest("invalid_return_domain", "Enter the store's exact DNS hostname, e.g. shop.example.com.");
+            throw ApiException.badRequest("invalid_return_domain", "Enter the store's exact DNS hostname, without a scheme or path.");
         }
         return host;
     }

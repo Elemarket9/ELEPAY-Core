@@ -185,7 +185,7 @@ function CheckoutReturnView({ merchantId }: { merchantId: string }) {
     {error && <p className="error" role="alert">{error}</p>}
     {settings && <>
       <form onSubmit={event => { event.preventDefault(); void update("PUT"); }}>
-        <label>Store hostname <input required value={host} maxLength={253} placeholder="shop.example.com"
+        <label>Store hostname <input required value={host} maxLength={253} placeholder="Your store hostname"
           onChange={event => setHost(event.target.value)} /></label>
         <label>Order path <input required value={template} maxLength={400}
           onChange={event => setTemplate(event.target.value)} /></label>
