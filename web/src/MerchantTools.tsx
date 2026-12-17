@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, newKey } from "./api";
 import { config } from "./config";
+import { useApiQuery } from "./useApiQuery";
 import { formatMoney, parseMoney } from "./money";
 import {
   buildPosOrderPayload,
   computeCartTotals,
+  computeLineTotal,
   DiningTable as PosDiningTable,
   formatKdsStatusLabel,
   HeldCart,
@@ -959,7 +961,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
                           <button type="button" disabled={!!order} onClick={() => setQty(c.variantId, c.qty + 1)} aria-label="Increase quantity">+</button>
                         </div>
                       </td>
-                      <td className="num mono" style={{ fontWeight: 600 }}>{formatMoney(c.unitPricePesewas * c.qty)}</td>
+                      <td className="num mono" style={{ fontWeight: 600 }}>{formatMoney(computeLineTotal(c))}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1351,13 +1353,17 @@ export { FloorPlanView } from "./pos/FloorPlanView";
 
 // =============================================================================================== Invoices & quotes
 
-interface Invoice { id: string; invoiceNumber: string; customerName: string; issueDate: string; dueDate: string; totalPesewas: number; paidAmountPesewas: number; status: string }
+interface Invoice { id: string; invoiceNumber: string; customerName: string; issueDate: string; dueDate: string; currency: string; totalPesewas: number; paidAmountPesewas: number; status: string }
 interface Quote { id: string; quoteNumber: string; customerName: string; issueDate: string; expiryDate: string; totalPesewas: number; status: string; convertedInvoiceId: string | null }
 interface DocLine { description: string; quantity: string; price: string; tax: string }
 
 export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
-  const [invoices, reloadInvoices, invError] = useLoad<Invoice[]>(`/v1/invoicing/invoices/merchant/${merchantId}`, []);
-  const [quotes, reloadQuotes, qError] = useLoad<Quote[]>(`/v1/invoicing/quotes/merchant/${merchantId}`, []);
+  const invoicesQuery = useApiQuery<Invoice[]>(`/v1/invoicing/invoices/merchant/${merchantId}`);
+  const quotesQuery = useApiQuery<Quote[]>(`/v1/invoicing/quotes/merchant/${merchantId}`);
+  const invoices = invoicesQuery.data ?? [];
+  const quotes = quotesQuery.data ?? [];
+  const reloadInvoices = invoicesQuery.reload;
+  const reloadQuotes = quotesQuery.reload;
   const [creating, setCreating] = useState<"invoice" | "quote" | null>(null);
   const [customer, setCustomer] = useState({ name: "", phone: "", email: "", due: "" });
   const [lines, setLines] = useState<DocLine[]>([{ description: "", quantity: "1", price: "", tax: config.defaultTaxPercent }]);
@@ -1381,7 +1387,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
       await api(creating === "invoice" ? "/v1/invoicing/invoices" : "/v1/invoicing/quotes", { body: { merchantId, customerName: customer.name,
         customerPhone: customer.phone || null, customerEmail: customer.email || null, customerTin: null, issueDate: null, dueDate: customer.due || null, items, notes: null } });
       setCreating(null); setCustomer({ name: "", phone: "", email: "", due: "" }); setLines([{ description: "", quantity: "1", price: "", tax: config.defaultTaxPercent }]);
-      await Promise.all([reloadInvoices(), reloadQuotes()]);
+      reloadInvoices(); reloadQuotes();
     } catch (err) { setError(message(err)); } finally { setBusy(false); }
   }
 
@@ -1389,7 +1395,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
     if (busy) return;
     setError(null);
     setBusy(true);
-    try { await api(`/v1/invoicing/quotes/${q.id}/convert`, { body: {} }); await Promise.all([reloadInvoices(), reloadQuotes()]); }
+    try { await api(`/v1/invoicing/quotes/${q.id}/convert`, { body: {} }); reloadInvoices(); reloadQuotes(); }
     catch (err) { setError(message(err)); }
     finally { setBusy(false); }
   }
@@ -1410,7 +1416,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
       });
       paymentKeyRef.current = null;
       setPayment(null);
-      await reloadInvoices();
+      reloadInvoices();
     } catch (err) { setError(message(err)); }
     finally { setBusy(false); }
   }
@@ -1423,7 +1429,8 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
         <button onClick={() => setCreating("invoice")}>New invoice</button>
         <button className="secondary" onClick={() => setCreating("quote")}>New quote</button>
       </div>
-      {(invError || qError || error) && <p className="error">{invError ?? qError ?? error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="button" className="small secondary" disabled={busy || invoicesQuery.loading || quotesQuery.loading} onClick={() => { reloadInvoices(); reloadQuotes(); }}>Refresh invoices and quotes</button>
       {creating && (
         <form className="panel" onSubmit={create} style={{ marginTop: "1rem" }}>
           <h4>{creating === "invoice" ? "New invoice" : "New quote"}</h4>
@@ -1449,13 +1456,13 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
         </form>
       )}
       <h3>Invoices</h3>
-      {invoices.length === 0 ? <p className="muted">No invoices yet.</p> : (
+      {invoicesQuery.loading ? <p className="muted" role="status">Loading invoices…</p> : invoicesQuery.error ? <p className="notice error" role="alert">Invoices unavailable. {invoicesQuery.error}</p> : invoices.length === 0 ? <p className="muted">No invoices yet.</p> : (
         <table className="grid">
           <thead><tr><th>Number</th><th>Customer</th><th>Due</th><th>Total</th><th>Paid</th><th>Status</th><th /></tr></thead>
           <tbody>{invoices.map((inv) => (
             <tr key={inv.id}>
               <td className="mono">{inv.invoiceNumber}</td><td>{inv.customerName}</td><td className="small">{inv.dueDate}</td>
-              <td>{formatMoney(inv.totalPesewas)}</td><td>{formatMoney(inv.paidAmountPesewas)}</td>
+              <td>{formatMoney(inv.totalPesewas, inv.currency)}</td><td>{formatMoney(inv.paidAmountPesewas, inv.currency)}</td>
               <td><span className={`tag ${statusTag(inv.status)}`}>{inv.status.replace("_", " ").toLowerCase()}</span></td>
               <td>{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" disabled={busy} onClick={() => { paymentKeyRef.current = null; setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" }); }}>Record payment</button>}</td>
             </tr>))}</tbody>
@@ -1465,7 +1472,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
         <form className="panel" onSubmit={recordPayment} style={{ marginTop: "1rem" }}>
           <h4>Payment received for {payment.invoice.invoiceNumber}</h4>
           <p className="small muted">Record money you already received. ELEPAY does not collect invoice payments for you yet.</p>
-          <label>Amount ({config.defaultCurrencySymbol})<input inputMode="decimal" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
+          <label>Amount ({payment.invoice.currency})<input inputMode="decimal" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
           <label>Received by<select value={payment.method} onChange={(e) => setPayment({ ...payment, method: e.target.value as "CASH" | "BANK" | "MOMO" })}>
             <option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="MOMO">Mobile money</option></select></label>
           <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save payment"}</button>
@@ -1473,14 +1480,14 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
         </form>
       )}
       <h3>Quotes</h3>
-      {quotes.length === 0 ? <p className="muted">No quotes yet.</p> : (
+      {quotesQuery.loading ? <p className="muted" role="status">Loading quotes…</p> : quotesQuery.error ? <p className="notice error" role="alert">Quotes unavailable. {quotesQuery.error}</p> : quotes.length === 0 ? <p className="muted">No quotes yet.</p> : (
         <table className="grid">
           <thead><tr><th>Number</th><th>Customer</th><th>Valid until</th><th>Total</th><th>Status</th><th /></tr></thead>
           <tbody>{quotes.map((q) => (
             <tr key={q.id}>
               <td className="mono">{q.quoteNumber}</td><td>{q.customerName}</td><td className="small">{q.expiryDate}</td>
               <td>{formatMoney(q.totalPesewas)}</td><td><span className={`tag ${statusTag(q.status)}`}>{q.status.toLowerCase()}</span></td>
-              <td>{!q.convertedInvoiceId && q.status !== "CONVERTED" && <button className="secondary small" disabled={busy} onClick={() => void convert(q)}>Turn into invoice</button>}</td>
+              <td>{!q.convertedInvoiceId && !["CONVERTED", "DECLINED", "EXPIRED"].includes(q.status.toUpperCase()) && <button className="secondary small" disabled={busy} onClick={() => void convert(q)}>Turn into invoice</button>}</td>
             </tr>))}</tbody>
         </table>
       )}

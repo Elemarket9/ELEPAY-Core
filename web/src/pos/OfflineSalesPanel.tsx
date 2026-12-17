@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { api } from "../api";
 import { formatMoney, parseMoney } from "../money";
 import type { PosCartLine } from "./posHelpers";
-import { deviceSales, newOfflineSale, sendOfflineSales, type OfflineSale } from "./offlineSales";
+import { deviceSales, newOfflineSale, persistOfflineSale, sendOfflineSales, type OfflineSale } from "./offlineSales";
 
 const RETRY_MS = 30_000;
 
@@ -18,6 +18,7 @@ export function OfflineSalesPanel({ merchantId, sale, onSaved, onConnected }: {
   const [cash, setCash] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [queueError, setQueueError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const working = useRef(false);
 
@@ -25,16 +26,19 @@ export function OfflineSalesPanel({ merchantId, sale, onSaved, onConnected }: {
     if (working.current) return;
     working.current = true;
     try {
-      if (!(await deviceSales.list(merchantId)).length) { setWaiting([]); return; }
+      if (!(await deviceSales.list(merchantId)).length) { setWaiting([]); setQueueError(null); return; }
       const result = await sendOfflineSales(deviceSales, merchantId,
         (payload) => api<{ status: string; message: string }>("/v1/pos/sync", { body: payload }), again);
       setWaiting(result.waiting);
+      setQueueError(null);
       if (result.sent) {
-        setNotice(`${result.sent} offline ${result.sent === 1 ? "sale" : "sales"} recorded.`);
+        setNotice(`${result.sent} offline ${result.sent === 1 ? "sale" : "sales"} recorded.`
+          + (result.notes.length ? ` ${result.notes.join(" ")}` : ""));
         onConnected();
       }
-    } catch {
-      // Storage is unavailable here, so nothing was ever saved on this device.
+    } catch (err) {
+      // A failed read is not evidence that the device has no previously saved sales.
+      setQueueError(err instanceof Error ? err.message : String(err));
     } finally { working.current = false; }
   }, [merchantId, onConnected]);
 
@@ -55,9 +59,11 @@ export function OfflineSalesPanel({ merchantId, sale, onSaved, onConnected }: {
     setError("");
     try {
       const saved = newOfflineSale({ merchantId, ...sale, cashPesewas: received });
-      await deviceSales.put(saved);
-      void navigator.storage?.persist?.().catch(() => false);
-      setWaiting(await deviceSales.list(merchantId));
+      const result = await persistOfflineSale(deviceSales, saved);
+      setWaiting((previous) => result.waiting ?? [...previous.filter((s) => s.id !== saved.id), saved]);
+      setQueueError(result.queueReadError);
+      // Persistence permission is advisory: it cannot undo a completed sale write.
+      try { void navigator.storage?.persist?.().catch(() => false); } catch { /* optional browser capability */ }
       setCash("");
       setNotice(`Sale saved on this device. Change: ${formatMoney(saved.changePesewas)}.`
         + (sale.forKitchen ? " The kitchen has not been told; tell them yourself." : ""));
@@ -69,7 +75,7 @@ export function OfflineSalesPanel({ merchantId, sale, onSaved, onConnected }: {
 
   const refused = waiting.filter((s) => s.problem);
   const unsent = waiting.length - refused.length;
-  if (!sale && !waiting.length && !notice) return null;
+  if (!sale && !waiting.length && !notice && !queueError) return null;
   return (
     <div className="panel" style={{ marginBottom: "0.65rem" }}>
       {sale && (
@@ -85,6 +91,7 @@ export function OfflineSalesPanel({ merchantId, sale, onSaved, onConnected }: {
       )}
       {error && <p className="notice error" role="alert">{error}</p>}
       {notice && <p className="notice ok" role="status">{notice}</p>}
+      {queueError && <p className="notice error" role="alert">Offline sale queue unavailable. {queueError} Keep this device's saved data. <button type="button" className="secondary small" onClick={() => void send()}>Retry</button></p>}
       {unsent > 0 && (
         <p className="small">{unsent} {unsent === 1 ? "sale is" : "sales are"} waiting to be sent.{" "}
           <button type="button" className="secondary small" onClick={() => void send()}>Send now</button></p>

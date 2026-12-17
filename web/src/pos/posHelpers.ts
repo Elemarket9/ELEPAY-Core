@@ -267,12 +267,28 @@ export function isFeatureNotEnabled(err: unknown): boolean {
   return err instanceof ApiError && err.code === "FEATURE_NOT_ENABLED";
 }
 
+/** Matches the server's BigDecimal multiplication and HALF_UP rounding per order line. */
+export function computeLineTotal(line: Pick<PosCartLine, "unitPricePesewas" | "qty">): number {
+  const { unitPricePesewas, qty } = line;
+  if (!Number.isSafeInteger(unitPricePesewas) || unitPricePesewas < 0 || !Number.isFinite(qty) || qty <= 0) {
+    return NaN;
+  }
+  // Interpret the decimal representation actually sent in the JSON quantity, including scientific notation.
+  const [coefficient, exponent = "0"] = qty.toString().split("e");
+  const [whole, fraction = ""] = coefficient.split(".");
+  const scale = fraction.length - Number(exponent);
+  const product = BigInt(whole + fraction) * BigInt(unitPricePesewas);
+  if (scale <= 0) return Number(product * 10n ** BigInt(-scale));
+  const divisor = 10n ** BigInt(scale);
+  return Number((product + divisor / 2n) / divisor);
+}
+
 export function computeCartTotals(
   lines: Pick<PosCartLine, "unitPricePesewas" | "qty">[],
   discountPesewas: number | null,
   taxRatePercent: number,
 ): { subtotal: number; effectiveDiscount: number; tax: number; total: number } {
-  const subtotal = lines.reduce((sum, l) => sum + l.unitPricePesewas * l.qty, 0);
+  const subtotal = lines.reduce((sum, l) => sum + computeLineTotal(l), 0);
   const clampedDiscount = discountPesewas !== null && discountPesewas > 0
     ? Math.min(discountPesewas, subtotal)
     : 0;

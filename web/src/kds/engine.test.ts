@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { ApiError } from "../api";
 import {
   applySync, backoff, bump, cancel, DEFAULT_URGENCY, emptyState, groupByCourse, groupByLane,
-  hasAutoReadyAtStation, load, save, settle, stationStatus, statusToLane, urgency, visible,
-  type Item, type KdsState, type SyncResult, type TicketView,
+  hasAutoReadyAtStation, isPermanentActionFailure, load, save, settle, settleAcknowledgedAction, stationStatus, statusToLane, urgency, visible,
+  type BumpResult, type Item, type KdsState, type SyncResult, type TicketView,
 } from "./engine";
 
 const T0 = Date.parse("2026-11-23T12:00:00Z");
@@ -220,5 +221,51 @@ describe("kitchen screen engine", () => {
     s = bump(s, "w", "bar", "serve-1", T0 + 1000);
     expect(stationStatus(s.tickets.w, "bar")).toBe("SERVED");
     expect(visible(s, "bar")).toHaveLength(0);
+  });
+});
+
+describe("kitchen update retries and legacy cache recovery", () => {
+  it("retains an action after a request timeout or a temporarily unavailable connection", () => {
+    for (const status of [401, 408, 429, 500, 503]) {
+      expect(isPermanentActionFailure(new ApiError(status, "test_error", "Request interrupted"))).toBe(false);
+    }
+    expect(isPermanentActionFailure(new TypeError("Failed to fetch"))).toBe(false);
+  });
+
+  it("still distinguishes a definitive rejected kitchen action", () => {
+    expect(isPermanentActionFailure(new ApiError(400, "invalid_argument", "Rejected"))).toBe(true);
+    expect(isPermanentActionFailure(new ApiError(404, "not_found", "Ticket not found"))).toBe(true);
+  });
+
+  it("does not leave a phantom order after a legacy-cache action is refused and the full sync has no open ticket", () => {
+    let s = applySync(emptyState(), sync(5, [view("a", "NEW", 5)]), T0).state;
+    s = bump(s, "a", null, "legacy-action", T0);
+    delete s.confirmed;
+    s = settle(s, "legacy-action", null);
+    expect(s.cursor).toBe(0);
+    s = applySync(s, sync(8, []), T0).state;
+    expect(visible(s, null)).toEqual([]);
+    expect(s.queue).toHaveLength(0);
+  });
+});
+
+describe("kitchen action acknowledgement integrity", () => {
+  it("does not settle an action when the response body is empty", () => {
+    let s = applySync(emptyState(), sync(5, [view("a", "NEW", 5)]), T0).state;
+    s = bump(s, "a", null, "action-1", T0);
+    expect(() => settleAcknowledgedAction(s, "action-1", null)).toThrow();
+    expect(s.queue.map((a) => a.actionId)).toEqual(["action-1"]);
+    expect(s.tickets.a.ticket.status).toBe("PREPARING");
+  });
+
+  it("requires a complete acknowledgement before advancing the local queue", () => {
+    let s = applySync(emptyState(), sync(5, [view("a", "NEW", 5)]), T0).state;
+    s = bump(s, "a", null, "action-1", T0);
+    const incomplete = { view: view("a", "PREPARING", 6) } as BumpResult;
+    expect(() => settleAcknowledgedAction(s, "action-1", incomplete)).toThrow();
+    expect(s.queue).toHaveLength(1);
+    const settled = settleAcknowledgedAction(s, "action-1", { view: incomplete.view, applied: true, reason: null });
+    expect(settled.queue).toHaveLength(0);
+    expect(settled.tickets.a.ticket.status).toBe("PREPARING");
   });
 });

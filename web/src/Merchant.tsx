@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 import { api, newKey } from "./api";
 import { safeRedirectUrl } from "./Checkout";
 import { config } from "./config";
+import { useApiQuery } from "./useApiQuery";
 import { formatMoney, parseMoney } from "./money";
 import { BusinessAccounting, CustomersAndLoyalty, FloorPlanView, InventoryAndStock, InvoicesAndQuotes, PayrollAndEmployees, PosRegister } from "./MerchantTools";
 import {
@@ -274,12 +275,12 @@ export function MerchantDashboard() {
             {tab === "Overview" && <Overview id={merchant.id} custodial={custodial} onNavigate={setTab} />}
             {tab === "POS Register" && <PosRegister key={merchant.id} merchant={merchant} />}
             {tab === "Orders & Receipts" && <OrdersAndReceipts merchantId={merchant.id} />}
-            {tab === "End of Day" && <EndOfDayReconciliation merchantId={merchant.id} />}
+            {tab === "End of Day" && <EndOfDayReconciliation key={merchant.id} merchantId={merchant.id} />}
             {tab === "Traction" && <TractionReportView merchantId={merchant.id} />}
             {tab === "Inventory & Stock" && <InventoryAndStock merchantId={merchant.id} />}
             {tab === "Restaurant & KDS" && <RestaurantAndKds key={merchant.id} merchantId={merchant.id}
               canManage={merchant.role === "owner" || merchant.role === "admin"} openRegister={() => setTab("POS Register")} />}
-            {tab === "Invoices & Quotes" && <InvoicesAndQuotes merchantId={merchant.id} />}
+            {tab === "Invoices & Quotes" && <InvoicesAndQuotes key={merchant.id} merchantId={merchant.id} />}
             {tab === "Payroll & Employees" && <PayrollAndEmployees merchantId={merchant.id} />}
             {tab === "Customers & Loyalty" && <CustomersAndLoyalty merchantId={merchant.id} />}
             {tab === "Business Accounting" && <BusinessAccounting merchantId={merchant.id} />}
@@ -290,7 +291,7 @@ export function MerchantDashboard() {
             {custodial && tab === "Settlements" && <Rows id={merchant.id} path="settlements" columns={["reference", "amount", "lines", "createdAt"]} />}
             {custodial && tab === "Refunds" && <MerchantRefunds id={merchant.id} />}
             {custodial && tab === "Disputes" && <Rows id={merchant.id} path="disputes" columns={["checkout", "line", "amount", "reason", "status"]} />}
-            {custodial && tab === "Payouts" && <Payouts id={merchant.id} />}
+            {custodial && tab === "Payouts" && <Payouts key={merchant.id} id={merchant.id} />}
             {custodial && tab === "Collect" && <Collect merchant={merchant} />}
           </section>
         </div>
@@ -1688,9 +1689,17 @@ function MerchantRefunds({ id }: { id: string }) {
   );
 }
 
-function Payouts({ id }: { id: string }) {
-  const [payouts, setPayouts] = useState<Payout[]>([]);
-  const [destinations, setDestinations] = useState<Destination[]>([]);
+export function payoutStatusClass(status: string): string {
+  if (status === "succeeded" || status === "paid" || status === "completed") return "active";
+  if (status === "failed" || status === "returned") return "failed";
+  return "pending";
+}
+
+export function Payouts({ id }: { id: string }) {
+  const payoutQuery = useApiQuery<Payout[]>(`/v1/merchants/${id}/payouts`);
+  const destinationQuery = useApiQuery<Destination[]>(`/v1/merchants/${id}/settlement-destinations`);
+  const payouts = payoutQuery.data ?? [];
+  const destinations = destinationQuery.data ?? [];
   const [amount, setAmount] = useState("");
   const [destination, setDestination] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
@@ -1700,15 +1709,17 @@ function Payouts({ id }: { id: string }) {
   const [oobBusyId, setOobBusyId] = useState<string | null>(null);
   const withdrawKeyRef = useRef<{ sig: string; key: string } | null>(null);
 
-  const load = async () => {
-    setPayouts(await api<Payout[]>(`/v1/merchants/${id}/payouts`));
-    const d = await api<Destination[]>(`/v1/merchants/${id}/settlement-destinations`);
-    setDestinations(d);
+  const reload = () => {
+    payoutQuery.reload();
+    destinationQuery.reload();
+  };
+  useEffect(() => {
+    const d = destinationQuery.data;
+    if (!d) return;
     setDestination((prev) => prev && d.some((x) => x.id === prev && isDestinationReady(x))
       ? prev
       : (d.find((x) => isDestinationReady(x))?.id ?? ""));
-  };
-  useEffect(() => { load().catch((e) => setError(e instanceof Error ? e.message : String(e))); }, [id]);
+  }, [destinationQuery.data]);
 
   async function confirmDestinationOob(destId: string) {
     const code = (oobCodes[destId] ?? "").trim();
@@ -1725,7 +1736,7 @@ function Payouts({ id }: { id: string }) {
       });
       setOobCodes((prev) => ({ ...prev, [destId]: "" }));
       setMsg("Settlement destination confirmed via Email/SMS code.");
-      await load();
+      reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1753,7 +1764,7 @@ function Payouts({ id }: { id: string }) {
     if (busy) return;
     setError(null);
     setMsg(null);
-    if (!destination) {
+    if (!destinations.some((d) => d.id === destination && isDestinationReady(d))) {
       setError("Select a verified settlement destination before withdrawing.");
       return;
     }
@@ -1772,7 +1783,7 @@ function Payouts({ id }: { id: string }) {
       withdrawKeyRef.current = null;
       setMsg("Withdrawal requested");
       setAmount("");
-      await load();
+      reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1841,8 +1852,10 @@ function Payouts({ id }: { id: string }) {
       )}
       <section className="panel" style={{ marginBottom: "1rem" }}>
         <h3>Request Withdrawal</h3>
+        {destinationQuery.loading && <p className="muted" role="status">Loading settlement destinations…</p>}
+        {destinationQuery.error && <p className="notice error" role="alert">Settlement destinations unavailable. {destinationQuery.error}</p>}
         <div className="grid-2">
-          <label>Destination<select value={destination} onChange={(e) => setDestination(e.target.value)}>
+          <label>Destination<select disabled={destinationQuery.loading || !!destinationQuery.error} value={destination} onChange={(e) => setDestination(e.target.value)}>
             <option value="">-- Select verified destination --</option>
             {destinations.map((d) => {
               const ready = isDestinationReady(d);
@@ -1863,13 +1876,19 @@ function Payouts({ id }: { id: string }) {
           </select></label>
           <label>Amount ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="50.00" /></label>
         </div>
-        <button disabled={busy} onClick={() => void withdraw()}>
+        <button disabled={busy || !destinations.some((d) => d.id === destination && isDestinationReady(d))} onClick={() => void withdraw()}>
           <IconSend size={15} />
           {busy ? "Submitting…" : "Withdraw Funds"}
         </button>
         {error && <p className="notice error" role="alert">{error}</p>}
         {msg && <p className="notice ok">{msg}</p>}
       </section>
+      <div className="flex-between">
+        <h3>Payout history</h3>
+        <button type="button" className="small secondary" disabled={busy || payoutQuery.loading || destinationQuery.loading} onClick={reload}>Refresh payouts</button>
+      </div>
+      {payoutQuery.loading && <p className="muted" role="status">Loading payout history…</p>}
+      {payoutQuery.error && <p className="notice error" role="alert">Payout history unavailable. {payoutQuery.error}</p>}
       <div className="table-wrap">
         <table className="grid">
           <thead><tr><th>Reference</th><th>Item</th><th className="num">Amount</th><th>Status</th><th>Reason</th></tr></thead>
@@ -1879,11 +1898,11 @@ function Payouts({ id }: { id: string }) {
                 <td className="mono small">{p.reference}</td>
                 <td>{p.clientReference}</td>
                 <td className="num mono" style={{ fontWeight: 600 }}>{formatMoney(p.amount)}</td>
-                <td><span className={`tag ${p.status === "paid" || p.status === "completed" ? "active" : p.status === "failed" ? "failed" : "pending"}`}>{p.status}</span></td>
+                <td><span className={`tag ${payoutStatusClass(p.status)}`}>{p.status}</span></td>
                 <td className="small muted">{p.failureReason ?? "—"}</td>
               </tr>
             ))}
-            {payouts.length === 0 && (
+            {payoutQuery.data !== null && payouts.length === 0 && (
               <tr><td colSpan={5} className="muted" style={{ textAlign: "center", padding: "1.5rem" }}>No payouts recorded yet.</td></tr>
             )}
           </tbody>

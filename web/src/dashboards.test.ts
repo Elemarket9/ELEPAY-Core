@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkoutMethodLabel, resolveInitialMethod } from "./Checkout";
 import { validateWebhookInput } from "./Developer";
-import { validateRefundInput } from "./Merchant";
+import { payoutStatusClass, validateRefundInput } from "./Merchant";
 import { upsertKnownCashier } from "./pos/PosTerminalBar";
 import { filterOperationsByRange } from "./Wallet";
 
@@ -44,8 +44,43 @@ describe("Wallet statement range filtering", () => {
     expect(filterOperationsByRange(ops, "90d", now).map((o) => o.id)).toEqual(["recent", "forty_days"]);
   });
 
-  it("filters ytd dynamically using now.getFullYear()", () => {
+  it("filters ytd using the business calendar year", () => {
     expect(filterOperationsByRange(ops, "ytd", now).map((o) => o.id)).toEqual(["recent", "forty_days", "jan_two"]);
+  });
+});
+
+describe("merchant payout status", () => {
+  it("marks backend succeeded payouts as completed", () => {
+    expect(payoutStatusClass("succeeded")).toBe("active");
+    expect(payoutStatusClass("submitted")).toBe("pending");
+    expect(payoutStatusClass("reserved")).toBe("pending");
+    expect(payoutStatusClass("failed")).toBe("failed");
+  });
+
+  it("marks returned payouts as final unsuccessful payouts", () => {
+    expect(payoutStatusClass("returned")).toBe("failed");
+  });
+});
+
+describe("wallet statement business-date boundaries", () => {
+  it("uses the configured business timezone for the start of the year", () => {
+    const now = new Date("2027-01-01T00:15:00+09:00");
+    const ops = [
+      { id: "before", createdAt: "2026-12-31T23:59:59+09:00" },
+      { id: "after", createdAt: "2027-01-01T00:00:00+09:00" },
+    ];
+    expect(filterOperationsByRange(ops, "ytd", now, "Asia/Tokyo").map(o => o.id)).toEqual(["after"]);
+  });
+
+  it("excludes entries after the statement as-of time for bounded ranges", () => {
+    const now = new Date("2027-04-15T12:00:00Z");
+    const ops = [
+      { id: "now", createdAt: "2027-04-15T12:00:00Z" },
+      { id: "future", createdAt: "2027-04-15T12:00:01Z" },
+    ];
+    for (const range of ["30d", "90d", "ytd"]) {
+      expect(filterOperationsByRange(ops, range, now).map(o => o.id)).toEqual(["now"]);
+    }
   });
 });
 

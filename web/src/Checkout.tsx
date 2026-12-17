@@ -21,7 +21,7 @@ import {
 interface Line { merchant: string; kind: string; description: string | null; amount: number }
 interface MethodTotal { method: string; fee: number; total: number }
 interface PublicCheckout {
-  reference: string; collector: string; description: string | null; status: string; lines: Line[];
+  reference: string; collector: string; description: string | null; status: string; currency: string; lines: Line[];
   subtotal: number; methods: MethodTotal[]; momoNetworks?: string[]; expiresAt: string; paidAt: string | null;
 }
 interface PaymentStatus {
@@ -71,26 +71,32 @@ export function safeRedirectUrl(url: string | null | undefined): string | null {
   return null;
 }
 
+export function isSplitReceiptAvailable(checkout: PublicCheckout): checkout is PublicCheckout & { paidAt: string } {
+  return checkout.status === "paid" && typeof checkout.paidAt === "string" && Number.isFinite(Date.parse(checkout.paidAt));
+}
+
 export function formatSplitReceipt(checkout: PublicCheckout, fee: number, total: number): string {
+  if (!isSplitReceiptAvailable(checkout)) {
+    throw new Error("Receipt is not yet available. Refresh checkout details.");
+  }
   const linesText = checkout.lines.map((l) =>
-    `  • ${l.merchant}: ${l.kind} (${l.description ?? "Item"}) - ${formatMoney(l.amount)}`
+    `  • ${l.merchant}: ${l.kind} (${l.description ?? "Item"}) - ${formatMoney(l.amount, checkout.currency)}`
   ).join("\n");
 
   return `ELEPAY SPLIT-ORDER RECEIPT
 ===================================================
 Receipt Reference: ${checkout.reference}
 Collector: ${checkout.collector}
-Date: ${checkout.paidAt ? new Date(checkout.paidAt).toLocaleString() : new Date().toLocaleString()}
+Date: ${new Date(checkout.paidAt).toLocaleString()}
 Status: ${checkout.status.toUpperCase()}
 
 ITEMIZED ALLOCATIONS:
 ${linesText}
 
-Subtotal: ${formatMoney(checkout.subtotal)}
-Processing Fee: ${formatMoney(fee)}
-Total Paid: ${formatMoney(total)}
+Subtotal: ${formatMoney(checkout.subtotal, checkout.currency)}
+Processing Fee: ${formatMoney(fee, checkout.currency)}
+Total Paid: ${formatMoney(total, checkout.currency)}
 
-Authorized by Bank of Ghana National Payment Systems
 ===================================================
 Thank you for your payment!
 `;
@@ -228,7 +234,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
   }
 
   function downloadSplitReceipt() {
-    if (!checkout) return;
+    if (!checkout || status?.status !== "paid" || !isSplitReceiptAvailable(checkout)) return;
     const content = formatSplitReceipt(checkout, displayFee, displayTotal);
     const blob = new Blob([content], { type: "text/plain;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -296,7 +302,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
               <div style={{ textAlign: "right" }}>
                 <div className="small muted">Total due</div>
                 <div className="big mono" style={{ fontSize: "1.4rem", color: "var(--green-deep)" }}>
-                  {formatMoney(displayTotal)}
+                  {formatMoney(displayTotal, checkout.currency)}
                 </div>
               </div>
             </div>
@@ -313,16 +319,16 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                         <strong style={{ fontSize: "0.875rem" }}>{l.merchant}</strong>
                         <div className="muted small">{l.kind === "delivery" ? "Delivery / Freight" : (l.description || "Order item")}</div>
                       </td>
-                      <td className="num mono">{formatMoney(l.amount)}</td>
+                      <td className="num mono">{formatMoney(l.amount, checkout.currency)}</td>
                     </tr>
                   ))}
                   <tr>
                     <td className="small muted">Processing fee ({checkoutMethodLabel(displayMethod)})</td>
-                    <td className="num small mono muted">{formatMoney(displayFee)}</td>
+                    <td className="num small mono muted">{formatMoney(displayFee, checkout.currency)}</td>
                   </tr>
                   <tr className="total">
                     <td>Total</td>
-                    <td className="num mono">{formatMoney(displayTotal)}</td>
+                    <td className="num mono">{formatMoney(displayTotal, checkout.currency)}</td>
                   </tr>
                 </tbody>
               </table>
@@ -337,10 +343,16 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                 <p className="small" style={{ marginBottom: "1rem" }}>
                   Receipt <span className="mono">{checkout.reference}</span>
                 </p>
-                <button className="small" onClick={() => downloadSplitReceipt()}>
-                  <IconDownload size={15} />
-                  Download Itemized Receipt
-                </button>
+                {isSplitReceiptAvailable(checkout) ? (
+                  <button className="small" onClick={downloadSplitReceipt}>
+                    <IconDownload size={15} />
+                    Download Itemized Receipt
+                  </button>
+                ) : (
+                  <button className="small secondary" onClick={() => void refresh()}>
+                    Refresh receipt details
+                  </button>
+                )}
               </div>
             ) : status?.status === "processing" ? (
               <div className="checkout-status-card processing">
@@ -434,11 +446,11 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                               <div>
                                 <div className="method-card-title">{checkoutMethodLabel(m.method)}</div>
                                 <div className="method-card-fee">
-                                  {m.fee > 0 ? `Fee ${formatMoney(m.fee)}` : "No processing fee"}
+                                  {m.fee > 0 ? `Fee ${formatMoney(m.fee, checkout.currency)}` : "No processing fee"}
                                 </div>
                               </div>
                             </div>
-                            <span className="method-card-total">{formatMoney(m.total)}</span>
+                            <span className="method-card-total">{formatMoney(m.total, checkout.currency)}</span>
                           </label>
                         );
                       })}
@@ -489,7 +501,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
 
                     <button disabled={busy} type="submit" className="large full-width">
                       <IconLock size={16} />
-                      {busy ? "Processing…" : `Approve ${formatMoney(selected?.total ?? 0)}`}
+                      {busy ? "Processing…" : `Approve ${formatMoney(selected?.total ?? 0, checkout.currency)}`}
                     </button>
                   </form>
                 )}
