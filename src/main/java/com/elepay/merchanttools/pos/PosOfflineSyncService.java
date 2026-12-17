@@ -165,7 +165,8 @@ public class PosOfflineSyncService {
                     existing.syncStatus(),
                     existing.serverOrderId(),
                     existing.resolutionApplied(),
-                    "Already processed under idempotency key " + existing.idempotencyKey()
+                    existing.conflictReason() != null ? existing.conflictReason()
+                            : "Already processed under idempotency key " + existing.idempotencyKey()
             );
         }
 
@@ -229,7 +230,7 @@ public class PosOfflineSyncService {
         }
 
         // 3. Create Server Order & enforce manager PIN discount controls
-        PosOrderService.PosOrder order = orderService.createOrder(
+        PosOrderService.PosOrder order = orderService.createOfflineOrder(
                 payload.merchantId(),
                 payload.branchId(),
                 payload.terminalId(),
@@ -238,9 +239,17 @@ public class PosOfflineSyncService {
                 payload.items(),
                 payload.discountPesewas(),
                 payload.taxPesewas(),
-                payload.tipPesewas(),
-                "OFFLINE_SYNC"
+                payload.tipPesewas()
         );
+
+        // The customer paid the offline price, so the sale keeps it; the merchant is told what differs.
+        List<String> priceDifferences = orderService.offlinePriceDifferences(payload.merchantId(), payload.items());
+        if (!priceDifferences.isEmpty()) {
+            String note = "Prices changed since this sale: " + String.join("; ", priceDifferences);
+            conflictReason = conflictReason == null ? note : conflictReason + ". " + note;
+            syncStatus = "CONFLICT_RESOLVED";
+            if ("NONE".equals(resolutionApplied)) resolutionApplied = "OFFLINE_PRICE_KEPT";
+        }
 
         boolean hasDiscount = payload.discountPesewas() > 0
                 || payload.items().stream().anyMatch(i -> i.discountPesewas() > 0);
@@ -315,6 +324,7 @@ public class PosOfflineSyncService {
             .param("serverOrderId", order.id())
             .update();
 
-        return new SyncResult(payload.offlineTxId(), payload.idempotencyKey(), syncStatus, order.id(), resolutionApplied, "Successfully synced");
+        return new SyncResult(payload.offlineTxId(), payload.idempotencyKey(), syncStatus, order.id(), resolutionApplied,
+                priceDifferences.isEmpty() ? "Successfully synced" : conflictReason);
     }
 }

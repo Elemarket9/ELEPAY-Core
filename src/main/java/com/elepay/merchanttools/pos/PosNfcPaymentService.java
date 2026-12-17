@@ -160,7 +160,7 @@ public class PosNfcPaymentService {
                     SELECT 1 FROM pos_checkout_link
                     WHERE order_id = :orderId
                       AND COALESCE(split_key, '') = ''
-                      AND status IN ('open', 'applied')
+                      AND status = 'open'
                 )
                 """)
                 .param("orderId", lockedOrder.id())

@@ -173,16 +173,19 @@ public class StockTransferService {
         }
 
         List<TransferItem> items = listTransferItems(transferId);
+        // One missing line is a short delivery; nothing at all is not a receipt, so the transfer stays dispatched.
+        if (receivedQuantities != null && items.stream().allMatch(item -> {
+            BigDecimal received = receivedQuantities.getOrDefault(item.variantId(), item.quantitySent());
+            return received != null && received.signum() == 0;
+        })) {
+            throw new IllegalArgumentException("At least one transfer item must have arrived");
+        }
         for (TransferItem item : items) {
             BigDecimal qtyReceived = receivedQuantities != null && receivedQuantities.containsKey(item.variantId())
                     ? receivedQuantities.get(item.variantId())
                     : item.quantitySent();
             if (qtyReceived == null || qtyReceived.compareTo(BigDecimal.ZERO) < 0) {
                 throw new IllegalArgumentException("Received quantity cannot be negative");
-            }
-            if (item.quantitySent() != null && item.quantitySent().compareTo(BigDecimal.ZERO) > 0
-                    && qtyReceived.compareTo(BigDecimal.ZERO) <= 0) {
-                throw new IllegalArgumentException("Received quantity must be positive for dispatched transfer items");
             }
             if (qtyReceived.compareTo(item.quantitySent()) > 0) {
                 throw new IllegalArgumentException("Received quantity (" + qtyReceived
@@ -197,6 +200,9 @@ public class StockTransferService {
                 .param("qtyReceived", qtyReceived)
                 .param("id", item.id())
                 .update();
+
+            // Nothing arrived for this line: the shortfall stays visible as sent minus received.
+            if (qtyReceived.signum() == 0) continue;
 
             stockService.adjustStock(
                     order.destinationWarehouseId(),
@@ -221,7 +227,7 @@ public class StockTransferService {
 
     @Transactional
     public TransferOrder cancelTransferOrder(UUID transferId) {
-        TransferOrder order = getTransferOrder(transferId).orElseThrow();
+        TransferOrder order = lockTransferOrder(transferId); // waits for a dispatch or receipt in progress
         if (!"REQUESTED".equals(order.status())) {
             throw new IllegalStateException("Only REQUESTED transfer orders can be cancelled");
         }

@@ -141,7 +141,7 @@
           },
           "reserveBps" : {
             "format" : "int32",
-            "maximum" : 5000,
+            "maximum" : 10000,
             "minimum" : 0,
             "type" : "integer"
           }
@@ -1527,7 +1527,6 @@
           },
           "expiresInMinutes" : {
             "format" : "int32",
-            "maximum" : 10080,
             "minimum" : 1,
             "type" : "integer"
           },
@@ -3223,7 +3222,7 @@
           },
           "reserveBps" : {
             "format" : "int32",
-            "maximum" : 5000,
+            "maximum" : 10000,
             "minimum" : 0,
             "type" : "integer"
           }
@@ -3271,7 +3270,7 @@
           },
           "reserveBps" : {
             "format" : "int32",
-            "maximum" : 5000,
+            "maximum" : 10000,
             "minimum" : 0,
             "type" : "integer"
           },

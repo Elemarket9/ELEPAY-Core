@@ -369,8 +369,8 @@ public class MandateService {
         if (posted != null) {
             db.sql("""
                     INSERT INTO mandate_charge (id, mandate_id, amount_pesewas, idempotency_key, status,
-                                                failure_reason, attempt_count, next_retry_at, created_at)
-                    VALUES (:id, :m, :amt, :k, 'succeeded', NULL, 1, NULL, :now)""")
+                                                failure_reason, attempt_count, next_retry_at, created_at, paid_at)
+                    VALUES (:id, :m, :amt, :k, 'succeeded', NULL, 1, NULL, :now, :now)""")
                     .param("id", chargeId).param("m", mandateId).param("amt", amount).param("k", key)
                     .param("now", now).update();
 
@@ -461,6 +461,16 @@ public class MandateService {
             return;
         }
 
+        // A later charge already collected this billing period: retrying the failed one would debit the customer twice.
+        if (!"ad_hoc".equalsIgnoreCase(mandate.frequency()) && chargedSince(mandate.id(), charge.createdAt())) {
+            db.sql("UPDATE dunning_schedule SET status = 'abandoned', last_attempt_at = :now, next_attempt_at = NULL WHERE id = :id")
+                    .param("now", now).param("id", schedule.id()).update();
+            db.sql("UPDATE mandate_charge SET next_retry_at = NULL WHERE id = :id").param("id", charge.id()).update();
+            audit.record("system", "dunning.abandoned", "mandate:" + mandate.id(),
+                    Map.of("scheduleId", schedule.id(), "reason", "already_charged"));
+            return;
+        }
+
         if (!customers.isActive(mandate.customerId())) {
             db.sql("UPDATE dunning_schedule SET status = 'abandoned', last_attempt_at = :now, next_attempt_at = NULL WHERE id = :id")
                     .param("now", now).param("id", schedule.id()).update();
@@ -494,9 +504,10 @@ public class MandateService {
             int attempts = schedule.scheduleStep() + 1;
             db.sql("""
                     UPDATE mandate_charge
-                    SET status = 'succeeded', failure_reason = NULL, attempt_count = :att, next_retry_at = NULL
+                    SET status = 'succeeded', failure_reason = NULL, attempt_count = :att, next_retry_at = NULL,
+                        paid_at = :now
                     WHERE id = :id""")
-                    .param("att", attempts).param("id", charge.id()).update();
+                    .param("att", attempts).param("now", now).param("id", charge.id()).update();
             db.sql("""
                     UPDATE dunning_schedule
                     SET status = 'retried', schedule_step = :att, last_attempt_at = :now, next_attempt_at = NULL
@@ -542,6 +553,11 @@ public class MandateService {
                     Map.of("chargeId", charge.id().toString(), "step", nextStep, "nextRetryAt", nextRetry.toString()),
                     Set.of(mandate.merchantId()));
         }
+    }
+
+    private boolean chargedSince(UUID mandateId, OffsetDateTime since) {
+        return db.sql("SELECT coalesce(last_charged_at > :since, false) FROM mandate WHERE id = :id")
+                .param("since", since).param("id", mandateId).query(Boolean.class).single();
     }
 
     private static Mandate mapMandate(java.sql.ResultSet rs, int i) throws java.sql.SQLException {

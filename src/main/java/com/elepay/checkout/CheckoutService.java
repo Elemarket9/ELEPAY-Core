@@ -320,6 +320,10 @@ class CheckoutService {
 
     // ---- marketplace fee schedule -----------------------------------------------------------
 
+    int defaultDeliveryConfirmDays() {
+        return creation.defaultDeliveryConfirmDays();
+    }
+
     FeeSchedule feeSchedule(UUID marketplace) {
         return creation.feeSchedule(marketplace);
     }

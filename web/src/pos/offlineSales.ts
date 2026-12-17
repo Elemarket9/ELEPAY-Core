@@ -84,8 +84,10 @@ export async function sendOfflineSales(
   store: SaleStore, merchantId: string,
   send: (payload: OfflineSale["payload"]) => Promise<{ status: string; message: string }>,
   includeRefused = false,
-): Promise<{ sent: number; waiting: OfflineSale[] }> {
+): Promise<{ sent: number; waiting: OfflineSale[]; notes: string[] }> {
   let sent = 0;
+  // Recorded, but the server has something to tell the merchant, such as a price that changed since the sale.
+  const notes: string[] = [];
   const sales = (await store.list(merchantId)).filter((s) => includeRefused || !s.problem);
   for (const sale of sales.sort((a, b) => a.savedAt - b.savedAt)) {
     try {
@@ -96,6 +98,7 @@ export async function sendOfflineSales(
       } else if (answer?.status === "SYNCED" || answer?.status === "CONFLICT_RESOLVED") {
         await store.remove(sale.id);
         sent++;
+        if (answer.status === "CONFLICT_RESOLVED" && answer.message?.trim()) notes.push(answer.message.trim());
       } else {
         // No final acknowledgement: retain this sale and its original key for the next retry.
         break;
@@ -106,7 +109,7 @@ export async function sendOfflineSales(
       await store.put({ ...sale, problem: e.message.trim() || "The server refused this sale without a reason." });
     }
   }
-  return { sent, waiting: await store.list(merchantId) };
+  return { sent, waiting: await store.list(merchantId), notes };
 }
 
 function open(): Promise<IDBDatabase> {

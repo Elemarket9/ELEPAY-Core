@@ -195,6 +195,10 @@ class CheckoutCreationService {
         return store.load(c.id(), false);
     }
 
+    int defaultDeliveryConfirmDays() {
+        return config.defaultDeliveryConfirmDays();
+    }
+
     FeeSchedule feeSchedule(UUID marketplace) {
         var sched = db.sql("""
                 SELECT delivery_confirm_days, COALESCE(reserve_bps, 0), COALESCE(version, 1)
@@ -222,8 +226,9 @@ class CheckoutCreationService {
         if (deliveryConfirmDays < 1 || deliveryConfirmDays > 60) {
             throw ApiException.badRequest("invalid_delivery_days", "Delivery confirmation window must be 1 to 60 days");
         }
-        if (reserveBps < 0 || reserveBps > 5000) {
-            throw ApiException.badRequest("invalid_reserve_bps", "Reserve must be 0 to 50%");
+        int maxReserveBps = config.maxReserveBps(); // console setting
+        if (reserveBps < 0 || reserveBps > maxReserveBps) {
+            throw ApiException.badRequest("invalid_reserve_bps", "Reserve must be 0 to " + (maxReserveBps / 100) + "%");
         }
         Set<String> seen = new HashSet<>();
         List<FeeRule> clean = new ArrayList<>();
@@ -231,8 +236,9 @@ class CheckoutCreationService {
             String category = r.category() == null || r.category().equals("*") ? "*" : CheckoutService.normalizeCategory(r.category());
             if (!seen.add(category)) throw ApiException.badRequest("duplicate_category", "Category listed twice: " + category);
             if (r.commissionBps() < 0 || r.commissionBps() > 5000 || r.commissionMin() < 0 || r.processingFee() < 0
-                    || r.reserveBps() < 0 || r.reserveBps() > 5000) {
-                throw ApiException.badRequest("invalid_rule", "Commission and reserve must be 0 to 50% and fees non-negative");
+                    || r.reserveBps() < 0 || r.reserveBps() > maxReserveBps) {
+                throw ApiException.badRequest("invalid_rule", "Commission must be 0 to 50%, reserve 0 to "
+                        + (maxReserveBps / 100) + "%, and fees non-negative");
             }
             clean.add(new FeeRule(category, r.commissionBps(), r.commissionMin(), r.processingFee(), r.reserveBps()));
         }
