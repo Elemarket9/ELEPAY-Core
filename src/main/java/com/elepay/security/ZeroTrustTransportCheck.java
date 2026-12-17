@@ -194,7 +194,8 @@ public class ZeroTrustTransportCheck {
                     + "on disk (" + path + ")");
         }
         String window = env.getProperty(n + "hs256-accept-until", "").trim();
-        if (!window.isEmpty() && !window.equalsIgnoreCase("off")) {
+        // The same words NativeTokenKeyRing.parseWindow reads as a closed window.
+        if (!window.isEmpty() && !java.util.Set.of("off", "none", "false").contains(window.toLowerCase(java.util.Locale.ROOT))) {
             try {
                 Instant until = Instant.parse(window);
                 if (until.isAfter(now.plus(MAX_HS256_WINDOW))) {

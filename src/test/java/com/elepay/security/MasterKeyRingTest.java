@@ -195,6 +195,24 @@ class MasterKeyRingTest {
     }
 
     @Test
+    void mountedSecretsReachedThroughSymlinksAreAccepted(@TempDir Path dir) throws Exception {
+        // Kubernetes and Docker secret volumes expose each key as a symlink into a hidden data directory.
+        Path data = Files.createDirectory(dir.resolve("..data"));
+        Path keyFile = Files.writeString(data.resolve("master-key"), b64(randomKey()));
+        Files.setPosixFilePermissions(keyFile, PosixFilePermissions.fromString("r--------"));
+        Path link = Files.createSymbolicLink(dir.resolve("master-key"), keyFile);
+        assertThat(new MasterKeyRing(MasterKeyRing.Config.of("", "mk-1", link.toString(), "", ""), true).keyIds())
+                .containsExactly("mk-1");
+
+        // The target's own permissions still count.
+        Path open = Files.writeString(data.resolve("open-key"), b64(randomKey()));
+        Files.setPosixFilePermissions(open, PosixFilePermissions.fromString("rw-r--r--"));
+        Path openLink = Files.createSymbolicLink(dir.resolve("open-key"), open);
+        assertThatThrownBy(() -> new MasterKeyRing(MasterKeyRing.Config.of("", "mk-1", openLink.toString(), "", ""), true))
+                .hasMessageContaining("other users");
+    }
+
+    @Test
     void checkValuesIdentifyKeyMaterialWithoutRevealingIt() {
         byte[] k = randomKey();
         MasterKeyRing a = MasterKeyRing.of("mk-1", k);
