@@ -36,9 +36,10 @@ class Checkouts {
     private final com.elepay.common.FinancialTxRetry txRetry;
     private final DualControl dualControl;
     private final String publicBaseUrl;
+    private final StoreCheckoutReturns returns;
 
     Checkouts(CheckoutService checkouts, MerchantAccess access, Idempotency idempotency, RailTransactions rails,
-              JdbcClient db, PlatformTransactionManager tm, DualControl dualControl,
+              JdbcClient db, PlatformTransactionManager tm, DualControl dualControl, StoreCheckoutReturns returns,
               @Value("${elepay.public-base-url}") String publicBaseUrl) {
         this.checkouts = checkouts;
         this.access = access;
@@ -48,6 +49,7 @@ class Checkouts {
         this.tx = new TransactionTemplate(tm);
         this.txRetry = new com.elepay.common.FinancialTxRetry(tm);
         this.dualControl = dualControl;
+        this.returns = returns;
         this.publicBaseUrl = publicBaseUrl;
     }
 
@@ -136,6 +138,7 @@ class Checkouts {
                 db.sql("UPDATE checkout SET payer_phone = :p WHERE reference = :r")
                         .param("p", References.msisdn(request.payerPhone())).param("r", c.reference()).update();
             }
+            returns.bind(merchantId, c.id(), request.orderReference());
             return new CheckoutCreated(c.reference(), request.orderReference(), c.status(), c.subtotal(),
                     publicBaseUrl + "/pay/" + c.reference(), c.expiresAt());
         });
@@ -144,7 +147,9 @@ class Checkouts {
     /** Platform order lookup by the platform's own order reference. */
     @GetMapping("/orders/{orderReference}")
     @Transactional(readOnly = true)
-    public CheckoutSummary byOrder(@PathVariable UUID merchantId, @PathVariable String orderReference) {
+    public CheckoutSummary byOrder(@PathVariable UUID merchantId, @PathVariable String orderReference,
+                                   jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         var a = access.require(merchantId, VIEW);
         UUID id = db.sql("SELECT id FROM checkout WHERE collector_id = :m AND order_reference = :o")
                 .param("m", merchantId).param("o", orderReference).query(UUID.class).optional()

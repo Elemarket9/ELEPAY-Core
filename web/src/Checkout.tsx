@@ -22,7 +22,7 @@ interface Line { merchant: string; kind: string; description: string | null; amo
 interface MethodTotal { method: string; fee: number; total: number }
 interface PublicCheckout {
   reference: string; collector: string; description: string | null; status: string; currency: string; lines: Line[];
-  subtotal: number; methods: MethodTotal[]; momoNetworks?: string[]; cardPhoneRequired?: boolean; expiresAt: string; paidAt: string | null;
+  subtotal: number; methods: MethodTotal[]; momoNetworks?: string[]; cardPhoneRequired?: boolean; storeReturnUrl?: string | null; expiresAt: string; paidAt: string | null;
 }
 interface PaymentStatus {
   reference: string; status: string; method: string | null; fee: number; total: number;
@@ -36,6 +36,16 @@ export function resolveInitialMethod(methods: Pick<MethodTotal, "method">[], cur
     return currentMethod;
   }
   return methods[0]?.method ?? "momo";
+}
+
+// Merchant return comes only from the API. This is separate from the rail's authorization URL.
+export function storeOrderReturnUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.port && !url.search && !url.hash
+      ? url.href : null;
+  } catch { return null; }
 }
 
 export function checkoutTotalLabel(status: string | undefined): string {
@@ -134,6 +144,8 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
   const [railQrImage, setRailQrImage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [interrupted, setInterrupted] = useState(false);
+  const refreshGeneration = useRef(0);
   const keyName = `elepay.pay.${reference}`;
 
   const clearIdempotencyKey = useCallback(() => {
@@ -141,12 +153,14 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
   }, [keyName]);
 
   const refresh = useCallback(async (preserveError = false) => {
+    const generation = ++refreshGeneration.current;
     try {
       const [c, s, signedIn] = await Promise.all([
         api<PublicCheckout>(`/v1/public/checkouts/${reference}`, { anonymous: true }),
         api<PaymentStatus>(`/v1/public/checkouts/${reference}/status`, { anonymous: true }),
         tapped ? getToken().then((t) => t !== null && t !== undefined && t !== "").catch(() => false) : false,
       ]);
+      if (generation !== refreshGeneration.current) return;
       setCheckout(c);
       const networks = c.momoNetworks ?? [];
       setNetwork(prev => networks.includes(prev) ? prev : "");
@@ -156,20 +170,42 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
       if (s.status === "paid" || s.railStatus === "failed") {
         clearIdempotencyKey();
       }
-      if (!preserveError) setError(null);
+      if (!preserveError) {
+        setError(null);
+        setInterrupted(false);
+      }
     } catch (e) {
+      if (generation !== refreshGeneration.current) return;
       if (!preserveError) {
         setError(e instanceof ApiError ? e.message : "No connection. Your payment reference is " + reference + ".");
       }
     }
   }, [reference, clearIdempotencyKey, tapped]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    const resume = () => { if (document.visibilityState === "visible") void refresh(); };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("online", resume);
+    return () => {
+      ++refreshGeneration.current;
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("online", resume);
+    };
+  }, [refresh]);
 
   useEffect(() => {
     if (status?.status !== "processing") return;
-    const timer = setInterval(() => void refresh(), config.checkoutPollIntervalMs);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      timer = setTimeout(async () => {
+        if (document.visibilityState === "visible") await refresh();
+        if (!stopped) schedule();
+      }, config.checkoutPollIntervalMs);
+    };
+    schedule();
+    return () => { stopped = true; clearTimeout(timer); };
   }, [status?.status, refresh]);
 
   // Browser URL QR for opening checkout on another device
@@ -200,9 +236,37 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
   const displayFee = isSettledOrProcessing ? status.fee : (selected?.fee ?? 0);
   const displayTotal = isSettledOrProcessing ? status.total : (selected?.total ?? checkout?.subtotal ?? 0);
 
+  const storeReturn = storeOrderReturnUrl(checkout?.storeReturnUrl);
+  const paid = status?.status === "paid";
+  useEffect(() => {
+    if (!paid || !storeReturn || tapped) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const canReturn = () => navigator.onLine && document.visibilityState === "visible";
+    const scheduleReturn = () => {
+      clearTimeout(timer);
+      if (canReturn()) {
+        timer = setTimeout(() => {
+          if (canReturn()) window.location.replace(storeReturn);
+        }, 6000);
+      }
+    };
+    scheduleReturn();
+    document.addEventListener("visibilitychange", scheduleReturn);
+    window.addEventListener("online", scheduleReturn);
+    window.addEventListener("offline", scheduleReturn);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", scheduleReturn);
+      window.removeEventListener("online", scheduleReturn);
+      window.removeEventListener("offline", scheduleReturn);
+    };
+  }, [paid, storeReturn, tapped]);
+
   async function pay() {
+    let submitted = false;
     setBusy(true);
     setError(null);
+    setInterrupted(false);
     try {
       if (method === "momo" && !network) throw new Error("No mobile money network is available.");
       let key: string;
@@ -220,11 +284,13 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
           }
           throw new ApiError(401, "sign_in_required", "Please sign in at /app before paying with your ELEPAY Wallet.");
         }
+        submitted = true;
         await api(`/v1/checkouts/${reference}/pay/wallet`, { method: "POST", idempotencyKey: key });
       } else {
         const msisdn = normalizeGhanaPhone(phone);
         if (method === "momo" && !msisdn) throw new ApiError(400, "invalid_phone", "Enter your mobile money number, e.g. 024 123 4567");
         if (tapped && method === "momo") savePayer(remember ? { phone, network } : null);
+        submitted = true;
         const result = await api<PaymentStatus>(`/v1/public/checkouts/${reference}/pay`, {
           method: "POST", anonymous: true, idempotencyKey: key,
           body: method === "momo" ? { method, phone: msisdn, network }
@@ -239,7 +305,12 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
       if (e instanceof ApiError && e.status === 409 && e.code === "idempotency_conflict") {
         clearIdempotencyKey();
       }
-      setError(e instanceof Error ? e.message : String(e));
+      if (submitted && (!(e instanceof ApiError) || e.status === 408 || e.status >= 500)) {
+        setInterrupted(true);
+        setError("We couldn’t confirm the payment yet. Check its status before trying again.");
+      } else {
+        setError(e instanceof Error ? e.message : String(e));
+      }
       if (!(e instanceof ApiError && e.code === "invalid_phone")) {
         await refresh(true);
       }
@@ -349,6 +420,14 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
               </table>
             </div>
 
+            {storeReturn && (paid || status?.status === "processing" || status?.railStatus === "failed"
+                || (status && status.status !== "open") || interrupted) && (
+              <div className="notice info" role="status">
+                {paid && !tapped && <span>You’ll return to your order when you’re online. </span>}
+                {!paid && (status?.status === "processing" || interrupted) && <span>You can check for updates on your order. </span>}
+                <a href={storeReturn} referrerPolicy="no-referrer">Back to your order <IconExternalLink size={14} /></a>
+              </div>
+            )}
             {status?.status === "paid" ? (
               <div className="checkout-status-card paid">
                 <div className="checkout-status-icon" style={{ color: "var(--ok)" }}>
@@ -369,14 +448,14 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                   </button>
                 )}
               </div>
-            ) : status?.status === "processing" ? (
+            ) : status?.status === "processing" || interrupted ? (
               <div className="checkout-status-card processing">
                 <div className="checkout-status-icon">
                   <span className="spinner" />
                 </div>
                 <h2 style={{ margin: "0 0 0.3rem", fontSize: "1.1rem", color: "inherit" }}>Waiting for confirmation…</h2>
-                {status.message && <p className="small" style={{ marginBottom: "0.65rem" }}>{status.message}</p>}
-                {displayMethod === "momo" && (
+                {status?.message && <p className="small" style={{ marginBottom: "0.65rem" }}>{status.message}</p>}
+                {displayMethod === "momo" && status?.status === "processing" && (
                   <div className="notice warn" style={{ textAlign: "left", margin: "0.75rem 0" }}>
                     <strong>Approve on your phone:</strong>
                     <span className="small">
@@ -403,7 +482,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                 )}
                 <div style={{ margin: "0.75rem 0" }}>
                   <button type="button" className="secondary small" onClick={() => void refresh()}>
-                    I&apos;ve Approved — Check Status Now
+                    Check payment status
                   </button>
                 </div>
                 <p className="small muted" style={{ margin: 0 }}>

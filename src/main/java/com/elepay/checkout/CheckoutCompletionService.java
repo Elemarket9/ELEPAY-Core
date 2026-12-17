@@ -40,6 +40,12 @@ class CheckoutCompletionService {
     private ApplicationEventPublisher events;
     private com.elepay.wallet.TransferLimits transferLimits;
     private com.elepay.risk.PaymentGate riskEngine;
+    private CheckoutReceiptSms receiptSms;
+
+    @Autowired
+    void setReceiptSms(CheckoutReceiptSms receiptSms) {
+        this.receiptSms = receiptSms;
+    }
 
     @Autowired(required = false)
     void setEvents(ApplicationEventPublisher events) {
@@ -111,7 +117,9 @@ class CheckoutCompletionService {
         UUID attempt = UUID.randomUUID();
         db.sql("INSERT INTO payment_attempt (id, checkout_id, method, status) VALUES (:id, :c, 'wallet', 'succeeded')")
                 .param("id", attempt).param("c", c.id()).update();
-        complete(c, "wallet", CustomerDirectory.available(customer), customer, fee, total);
+        String receiptPhone = receiptSms != null && receiptSms.enabled()
+                ? customers.phoneOf(customer).orElse(null) : null;
+        complete(c, "wallet", CustomerDirectory.available(customer), customer, fee, total, receiptPhone);
         UUID journal = db.sql("SELECT journal_tx FROM checkout WHERE id = :c").param("c", c.id()).query(UUID.class).single();
         customers.recordOperation(References.next("WLT"), customer, "payment", total, "completed",
                 c.collectorName() + " " + c.reference(), journal, c.id());
@@ -224,7 +232,8 @@ class CheckoutCompletionService {
      * fee to deferred revenue. Nothing is earned until the line settles. The customer fee is ELEPAY's charge
      * to the payer, not merchant funds, and is recognised now.
      */
-    private void complete(Checkout c, String method, String source, UUID customer, long customerFee, long total) {
+    private void complete(Checkout c, String method, String source, UUID customer, long customerFee, long total,
+                          String receiptPhone) {
         List<Leg> legs = new ArrayList<>();
         legs.add(Leg.debit(source, total));
         long deferred = 0;
@@ -268,10 +277,13 @@ class CheckoutCompletionService {
                        total_paid = :total, journal_tx = :tx, paid_at = now() WHERE id = :id""")
                 .param("m", method).param("cust", customer).param("fee", customerFee).param("total", total)
                 .param("tx", posted.transactionId()).param("id", c.id()).update();
-        outbox.publish("checkout", c.reference(), "checkout.paid", Map.of(
+        UUID paidEventId = outbox.publish("checkout", c.reference(), "checkout.paid", Map.of(
                 "reference", c.reference(), "method", method, "total", total,
                 "allocations", c.allocations().stream().map(a -> Map.of("line", a.line(),
                         "merchantId", a.merchantId().toString(), "amount", a.amount())).toList()), CheckoutStore.recipients(c));
+        if (receiptSms != null && receiptPhone != null) {
+            receiptSms.queue(paidEventId, c.id(), receiptPhone, total);
+        }
         audit.record("system", "checkout.paid", "checkout:" + c.reference(), Map.of("method", method, "total", total));
         if (events != null) {
             String channel = db.sql("SELECT channel FROM checkout WHERE id = :id")
@@ -307,7 +319,20 @@ class CheckoutCompletionService {
             return;
         }
         String method = c.paymentMethod() != null ? c.paymentMethod() : attemptMethod;
-        complete(c, method, clearing, null, c.customerFee(), event.amount());
+        String receiptPhone = null;
+        if (receiptSms != null && receiptSms.enabled() && !event.rail().equals("sandbox")) {
+            // Use only the successful attempt's phone. Card forms can carry an arbitrary number unless
+            // the merchant bound the checkout to it. GhQR supplies no verified payer number.
+            String submittedPhone = rails.find(event.railTxId()).map(RailTransactions.RailTx::msisdn).orElse(null);
+            if ("momo".equals(attemptMethod)) {
+                receiptPhone = submittedPhone;
+            } else if ("card".equals(attemptMethod) && submittedPhone != null) {
+                String boundPhone = db.sql("SELECT payer_phone FROM checkout WHERE id = :id")
+                        .param("id", c.id()).query(String.class).optional().orElse(null);
+                if (submittedPhone.equals(boundPhone)) receiptPhone = boundPhone;
+            }
+        }
+        complete(c, method, clearing, null, c.customerFee(), event.amount(), receiptPhone);
     }
 
     @EventListener

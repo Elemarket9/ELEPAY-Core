@@ -32,6 +32,21 @@ agree, so one wrong or tampered address cannot redirect money or customer data.
 
 These stay in the deployment's settings, not the ops console, so a console account cannot redirect payments.
 
+### Checkout payment receipt SMS
+
+Set `ELEPAY_CHECKOUT_RECEIPT_SMS_ENABLED=true` only after configuring the production authenticated
+HTTPS SMS webhook (`ELEPAY_SMS_PROVIDER=webhook`, `ELEPAY_SMS_API_URL`, `ELEPAY_SMS_API_KEY`, and an
+approved `ELEPAY_SMS_SENDER_ID`). The relay must treat the `Idempotency-Key` header as a durable
+deduplication key for at least 24 hours, including requests whose response was lost. A 2xx means
+the relay accepted the message, not that the customer handset has received it. ELEPAY retries
+relay failures for up to 24 hours and erases the queued recipient and message after acceptance or expiry.
+
+A receipt is queued only with a committed, successful checkout. It uses the successful MoMo attempt's
+number, the wallet customer's registered number, or a card checkout's merchant-bound phone if the
+successful attempt supplied the same number. No receipt is sent if a trusted number is unavailable.
+Pending, declined, unmatched and synthetic sandbox payments do not send a success SMS. This setting
+defaults to off and does not enable any live payment rail.
+
 ## Business settings (ops console, not the environment)
 
 Tax bands, KYC limits, loyalty rates, risk thresholds and batch limits are business decisions, so they are **not** environment variables. Departments manage them in the console under **Settings**:

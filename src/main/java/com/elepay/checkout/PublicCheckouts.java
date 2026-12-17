@@ -75,6 +75,7 @@ class PublicCheckouts {
                 }
             });
     private final String publicBaseUrl;
+    private final StoreCheckoutReturns returns;
     private final com.elepay.identity.KillSwitchService killSwitchService;
     private final long payAttemptWindowMs;
     private final int maxPayAttemptsPerWindow;
@@ -82,6 +83,7 @@ class PublicCheckouts {
     @org.springframework.beans.factory.annotation.Autowired
     PublicCheckouts(CheckoutService checkouts, MerchantAccess merchants, RailTransactions rails,
                     CustomerDirectory customers, Idempotency idempotency, JdbcClient db, PlatformTransactionManager tm,
+                    StoreCheckoutReturns returns,
                     @Value("${elepay.public-base-url}") String publicBaseUrl,
                     @org.springframework.beans.factory.annotation.Autowired(required = false) com.elepay.identity.KillSwitchService killSwitchService,
                     @Value("${elepay.checkout.pay-attempt-window-ms:60000}") long payAttemptWindowMs,
@@ -95,6 +97,7 @@ class PublicCheckouts {
         this.tx = new TransactionTemplate(tm);
         this.txRetry = new com.elepay.common.FinancialTxRetry(tm);
         this.publicBaseUrl = publicBaseUrl;
+        this.returns = returns;
         this.killSwitchService = killSwitchService;
         this.payAttemptWindowMs = Math.max(1_000L, payAttemptWindowMs);
         this.maxPayAttemptsPerWindow = Math.max(1, maxPayAttemptsPerWindow);
@@ -108,7 +111,9 @@ class PublicCheckouts {
                           List<PublicLine> lines, long subtotal, List<MethodTotal> methods, List<String> momoNetworks, OffsetDateTime expiresAt,
                           OffsetDateTime paidAt, String supportReference,
                           @io.swagger.v3.oas.annotations.media.Schema(description = "Card payment requires the payer phone bound to this checkout; the phone itself is not returned.")
-                          boolean cardPhoneRequired) {}
+                          boolean cardPhoneRequired,
+                          @io.swagger.v3.oas.annotations.media.Schema(description = "Optional buyer return to the exact order on a verified merchant domain. This URL does not assert payment status.")
+                          String storeReturnUrl) {}
 
     record RailPay(@NotBlank @Pattern(regexp = "momo|card|ghqr") String method, @Size(max = 40) String phone,
                    @Size(max = 20) String network, @Email @Size(max = 200) String email) {}
@@ -116,7 +121,8 @@ class PublicCheckouts {
     record AmountRequest(@Positive Long amount, @Size(max = 200) String description) {}
 
     @GetMapping("/v1/public/checkouts/{reference}")
-    public PublicCheckout view(@PathVariable String reference) {
+    public PublicCheckout view(@PathVariable String reference, jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         var c = checkouts.load(reference, false);
         boolean walletEnabled = killSwitchService == null || killSwitchService.isConsumerWalletEnabled();
         var availableNetworks = momoNetworks.stream().filter(n -> rails.available("charge", "momo", n)).toList();
@@ -135,11 +141,12 @@ class PublicCheckouts {
                 .param("id", c.id()).query(Boolean.class).single();
         return new PublicCheckout(c.reference(), c.collectorName(), c.description(), c.status(), com.elepay.ledger.Ledger.GHS,
                 c.allocations().stream().map(a -> new PublicLine(a.merchantName(), a.kind(), a.description(), a.amount())).toList(),
-                c.subtotal(), methods, availableNetworks, c.expiresAt(), c.paidAt(), c.reference(), cardPhoneRequired);
+                c.subtotal(), methods, availableNetworks, c.expiresAt(), c.paidAt(), c.reference(), cardPhoneRequired, returns.url(c.id()));
     }
 
     @GetMapping("/v1/public/checkouts/{reference}/status")
-    public CheckoutService.PaymentResult status(@PathVariable String reference) {
+    public CheckoutService.PaymentResult status(@PathVariable String reference, jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
         return checkouts.status(reference);
     }
 
