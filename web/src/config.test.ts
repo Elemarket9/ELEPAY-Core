@@ -11,6 +11,8 @@ describe("web config", () => {
     expect(cfg.oidcCallbackPath).toBe("/app/callback");
     expect(cfg.devAuthEnabled).toBe(true);
     expect(cfg.defaultCurrency).toBe("GHS");
+    expect(cfg.brandName).toBe("ELEPAY Core");
+    expect(cfg.brandRegionTag).toBe("");
     expect(cfg.defaultCurrencySymbol).toBe("GH₵");
     expect(cfg.defaultLocale).toBe("en-GH");
     expect(cfg.defaultTimezone).toBe("Africa/Accra");
@@ -39,6 +41,8 @@ describe("web config", () => {
       VITE_DEFAULT_LOCALE: "en-US",
       VITE_DEFAULT_TIMEZONE: "UTC",
       VITE_PHONE_COUNTRY_CODE: "+1",
+      VITE_BRAND_NAME: "Custom merchant portal",
+      VITE_BRAND_REGION_TAG: "GH",
       VITE_PHONE_NATIONAL_LENGTH: "10",
       VITE_DEFAULT_TAX_PERCENT: "12.5",
       VITE_CHECKOUT_POLL_INTERVAL_MS: "5000",
@@ -55,6 +59,8 @@ describe("web config", () => {
     expect(cfg.defaultLocale).toBe("en-US");
     expect(cfg.defaultTimezone).toBe("UTC");
     expect(cfg.phoneCountryCode).toBe("1");
+    expect(cfg.brandName).toBe("Custom merchant portal");
+    expect(cfg.brandRegionTag).toBe("GH");
     expect(cfg.phoneNationalLength).toBe(10);
     expect(cfg.defaultTaxPercent).toBe("12.5");
     expect(cfg.checkoutPollIntervalMs).toBe(5_000);

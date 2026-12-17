@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -36,6 +37,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.filter.CompositeFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 @Configuration
 class SecurityConfig {
@@ -140,6 +142,7 @@ class SecurityConfig {
                             @Autowired(required = false) DistributedSessionService sessionService,
                             @Autowired(required = false) StaffAccountBinding staffBinding,
                             @Qualifier("cellRoutingFilter") @Autowired(required = false) OncePerRequestFilter cellRoutingFilter,
+                            @Qualifier("requestMappingHandlerMapping") ObjectProvider<RequestMappingHandlerMapping> mvcMappings,
                             Environment env,
                             @Value("${management.server.port:0}") int managementPort,
                             @Value("${elepay.security.trusted-proxies:}") String trustedProxies,
@@ -206,6 +209,7 @@ class SecurityConfig {
                             .requestMatchers(SecurityConfig::isAuditorWrite).denyAll()
                             .anyRequest().authenticated();
                 })
+                .exceptionHandling(ex -> ex.authenticationEntryPoint(new BrowserNotFoundEntryPoint(mvcMappings::getIfAvailable)))
                 .oauth2ResourceServer(rs -> rs.jwt(jwt -> jwt.jwtAuthenticationConverter(new RolesConverter(sessionService, staffBinding))))
                 .addFilterBefore(preAuthFilters, BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(requestSigningFilter, BearerTokenAuthenticationFilter.class);

@@ -155,6 +155,45 @@ header nav {
   overflow-x: auto;
   scrollbar-width: none;
 }
+header.app-header .app-menu-toggle {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  header.app-header {
+    height: auto;
+    min-height: 60px;
+    padding: 0.5rem 0.75rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  header.app-header .brand {
+    white-space: normal;
+    min-width: 0;
+  }
+
+  header.app-header .app-menu-toggle {
+    display: inline-flex;
+  }
+
+  header.app-header .app-nav {
+    flex: 0 0 100%;
+    display: none;
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  header.app-header .app-nav.is-open {
+    display: flex;
+  }
+
+  header.app-header .app-nav span {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+}
+
 header nav::-webkit-scrollbar { display: none; }
 
 header a, header .link {
@@ -721,7 +760,8 @@ td.num, .lines .num {
   background: var(--surface-alt);
   border-color: var(--line-strong);
 }
-.tabs button.active {
+.tabs button.active,
+.tabs button.active:hover:not(:disabled) {
   background: var(--green);
   color: #fff;
   border-color: var(--green);
@@ -749,7 +789,8 @@ td.num, .lines .num {
   background: rgba(255, 255, 255, 0.5);
   box-shadow: none;
 }
-.segmented button.active {
+.segmented button.active,
+.segmented button.active:hover:not(:disabled) {
   background: var(--surface);
   color: var(--green-deep);
   box-shadow: var(--shadow-xs);

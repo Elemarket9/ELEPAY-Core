@@ -1,4 +1,5 @@
 import { IconChefHat, IconKey, IconMonitor, IconQrCode, IconWallet } from "./ui/Icons";
+import { config } from "./config";
 import "./public-portal.css";
 
 const workspaces = [
@@ -12,7 +13,7 @@ export function PublicPortal() {
   return (
     <main className="portal-home">
       <div className="portal-intro">
-        <p className="portal-kicker">ELEPAY Core</p>
+        <p className="portal-kicker">{config.brandName}</p>
         <h1>Pay or open your workspace.</h1>
         <p>Pay a business with its merchant code, or go straight to the tools you use.</p>
       </div>
