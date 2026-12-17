@@ -7480,6 +7480,20 @@
         },
         "type" : "object"
       },
+      "RecheckOutcome" : {
+        "properties" : {
+          "railReported" : {
+            "type" : "string"
+          },
+          "reference" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Recipe" : {
         "properties" : {
           "createdAt" : {
@@ -19751,6 +19765,32 @@
                     "type" : "integer"
                   },
                   "type" : "object"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "rail-callbacks" ]
+      }
+    },
+    "/v1/ops/rails/{reference}/recheck" : {
+      "post" : {
+        "operationId" : "recheck",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "reference",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RecheckOutcome"
                 }
               }
             },
