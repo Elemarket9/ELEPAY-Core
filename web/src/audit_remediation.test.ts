@@ -107,6 +107,7 @@ describe("Audit Remediation Tests", () => {
           collector: "Accra Fresh Market",
           description: "Groceries",
           status: "paid",
+          currency: "GHS",
           lines: [{ merchant: "Vendor A", kind: "sale", description: "Produce", amount: 5000 }],
           subtotal: 5000,
           methods: [{ method: "momo", fee: 50, total: 5050 }],

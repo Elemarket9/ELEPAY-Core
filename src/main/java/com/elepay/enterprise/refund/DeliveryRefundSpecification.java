@@ -20,6 +20,9 @@ public record DeliveryRefundSpecification(
         if (deliveryGrossPesewas <= 0) {
             throw new IllegalArgumentException("deliveryGrossPesewas must be strictly positive: " + deliveryGrossPesewas);
         }
+        if (deliveryNetReversalPesewas < 0 || marketplaceFeeReversalPesewas < 0 || platformFeeReversalPesewas < 0) {
+            throw new IllegalArgumentException("Delivery refund components must be non-negative");
+        }
         long sum = Math.addExact(deliveryNetReversalPesewas, Math.addExact(marketplaceFeeReversalPesewas, platformFeeReversalPesewas));
         if (sum != deliveryGrossPesewas) {
             throw new IllegalArgumentException("Delivery refund breakdown sum (" + sum
