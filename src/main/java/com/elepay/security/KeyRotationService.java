@@ -255,12 +255,45 @@ public class KeyRotationService {
      */
     public synchronized void registerRing(MasterKeyRing ring, boolean production) {
         List<String> ids = ring.keyIds();
+        if (ids.size() == 1 && !ids.contains(KmsSecretProvider.LEGACY_KEK_ID)) continueLegacyClock(ring.currentKeyId());
         for (int i = ids.size() - 1; i >= 0; i--) {
             String id = ids.get(i);
             boolean current = id.equals(ring.currentKeyId());
             verifyCheckValue(id, ring.checkValue(id), production);
             registerKey(id, RING_KEY_VERSION, ring.subkey(id, MasterKeyRing.Purpose.KEK_SECRETS), current);
             recordCheckValue(id, ring.checkValue(id));
+        }
+    }
+
+    /**
+     * Before the ring, the one root key was recorded as {@value KmsSecretProvider#LEGACY_KEK_ID}. On the first start
+     * after the upgrade that key is configured under a ring id (by default {@code mk-1}), so it would get a new row
+     * and a fresh 90-day rotation clock while the old row stayed ACTIVE for ever. When the current id has no row
+     * yet and a pre-ring row is still active, the current id takes over that row's activation time and due date
+     * and the pre-ring row is retired. Only a one-key ring does this: a ring that already lists previous keys has
+     * been rotated since.
+     */
+    private void continueLegacyClock(String currentKeyId) {
+        if (db == null) return;
+        try {
+            int adopted = db.sql("""
+                    INSERT INTO key_rotation_metadata
+                        (key_id, key_version, status, created_at, activated_at, retired_at, rotation_due_at)
+                    SELECT ?, ?, 'ACTIVE', now(), legacy.activated_at, NULL, legacy.rotation_due_at
+                    FROM key_rotation_metadata legacy
+                    WHERE legacy.key_id = ? AND legacy.key_version = 1 AND legacy.status = 'ACTIVE'
+                      AND legacy.check_value IS NULL
+                    ON CONFLICT (key_id, key_version) DO NOTHING
+                    """)
+                    .param(currentKeyId).param(RING_KEY_VERSION).param(KmsSecretProvider.LEGACY_KEK_ID)
+                    .update();
+            if (adopted > 0) {
+                persistStatus(KmsSecretProvider.LEGACY_KEK_ID, 1, KeyStatus.RETIRED);
+                log.info("Master key '{}' continues the rotation clock of the pre-ring key '{}'", currentKeyId,
+                        KmsSecretProvider.LEGACY_KEK_ID);
+            }
+        } catch (Exception e) {
+            log.warn("Could not carry over the pre-ring key rotation clock: {}", e.getClass().getSimpleName());
         }
     }
 
