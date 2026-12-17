@@ -6,7 +6,7 @@ vi.mock("./config", async (importOriginal) => {
   return { ...original, config: { ...original.config, defaultCurrency: "USD", defaultCurrencySymbol: "US$" } };
 });
 
-import { formatSplitReceipt } from "./Checkout";
+import { checkoutTotalLabel, formatSplitReceipt } from "./Checkout";
 
 const completed = {
   reference: "checkout-test",
@@ -44,4 +44,10 @@ describe("checkout itemized receipt accuracy", () => {
       expect(() => formatSplitReceipt({ ...completed, paidAt }, 50, 5050)).toThrow(/receipt.*available/i);
     }
   });
+});
+
+it("labels the checkout total as paid only after confirmation", () => {
+  expect(checkoutTotalLabel("paid")).toBe("Total paid");
+  expect(checkoutTotalLabel("pending")).toBe("Total due");
+  expect(checkoutTotalLabel(undefined)).toBe("Total due");
 });

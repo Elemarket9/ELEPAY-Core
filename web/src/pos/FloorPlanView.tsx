@@ -216,7 +216,7 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
       return;
     }
     if (!Number.isInteger(capacity) || capacity < 1) {
-      setError("Seats must be a whole number");
+      setError("Enter a whole number of seats, at least 1.");
       return;
     }
     const selectedBranch = branchId || newTableBranch;

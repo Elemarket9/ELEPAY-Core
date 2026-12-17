@@ -11,6 +11,16 @@ interface Lookup {
 interface Preview { verifiedName: string; destination: string; amount: number; fee: number; total: number; expiresAt: string; rail: string }
 interface Operation { reference: string; kind: string; amount: number; status: string; counterparty: string | null; createdAt: string }
 
+export function activityAmount(operation: Pick<Operation, "kind" | "amount">): number {
+  return ["payment", "transfer_out", "withdrawal", "mandate_charge"].includes(operation.kind)
+    ? -Math.abs(operation.amount) : operation.amount;
+}
+
+export function activityCounterparty(operation: Pick<Operation, "kind" | "counterparty">): string {
+  return operation.counterparty || (operation.kind === "transfer_out" || operation.kind === "transfer_in"
+    ? "Counterparty not recorded" : "—");
+}
+
 export function walletBalanceDisplay(accounts: Account[], bucket: string, loading: boolean, unavailable: boolean): string {
   if (loading) return "Loading…";
   if (unavailable) return "Unavailable";
@@ -116,8 +126,8 @@ export function Wallet() {
             <tr key={o.reference}>
               <td className="mono small">{o.reference}</td>
               <td>{o.kind}</td>
-              <td>{o.counterparty ?? "—"}</td>
-              <td className="num">{formatMoney(o.amount)}</td>
+              <td>{activityCounterparty(o)}</td>
+              <td className="num">{formatMoney(activityAmount(o), accounts.find(a => a.bucket === "available")?.currency)}</td>
               <td><span className={`tag ${operationStatusClass(o.status)}`}>{operationStatusLabel(o.kind, o.status)}</span></td>
               <td>
                 <button
@@ -407,8 +417,8 @@ function downloadTransactionSummary(o: Operation) {
 --------------------------------------
 Reference: ${o.reference}
 Type: ${o.kind}
-Counterparty: ${o.counterparty ?? "ELEPAY Customer"}
-Amount: ${formatMoney(o.amount)}
+Counterparty: ${activityCounterparty(o)}
+Amount: ${formatMoney(activityAmount(o))}
 Status: ${o.status.toUpperCase()}
 Date: ${new Date(o.createdAt).toLocaleString()}
 --------------------------------------

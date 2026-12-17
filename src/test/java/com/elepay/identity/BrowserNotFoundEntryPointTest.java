@@ -1,18 +1,17 @@
 package com.elepay.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
-import org.springframework.web.servlet.HandlerExecutionChain;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 class BrowserNotFoundEntryPointTest {
-    private final RequestMappingHandlerMapping mappings = mock(RequestMappingHandlerMapping.class);
+    private final RequestMappingHandlerMapping mappings = new RequestMappingHandlerMapping();
     private final BrowserNotFoundEntryPoint entryPoint = new BrowserNotFoundEntryPoint(() -> mappings);
 
     @Test
@@ -27,7 +26,10 @@ class BrowserNotFoundEntryPointTest {
     @Test
     void criticalRequestsKeepTheirBearerChallenge() throws Exception {
         var known = request("GET", "/known-page", "text/html");
-        when(mappings.getHandler(known)).thenReturn(new HandlerExecutionChain(new Object()));
+        var config = new RequestMappingInfo.BuilderConfiguration();
+        config.setPatternParser(mappings.getPatternParser());
+        mappings.registerMapping(RequestMappingInfo.paths("/known-page").methods(RequestMethod.GET).options(config).build(),
+                this, BrowserNotFoundEntryPointTest.class.getDeclaredMethod("knownPage"));
         var bearer = request("GET", "/missing", "text/html");
         bearer.addHeader("Authorization", "Bearer opaque");
 
@@ -43,6 +45,10 @@ class BrowserNotFoundEntryPointTest {
             assertThat(response.getHeader("WWW-Authenticate")).startsWith("Bearer");
         }
     }
+
+    public void knownPage() {}
+
+    public void knownPage() {}
 
     private static MockHttpServletRequest request(String method, String uri, String accept) {
         var request = new MockHttpServletRequest(method, uri);

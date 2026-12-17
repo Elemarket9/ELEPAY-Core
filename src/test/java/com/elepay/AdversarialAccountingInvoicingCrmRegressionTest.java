@@ -147,6 +147,7 @@ class AdversarialAccountingInvoicingCrmRegressionTest extends PostgresTestBase {
                     ApiException api = (ApiException) ex;
                     assertThat(api.status()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(api.code()).isEqualTo("invoice_overpayment");
+                    assertThat(api.getMessage()).contains("GHS 250.00", "GHS 100.00");
                 });
 
         var partial = invoiceService.recordPayment(merchantId, inv.id(), 6_000L, "1010");

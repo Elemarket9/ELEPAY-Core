@@ -242,7 +242,7 @@ function App() {
         <a href="/help" className={navItemClass("/help")}>Help</a>
         {sessionProfile && (
           <span className="small" style={{ opacity: 0.85, padding: "0 0.4rem" }}>
-            {sessionProfile.subject} ({sessionProfile.primaryRole})
+            {sessionProfile.subject} (account: {sessionProfile.primaryRole})
           </span>
         )}
         {sessionProfile && (
