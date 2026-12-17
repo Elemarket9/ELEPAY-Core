@@ -241,17 +241,24 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
   useEffect(() => {
     if (!paid || !storeReturn || tapped) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const canReturn = () => navigator.onLine && document.visibilityState === "visible";
     const scheduleReturn = () => {
       clearTimeout(timer);
-      if (document.visibilityState === "visible") {
-        timer = setTimeout(() => window.location.replace(storeReturn), 6000);
+      if (canReturn()) {
+        timer = setTimeout(() => {
+          if (canReturn()) window.location.replace(storeReturn);
+        }, 6000);
       }
     };
     scheduleReturn();
     document.addEventListener("visibilitychange", scheduleReturn);
+    window.addEventListener("online", scheduleReturn);
+    window.addEventListener("offline", scheduleReturn);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", scheduleReturn);
+      window.removeEventListener("online", scheduleReturn);
+      window.removeEventListener("offline", scheduleReturn);
     };
   }, [paid, storeReturn, tapped]);
 
@@ -416,7 +423,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
             {storeReturn && (paid || status?.status === "processing" || status?.railStatus === "failed"
                 || (status && status.status !== "open") || interrupted) && (
               <div className="notice info" role="status">
-                {paid && !tapped && <span>Returning you to your order in a moment. </span>}
+                {paid && !tapped && <span>You’ll return to your order when you’re online. </span>}
                 {!paid && (status?.status === "processing" || interrupted) && <span>You can check for updates on your order. </span>}
                 <a href={storeReturn} referrerPolicy="no-referrer">Back to your order <IconExternalLink size={14} /></a>
               </div>

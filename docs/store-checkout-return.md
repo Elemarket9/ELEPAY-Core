@@ -13,7 +13,7 @@ Create a checkout with the store's existing order reference:
 Save the returned checkout reference with the order, and send the buyer to
 the returned ELEPAY `payUrl`. The store's own order access controls still
 apply. A failed or pending attempt can return to that same order; a confirmed
-payment shows the ELEPAY receipt and then returns automatically. If no
+payment shows the ELEPAY receipt and then returns automatically when online. If no
 verified return was configured at checkout creation, the customer stays on
 ELEPAY. The return URL never includes a payment status or an API credential.
 
