@@ -349,6 +349,22 @@ public class PosCashierService {
         return getShift(shiftId).orElseThrow();
     }
 
+    /**
+     * Adds cash from a synced offline sale to the latest shift of the cashier who took it on this till. If that shift
+     * is already closed, its expected cash and discrepancy are corrected: the cash was in the drawer when it was
+     * counted. Another cashier's shift is never charged with it.
+     */
+    @Transactional
+    void recordOfflineCash(UUID terminalId, UUID cashierId, long amountPesewas) {
+        db.sql("""
+            UPDATE pos_shift
+            SET expected_cash_pesewas = expected_cash_pesewas + :amt,
+                cash_discrepancy_pesewas = cash_discrepancy_pesewas - :amt
+            WHERE id = (SELECT id FROM pos_shift WHERE terminal_id = :t AND cashier_id = :c
+                        ORDER BY shift_start DESC LIMIT 1)
+            """).param("amt", amountPesewas).param("t", terminalId).param("c", cashierId).update();
+    }
+
     @Transactional
     public Shift closeShift(UUID shiftId, long countedClosingCashPesewas, String notes) {
         if (countedClosingCashPesewas < 0) {

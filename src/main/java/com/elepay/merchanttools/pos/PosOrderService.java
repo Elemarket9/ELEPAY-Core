@@ -44,6 +44,7 @@ public class PosOrderService {
         configuredNetworks = com.elepay.common.MomoNetworks.parse(csv);
     }
 
+    private static final String OFFLINE_ORDER_TYPE = "OFFLINE_SYNC";
     private static final Set<String> PAYABLE_STATUSES = Set.of("PENDING", "PARTIAL");
     private static final Set<String> RESTAURANT_ORDER_TYPES = Set.of("DINE_IN", "TAKEAWAY", "TAKEOUT", "DELIVERY", "RESTAURANT");
 
@@ -264,6 +265,19 @@ public class PosOrderService {
         return Math.addExact(basePrice, modifierPrice);
     }
 
+    private long offlineUnitPrice(UUID merchantId, OrderItemInput item) {
+        if (item == null || item.quantity() == null || item.quantity().signum() <= 0
+                || item.unitPricePesewas() < 0 || item.discountPesewas() < 0 || item.taxPesewas() < 0) {
+            throw new IllegalArgumentException("Invalid POS item amounts");
+        }
+        if (item.variantId() != null
+                && db.sql("SELECT count(*) FROM inventory_variant WHERE id = :id AND merchant_id = :m")
+                        .param("id", item.variantId()).param("m", merchantId).query(Long.class).single() == 0) {
+            throw ApiException.notFound("Variant not found");
+        }
+        return item.unitPricePesewas();
+    }
+
     private long resolveModifierAdditionalPrice(UUID merchantId, UUID variantId, String modifiersJson, String orderType) {
         long total = 0L;
         java.util.Set<UUID> seenOptionIds = new java.util.HashSet<>();
@@ -384,6 +398,59 @@ public class PosOrderService {
             long tipPesewas,
             String orderType
     ) {
+        return createOrder(merchantId, branchId, terminalId, cashierId, customerId, items, discountPesewas, taxPesewas,
+                tipPesewas, orderType, false);
+    }
+
+    /**
+     * Records a cash sale already completed while the till was offline. The customer has paid and left, so the sale
+     * keeps the prices charged and the cashier who made it, whatever the catalogue price or open shift is now.
+     */
+    @Transactional
+    PosOrder createOfflineOrder(UUID merchantId, UUID branchId, UUID terminalId, UUID cashierId, UUID customerId,
+                                List<OrderItemInput> items, long discountPesewas, long taxPesewas, long tipPesewas) {
+        return createOrder(merchantId, branchId, terminalId, cashierId, customerId, items, discountPesewas, taxPesewas,
+                tipPesewas, OFFLINE_ORDER_TYPE, true);
+    }
+
+    /** Items whose catalogue price now differs from the price charged offline, described for the merchant. */
+    List<String> offlinePriceDifferences(UUID merchantId, List<OrderItemInput> items) {
+        List<String> differences = new ArrayList<>();
+        for (OrderItemInput item : items) {
+            if (item.variantId() == null) continue;
+            long current;
+            try {
+                current = resolveAuthoritativeUnitPrice(merchantId, item, OFFLINE_ORDER_TYPE);
+            } catch (ApiException e) {
+                differences.add(item.itemName() + ": sold at " + cedis(item.unitPricePesewas())
+                        + ", current price unavailable");
+                continue;
+            }
+            if (current != item.unitPricePesewas()) {
+                differences.add(item.itemName() + ": sold at " + cedis(item.unitPricePesewas())
+                        + ", price is now " + cedis(current));
+            }
+        }
+        return differences;
+    }
+
+    private static String cedis(long pesewas) {
+        return "GHS " + BigDecimal.valueOf(pesewas, 2).toPlainString();
+    }
+
+    private PosOrder createOrder(
+            UUID merchantId,
+            UUID branchId,
+            UUID terminalId,
+            UUID cashierId,
+            UUID customerId,
+            List<OrderItemInput> items,
+            long discountPesewas,
+            long taxPesewas,
+            long tipPesewas,
+            String orderType,
+            boolean completedOffline
+    ) {
         UUID orderId = UUID.randomUUID();
         String orderNumber = generateOrderNumber();
 
@@ -394,7 +461,7 @@ public class PosOrderService {
         if (terminalId != null) {
             var activeShift = cashierService.getActiveShift(terminalId);
             if (activeShift.isPresent()) {
-                if (effectiveCashierId != null && !effectiveCashierId.equals(activeShift.get().cashierId())) {
+                if (!completedOffline && effectiveCashierId != null && !effectiveCashierId.equals(activeShift.get().cashierId())) {
                     throw ApiException.forbidden("Cashier does not match active terminal shift");
                 }
                 if (effectiveCashierId == null) {
@@ -404,7 +471,7 @@ public class PosOrderService {
         }
         if (effectiveCashierId != null) {
             var cashier = cashierService.getCashier(effectiveCashierId)
-                    .filter(c -> c.merchantId().equals(merchantId) && c.isActive())
+                    .filter(c -> c.merchantId().equals(merchantId) && (completedOffline || c.isActive()))
                     .orElseThrow(() -> ApiException.notFound("Active cashier not found"));
             effectiveCashierId = cashier.id();
         }
@@ -414,7 +481,8 @@ public class PosOrderService {
         List<Long> lineTotals = new ArrayList<>(items.size());
         long subtotal = 0L;
         for (OrderItemInput item : items) {
-            long unitPrice = resolveAuthoritativeUnitPrice(merchantId, item, effectiveOrderType);
+            long unitPrice = completedOffline ? offlineUnitPrice(merchantId, item)
+                    : resolveAuthoritativeUnitPrice(merchantId, item, effectiveOrderType);
             long lineTotal = itemTotal(item, unitPrice);
             unitPrices.add(unitPrice);
             lineTotals.add(lineTotal);
@@ -730,7 +798,8 @@ public class PosOrderService {
     private Optional<Link> link(UUID orderId) {
         return db.sql("""
                 SELECT id, order_id, checkout_ref, amount, status, split_key FROM pos_checkout_link
-                WHERE order_id = :id AND status IN ('open','applied') ORDER BY created_at DESC LIMIT 1
+                WHERE order_id = :id AND status IN ('open','applied')
+                ORDER BY (status = 'open') DESC, created_at DESC LIMIT 1
                 """).param("id", orderId).query(Link.class).optional();
     }
 
@@ -739,6 +808,7 @@ public class PosOrderService {
         return db.sql("""
                 SELECT id, order_id, checkout_ref, amount, status, split_key FROM pos_checkout_link
                 WHERE order_id = :id AND COALESCE(split_key, '') = :splitKey AND status IN ('open','applied')
+                ORDER BY (status = 'open') DESC, created_at DESC
                 LIMIT 1
                 """).param("id", orderId).param("splitKey", normalized).query(Link.class).optional();
     }
@@ -760,7 +830,8 @@ public class PosOrderService {
     public DigitalCheckout startDigital(UUID orderId, String actor) {
         PosOrder order = lockOrder(orderId);
         Optional<Link> existing = linkForSplit(orderId, null);
-        if (existing.isPresent()) {
+        // An applied link on a bill that still owes money was an earlier part payment: start a new checkout for the rest.
+        if (existing.isPresent() && ("open".equals(existing.get().status()) || !PAYABLE_STATUSES.contains(order.status()))) {
             Link l = existing.get();
             return new DigitalCheckout(l.id(), orderId, l.checkoutRef(), l.amount(), l.status(), checkout.payUrl(l.checkoutRef()));
         }
@@ -972,15 +1043,11 @@ public class PosOrderService {
             throw ApiException.badRequest("amount_exceeds_balance", "Digital tender amount cannot exceed remaining balance");
         }
 
-        Optional<Link> existing = linkForSplit(orderId, splitKey);
+        // An applied link here was an earlier part payment (the balance checked above is still owed), so it is not reused.
+        Optional<Link> existing = linkForSplit(orderId, splitKey).filter(l -> "open".equals(l.status()));
         Link linkRecord;
         if (existing.isPresent()) {
             linkRecord = existing.get();
-            if ("applied".equals(linkRecord.status())) {
-                return new TenderResult(orderId, order.status(), req.tenderType(), linkRecord.amount(),
-                        linkRecord.id(), linkRecord.checkoutRef(), null, "paid",
-                        checkout.payUrl(linkRecord.checkoutRef()), null, null, "Tender already applied", order);
-            }
             if (linkRecord.amount() != amount) {
                 throw ApiException.conflict("open_checkout_amount_mismatch",
                         "An open digital checkout exists for a different amount; cancel it before changing tender amount");
@@ -1269,8 +1336,12 @@ public class PosOrderService {
 
         // Update active shift ONLY for CASH (external tenders are excluded from shift cash drawer)
         if (tenderType == TenderType.CASH && order.terminalId() != null) {
-            cashierService.getActiveShift(order.terminalId())
-                    .ifPresent(shift -> cashierService.recordCashTender(shift.id(), applied));
+            if (OFFLINE_ORDER_TYPE.equals(order.orderType()) && order.cashierId() != null) {
+                cashierService.recordOfflineCash(order.terminalId(), order.cashierId(), applied);
+            } else {
+                cashierService.getActiveShift(order.terminalId())
+                        .ifPresent(shift -> cashierService.recordCashTender(shift.id(), applied));
+            }
         }
 
         if (splitKey != null) {

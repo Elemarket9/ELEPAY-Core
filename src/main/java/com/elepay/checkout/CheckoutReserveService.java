@@ -93,6 +93,69 @@ class CheckoutReserveService {
      */
     @Transactional
     List<SettlementBatch> settleDue(boolean force, UUID onlyMerchant, UUID onlyCheckout) {
+        List<SettlementBatch> batches = new ArrayList<>(settleCheckouts(force, onlyMerchant, onlyCheckout));
+        if (onlyCheckout == null) batches.addAll(settleMandates(force, onlyMerchant));
+        return batches;
+    }
+
+    /** Moves collected mandate charges from pending to available once the merchant's settlement delay has passed. */
+    private List<SettlementBatch> settleMandates(boolean force, UUID onlyMerchant) {
+        record Charge(UUID id, long amount) {}
+        record Key(UUID merchant, String currency) {}
+        List<Key> owners = db.sql("""
+                SELECT DISTINCT m.merchant_id, m.currency
+                FROM mandate_charge c JOIN mandate m ON m.id = c.mandate_id
+                WHERE c.status = 'succeeded' AND c.settlement_batch IS NULL
+                  AND (CAST(:merchant AS uuid) IS NULL OR m.merchant_id = CAST(:merchant AS uuid))
+                ORDER BY m.merchant_id, m.currency""")
+                .param("merchant", onlyMerchant)
+                .query((rs, i) -> new Key(rs.getObject(1, UUID.class), rs.getString(2).trim())).list();
+        List<SettlementBatch> batches = new ArrayList<>();
+        for (Key key : owners) {
+            int hours = force ? 0 : merchants.find(key.merchant())
+                    .map(MerchantAccess.Merchant::settlementDelayHours)
+                    .orElseGet(config::defaultSettlementDelayHours);
+            List<Charge> charges = db.sql("""
+                    SELECT c.id, c.amount_pesewas
+                    FROM mandate_charge c JOIN mandate m ON m.id = c.mandate_id
+                    WHERE m.merchant_id = :m AND m.currency = :cur AND c.status = 'succeeded'
+                      AND c.settlement_batch IS NULL
+                      AND (:force OR c.paid_at + make_interval(hours => :hours) <= now())
+                    ORDER BY c.paid_at, c.id LIMIT 500
+                    FOR UPDATE OF c SKIP LOCKED""")
+                    .param("m", key.merchant()).param("cur", key.currency()).param("force", force).param("hours", hours)
+                    .query((rs, i) -> new Charge(rs.getObject(1, UUID.class), rs.getLong(2))).list();
+            if (charges.isEmpty()) continue;
+            long total = charges.stream().mapToLong(Charge::amount).reduce(0L, Math::addExact);
+            SettlementBatch batch = postSettlement(key.merchant(), key.currency(), total, charges.size());
+            db.sql("UPDATE mandate_charge SET settlement_batch = :b WHERE id IN (:ids)")
+                    .param("b", batch.id()).param("ids", charges.stream().map(Charge::id).toList()).update();
+            batches.add(batch);
+        }
+        return batches;
+    }
+
+    /** Posts one merchant's pending to available transfer and records its settlement batch. */
+    private SettlementBatch postSettlement(UUID merchant, String currency, long total, int lines) {
+        UUID id = UUID.randomUUID();
+        String reference = References.next("ST");
+        String pendingAcc = ledger.open("merchant", merchant, "pending", currency);
+        String availableAcc = ledger.open("merchant", merchant, "available", currency);
+        var posted = ledger.post(Ledger.Posting.of("settlement", id.toString(), "settlement", List.of(
+                Leg.debit(pendingAcc, total),
+                Leg.credit(availableAcc, total))).describedAs(reference));
+        db.sql("""
+                INSERT INTO settlement_batch (id, reference, merchant_id, amount, lines, journal_tx)
+                VALUES (:id, :ref, :m, :amount, :lines, :tx)""")
+                .param("id", id).param("ref", reference).param("m", merchant).param("amount", total)
+                .param("lines", lines).param("tx", posted.transactionId()).update();
+        outbox.publish("settlement", reference, "settlement.completed", Map.of("settlement", reference,
+                "merchantId", merchant.toString(), "amount", total, "lines", lines,
+                "currency", currency), Set.of(merchant));
+        return settlementBatch(id);
+    }
+
+    private List<SettlementBatch> settleCheckouts(boolean force, UUID onlyMerchant, UUID onlyCheckout) {
         record Due(UUID checkout, int line, UUID merchant, UUID collector, long pending, long platform, long fee, String currency) {}
         record Candidate(UUID merchant, UUID checkout, int line) {}
         final int batchSize = 500;
@@ -176,25 +239,8 @@ class CheckoutReserveService {
         }
         Map<BatchKey, SettlementBatch> byBatch = new LinkedHashMap<>();
         for (var entry : totals.entrySet()) {
-            UUID merchant = entry.getKey().merchant();
-            String currency = entry.getKey().currency();
-            long total = entry.getValue();
-            UUID id = UUID.randomUUID();
-            String reference = References.next("ST");
-            String pendingAcc = ledger.open("merchant", merchant, "pending", currency);
-            String availableAcc = ledger.open("merchant", merchant, "available", currency);
-            var posted = ledger.post(Ledger.Posting.of("settlement", id.toString(), "settlement", List.of(
-                    Leg.debit(pendingAcc, total),
-                    Leg.credit(availableAcc, total))).describedAs(reference));
-            db.sql("""
-                    INSERT INTO settlement_batch (id, reference, merchant_id, amount, lines, journal_tx)
-                    VALUES (:id, :ref, :m, :amount, :lines, :tx)""")
-                    .param("id", id).param("ref", reference).param("m", merchant).param("amount", total)
-                    .param("lines", parts.get(entry.getKey())).param("tx", posted.transactionId()).update();
-            outbox.publish("settlement", reference, "settlement.completed", Map.of("settlement", reference,
-                    "merchantId", merchant.toString(), "amount", total, "lines", parts.get(entry.getKey()),
-                    "currency", currency), Set.of(merchant));
-            byBatch.put(entry.getKey(), settlementBatch(id));
+            byBatch.put(entry.getKey(), postSettlement(entry.getKey().merchant(), entry.getKey().currency(),
+                    entry.getValue(), parts.get(entry.getKey())));
         }
         record FeeStripeKey(String currency, int stripe) {}
         Map<FeeStripeKey, Long> feesByKey = new LinkedHashMap<>();

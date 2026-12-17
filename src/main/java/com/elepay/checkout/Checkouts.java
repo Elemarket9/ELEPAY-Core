@@ -54,7 +54,7 @@ class Checkouts {
     record AllocationInput(UUID merchantId, @Pattern(regexp = "sale|delivery") String kind,
                            @Positive long amount, @Size(max = 200) String description,
                            @Size(max = 64) String category,
-                           @Min(0) @Max(5000) Integer reserveBps,
+                           @Min(0) @Max(10000) Integer reserveBps,
                            @Size(max = 64) String releaseCondition, @Size(max = 128) String externalSellerId) {
         UUID recipient(UUID marketplace, MerchantAccess access) {
             if ((merchantId == null) == (externalSellerId == null))
@@ -66,7 +66,7 @@ class Checkouts {
 
     record CreateCheckout(@Positive Long amount, @Size(max = MAX) List<@Valid AllocationInput> allocations,
                           @Size(max = 500) String description, UUID branchId,
-                          @Min(1) @Max(10080) Integer expiresInMinutes,
+                          @Min(1) Integer expiresInMinutes,
                           @Size(max = 100) @Pattern(regexp = "[A-Za-z0-9._:-]+") String orderReference,
                           @Size(max = 40) String payerPhone) {
         // Request-size guard only. The business limit is elepay.checkout.max-allocations, enforced by the service.
@@ -97,10 +97,10 @@ class Checkouts {
 
     record FeeRuleInput(@NotBlank @Size(max = 64) String category, @Min(0) @Max(5000) int commissionBps,
                         @PositiveOrZero long commissionMin, @PositiveOrZero long processingFee,
-                        @Min(0) @Max(5000) Integer reserveBps) {}
+                        @Min(0) @Max(10000) Integer reserveBps) {}
 
     record FeeScheduleInput(@Min(1) @Max(60) Integer deliveryConfirmDays,
-                            @Min(0) @Max(5000) Integer reserveBps,
+                            @Min(0) @Max(10000) Integer reserveBps,
                             String changeReason,
                             @Size(max = 500) List<@Valid FeeRuleInput> rules) {}
 
@@ -276,7 +276,7 @@ class Checkouts {
                         r.reserveBps() != null ? r.reserveBps() : 0))
                 .toList();
         return checkouts.saveFeeSchedule(merchantId,
-                request.deliveryConfirmDays() == null ? 14 : request.deliveryConfirmDays(),
+                request.deliveryConfirmDays() == null ? checkouts.defaultDeliveryConfirmDays() : request.deliveryConfirmDays(),
                 request.reserveBps() != null ? request.reserveBps() : 0,
                 rules, request.changeReason(), a.actor().subject());
     }

@@ -110,6 +110,12 @@ describe("offline sale durability and acknowledgement", () => {
     expect(result.waiting).toEqual([]);
   });
 
+  it("passes on what the server says about a recorded sale whose price has changed", async () => {
+    const note = "Prices changed since this sale: Pie: sold at GHS 10.00, price is now GHS 12.00";
+    const result = await sendOfflineSales(memory(newOfflineSale(base)), "m", async () => ({ status: "CONFLICT_RESOLVED", message: note }));
+    expect(result).toMatchObject({ sent: 1, waiting: [], notes: [note] });
+  });
+
   it("keeps the original sale pending for a malformed successful response", async () => {
     const sale = newOfflineSale(base);
     const store = memory(sale);

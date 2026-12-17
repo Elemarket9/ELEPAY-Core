@@ -32,7 +32,8 @@ export function OfflineSalesPanel({ merchantId, sale, onSaved, onConnected }: {
       setWaiting(result.waiting);
       setQueueError(null);
       if (result.sent) {
-        setNotice(`${result.sent} offline ${result.sent === 1 ? "sale" : "sales"} recorded.`);
+        setNotice(`${result.sent} offline ${result.sent === 1 ? "sale" : "sales"} recorded.`
+          + (result.notes.length ? ` ${result.notes.join(" ")}` : ""));
         onConnected();
       }
     } catch (err) {
