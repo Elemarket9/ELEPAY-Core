@@ -51,7 +51,8 @@ class RailCallbacks {
         for (String name : Collections.list(request.getHeaderNames())) {
             headers.put(name.toLowerCase(Locale.ROOT), request.getHeader(name));
         }
-        if (asyncCallbacks && railRegistry != null && ingestion != null && json != null) {
+        if (asyncCallbacks && railRegistry != null && ingestion != null && json != null
+                && !(railRegistry.get(rail) instanceof TemporaryBankAccountRail)) {
             PaymentRail paymentRail = railRegistry.get(rail);
             PaymentRail.Callback verified;
             try {

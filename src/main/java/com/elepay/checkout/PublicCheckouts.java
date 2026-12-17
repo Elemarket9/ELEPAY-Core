@@ -115,7 +115,7 @@ class PublicCheckouts {
                           @io.swagger.v3.oas.annotations.media.Schema(description = "Optional buyer return to the exact order on a verified merchant domain. This URL does not assert payment status.")
                           String storeReturnUrl) {}
 
-    record RailPay(@NotBlank @Pattern(regexp = "momo|card|ghqr") String method, @Size(max = 40) String phone,
+    record RailPay(@NotBlank @Pattern(regexp = "momo|card|ghqr|bank") String method, @Size(max = 40) String phone,
                    @Size(max = 20) String network, @Email @Size(max = 200) String email) {}
 
     record AmountRequest(@Positive Long amount, @Size(max = 200) String description) {}
@@ -126,19 +126,20 @@ class PublicCheckouts {
         var c = checkouts.load(reference, false);
         boolean walletEnabled = killSwitchService == null || killSwitchService.isConsumerWalletEnabled();
         var availableNetworks = momoNetworks.stream().filter(n -> rails.available("charge", "momo", n)).toList();
-        List<MethodTotal> methods = List.of("wallet", "momo", "card", "ghqr").stream()
+        boolean cardPhoneRequired = db.sql("SELECT payer_phone IS NOT NULL FROM checkout WHERE id = :id")
+                .param("id", c.id()).query(Boolean.class).single();
+        List<MethodTotal> methods = List.of("wallet", "momo", "card", "ghqr", "bank").stream()
                 .filter(m -> switch (m) {
                     case "wallet" -> walletEnabled;
                     case "card" -> rails.available("charge", "card", "card");
                     case "ghqr" -> rails.available("charge", "ghqr", null);
+                    case "bank" -> !cardPhoneRequired && rails.available("charge", "bank", null);
                     default -> !availableNetworks.isEmpty();
                 })
                 .map(m -> {
             long fee = checkouts.customerFee(m, c.subtotal());
             return new MethodTotal(m, fee, c.subtotal() + fee);
         }).toList();
-        boolean cardPhoneRequired = db.sql("SELECT payer_phone IS NOT NULL FROM checkout WHERE id = :id")
-                .param("id", c.id()).query(Boolean.class).single();
         return new PublicCheckout(c.reference(), c.collectorName(), c.description(), c.status(), com.elepay.ledger.Ledger.GHS,
                 c.allocations().stream().map(a -> new PublicLine(a.merchantName(), a.kind(), a.description(), a.amount())).toList(),
                 c.subtotal(), methods, availableNetworks, c.expiresAt(), c.paidAt(), c.reference(), cardPhoneRequired, returns.url(c.id()));
@@ -167,7 +168,13 @@ class PublicCheckouts {
                                                      @RequestHeader("Idempotency-Key") String key,
                                                      @RequestHeader(value = "X-Elepay-Channel", required = false) String channel,
                                                      @Valid @RequestBody RailPay request,
-                                                     HttpServletRequest httpRequest) {
+                                                     HttpServletRequest httpRequest,
+                                                     jakarta.servlet.http.HttpServletResponse httpResponse) {
+        httpResponse.setHeader("Cache-Control", "no-store");
+        if ("bank".equals(request.method()) && (request.phone() != null || request.network() != null || request.email() != null)) {
+            throw ApiException.badRequest("invalid_bank_transfer_fields",
+                    "Bank transfer does not accept phone, network or email parameters");
+        }
         String msisdn = null;
         if (request.method().equals("momo")) {
             msisdn = References.msisdn(request.phone());

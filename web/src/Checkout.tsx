@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { api, ApiError, newKey } from "./api";
 import { getToken, oidcEnabled, signIn } from "./auth";
 import { config } from "./config";
+import { TemporaryBankTransfer, type BankInstructions } from "./BankTransferInstructions";
 import { formatMoney, normalizeGhanaPhone, parseMoney } from "./money";
 import { readPayer, savePayer, tapMethod } from "./tapPay";
 import {
@@ -13,6 +14,7 @@ import {
   IconDownload,
   IconExternalLink,
   IconLock,
+  IconLandmark,
   IconQrCode,
   IconSmartphone,
   IconWallet,
@@ -28,6 +30,7 @@ interface PaymentStatus {
   reference: string; status: string; method: string | null; fee: number; total: number;
   railStatus: string | null; redirectUrl: string | null; message: string | null;
   qrPayload?: string | null;
+  bankInstructions?: BankInstructions | null;
 }
 
 
@@ -57,6 +60,7 @@ export function checkoutMethodLabel(method: string): string {
     case "momo": return "Mobile money";
     case "card": return "Card";
     case "ghqr": return "GhQR";
+    case "bank": return "Bank transfer";
     case "wallet": return "ELEPAY wallet";
     default: return method;
   }
@@ -76,6 +80,7 @@ function methodIcon(method: string) {
     case "momo": return <IconSmartphone size={17} />;
     case "card": return <IconCreditCard size={17} />;
     case "ghqr": return <IconQrCode size={17} />;
+    case "bank": return <IconLandmark size={17} />;
     case "wallet": return <IconWallet size={17} />;
     default: return <IconCreditCard size={17} />;
   }
@@ -200,7 +205,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
     let timer: ReturnType<typeof setTimeout>;
     const schedule = () => {
       timer = setTimeout(async () => {
-        if (document.visibilityState === "visible") await refresh();
+        if (navigator.onLine && document.visibilityState === "visible") await refresh();
         if (!stopped) schedule();
       }, config.checkoutPollIntervalMs);
     };
@@ -297,7 +302,13 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
             : method === "card" ? cardPaymentBody(checkout?.cardPhoneRequired === true, cardPhone) : { method },
         });
         if (result.qrPayload) setRailQrPayload(result.qrPayload);
-        const safeUrl = safeRedirectUrl(result.redirectUrl);
+        if (method === "bank" && result.reference === reference) {
+          // Keep fresh instructions in memory if connectivity drops before the refresh. Reopening
+          // reads the same attempt from the status API instead of issuing another account.
+          ++refreshGeneration.current;
+          setStatus(previous => previous?.reference === reference && previous.status === "paid" ? previous : result);
+        }
+        const safeUrl = method === "bank" ? null : safeRedirectUrl(result.redirectUrl);
         if (safeUrl) window.location.assign(safeUrl);
       }
       await refresh();
@@ -362,7 +373,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
     );
   }
 
-  const safeStatusRedirect = safeRedirectUrl(status?.redirectUrl);
+  const safeStatusRedirect = status?.method === "bank" ? null : safeRedirectUrl(status?.redirectUrl);
 
   return (
     <div className="checkout-shell">
@@ -465,7 +476,11 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                     </span>
                   </div>
                 )}
-                {railQrImage && (
+                {status?.reference === reference && status.status === "processing" && status.method === "bank" && (
+                  <TemporaryBankTransfer instructions={status.bankInstructions} total={status.total}
+                    currency={checkout.currency} reference={checkout.reference} />
+                )}
+                {railQrImage && status?.method !== "bank" && (
                   <div className="qr-frame" style={{ margin: "0.75rem auto" }}>
                     <img src={railQrImage} alt="GhQR payment code" width={210} height={210} />
                     <p className="small muted" style={{ margin: "0.35rem 0 0" }}>
@@ -612,7 +627,9 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
 
                     <button disabled={busy} type="submit" className="large full-width">
                       <IconLock size={16} />
-                      {busy ? "Processing…" : `Approve ${formatMoney(selected?.total ?? 0, checkout.currency)}`}
+                      {method === "bank"
+                        ? (busy ? "Getting bank details…" : "Get bank transfer details")
+                        : (busy ? "Processing…" : `Approve ${formatMoney(selected?.total ?? 0, checkout.currency)}`)}
                     </button>
                   </form>
                 )}
