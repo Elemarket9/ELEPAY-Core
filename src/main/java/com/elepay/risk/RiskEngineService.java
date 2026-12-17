@@ -94,13 +94,23 @@ public class RiskEngineService {
 
     @Transactional
     public ComprehensiveRiskAssessment assessTransaction(AssessmentRequest req) {
-        return assess(req, true);
+        return assess(req, true, false);
     }
 
     /** For {@link PaymentGate}, which sends its own code to the payer when one is needed. */
     @Transactional
     ComprehensiveRiskAssessment assessPayment(AssessmentRequest req) {
-        return assess(req, false);
+        return assess(req, false, false);
+    }
+
+    /**
+     * For {@link PaymentGate}. When a second person has already approved this exact payment, going over the
+     * payment limits does not refuse it: those limits are what a payer may send <em>without</em> a second
+     * approval. The payment still counts toward the windows, and every other rule still applies.
+     */
+    @Transactional
+    ComprehensiveRiskAssessment assessPayment(AssessmentRequest req, boolean secondPersonApproved) {
+        return assess(req, false, secondPersonApproved);
     }
 
     private com.elepay.common.SettingValues settings = com.elepay.common.SettingValues.DEFAULTS;
@@ -110,7 +120,7 @@ public class RiskEngineService {
         this.settings = com.elepay.common.SettingValues.orDefaults(platformSettings);
     }
 
-    private ComprehensiveRiskAssessment assess(AssessmentRequest req, boolean issueChallenge) {
+    private ComprehensiveRiskAssessment assess(AssessmentRequest req, boolean issueChallenge, boolean secondPersonApproved) {
         // 1. Velocity evaluation
         // Public rail checkouts (CHECKOUT_MOMO, CHECKOUT_CARD, CHECKOUT_GHQR, etc.) identify unauthenticated
         // payers by msisdn/email rather than a wallet customer UUID. Scope their velocity per merchant
@@ -134,6 +144,9 @@ public class RiskEngineService {
                 velocityEntityType, velocityEntityId, req.amountMinorUnits(), req.currency(), req.actionType()
         );
         var velResult = velocityService.checkAndRecord(velEvent, velocityLimits);
+        if (secondPersonApproved && !velResult.allowed()) {
+            velResult = velocityService.recordApprovedOverLimit(velEvent, velResult);
+        }
 
         // 2. Device risk evaluation
         DeviceRiskService.DeviceRiskResult devResult = null;
