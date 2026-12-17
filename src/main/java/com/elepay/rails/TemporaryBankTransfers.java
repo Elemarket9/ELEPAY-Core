@@ -56,7 +56,7 @@ final class TemporaryBankTransfers {
     Optional<RailTransactions.BankInstructions> instructions(UUID id) {
         // Read eligibility and the account details in one database snapshot.
         return db.sql("""
-                SELECT a.bank_name, a.account_name, a.account_number, a.expires_at
+                SELECT a.bank_name, a.account_name, a.account_number, a.expires_at, a.bank_qr_payload
                 FROM temporary_bank_account_attempt a
                 JOIN rail_transaction t ON t.id = a.rail_tx_id
                 WHERE a.rail_tx_id = :tx AND a.expires_at > clock_timestamp()
@@ -65,7 +65,8 @@ final class TemporaryBankTransfers {
                         SELECT 1 FROM temporary_bank_account_credit c
                         WHERE c.rail_tx_id = a.rail_tx_id AND c.disposition <> 'checkout')
                 """).param("tx", id).query((rs, row) -> new RailTransactions.BankInstructions(
-                        rs.getString(1), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class))).optional();
+                        rs.getString(1), rs.getString(2), rs.getString(3), rs.getObject(4, OffsetDateTime.class),
+                        rs.getString(5))).optional();
     }
 
     boolean knownAttempt(UUID id) { return load(id).isPresent(); }
@@ -118,17 +119,27 @@ final class TemporaryBankTransfers {
                     .param("key", "temporary-bank-account:" + tx.rail() + ":" + lock)
                     .query((rs, row) -> Boolean.TRUE).single();
         }
+        String qr = TemporaryBankQr.validate(assignment, tx.amount(), tx.currency());
+        if (qr != null) {
+            // An issuer accidentally repeating an earlier code must not break manual transfer
+            // instructions. Serialize uniqueness checks without exposing the payload as a lock key.
+            db.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
+                    .param("key", "temporary-bank-qr:" + TemporaryBankQr.fingerprint(qr))
+                    .query((rs, row) -> Boolean.TRUE).single();
+            if (db.sql("SELECT EXISTS(SELECT 1 FROM temporary_bank_account_attempt WHERE bank_qr_payload = :qr)")
+                    .param("qr", qr).query(Boolean.class).single()) qr = null;
+        }
         return db.sql("""
                 UPDATE temporary_bank_account_attempt
                 SET assignment_id = :assignment, bank_name = :bank, account_name = :name,
-                    account_number = :number, expires_at = :expires
+                    account_number = :number, expires_at = :expires, bank_qr_payload = :qr
                 WHERE rail_tx_id = :tx AND assignment_id IS NULL AND NOT EXISTS (
                     SELECT 1 FROM temporary_bank_account_attempt
                     WHERE rail = :rail AND (assignment_id = :assignment OR account_number = :number))
                 """)
                 .param("assignment", assignment.id()).param("bank", assignment.bankName())
                 .param("name", assignment.accountName()).param("number", assignment.accountNumber())
-                .param("expires", assignment.expiresAt()).param("tx", tx.id()).param("rail", tx.rail()).update() == 1;
+                .param("expires", assignment.expiresAt()).param("qr", qr).param("tx", tx.id()).param("rail", tx.rail()).update() == 1;
     }
 
     /**

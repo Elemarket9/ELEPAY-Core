@@ -127,7 +127,13 @@ public class RailTransactions {
                              String status, String railReference, String redirectUrl, String failureReason,
                              String request, OffsetDateTime createdAt) {}
 
-    public record BankInstructions(String bankName, String accountName, String accountNumber, OffsetDateTime expiresAt) {}
+    public record BankInstructions(String bankName, String accountName, String accountNumber, OffsetDateTime expiresAt,
+                                   @io.swagger.v3.oas.annotations.media.Schema(description = "Optional validated payment QR issued for this exact bank assignment", maxLength = 512)
+                                   String qrPayload) {
+        public BankInstructions(String bankName, String accountName, String accountNumber, OffsetDateTime expiresAt) {
+            this(bankName, accountName, accountNumber, expiresAt, null);
+        }
+    }
 
     public Optional<BankInstructions> bankInstructions(UUID railTx) {
         return temporaryBank.instructions(railTx);

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.elepay.PostgresTestBase;
 import com.elepay.TestApi;
+import com.elepay.common.qr.EmvcoQr;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
@@ -60,6 +62,7 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
         JsonNode page = publicCheckout(checkout).body();
         assertThat(page.path("methods").findValues("method").stream().map(JsonNode::asString).toList()).contains("bank");
         int before = bank.issued.get();
+        bank.nextQr = QrMode.VALID;
         String key = UUID.randomUUID().toString();
         var pending = pay(checkout, key);
         assertThat(pending.status()).as(pending.body().toString()).isEqualTo(200);
@@ -68,6 +71,11 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
         JsonNode instructions = pending.body().path("bankInstructions");
         assertThat(instructions.path("accountNumber").asString()).matches("[0-9]{6,34}");
         assertThat(instructions.path("bankName").asString()).isEqualTo("Test Bank, not a live account");
+        String encoded = instructions.path("qrPayload").asString();
+        assertThat(encoded).isEqualTo(bank.accounts.get(railRef(checkout)).qr().payload());
+        assertThat(EmvcoQr.decode(encoded).valid()).isTrue();
+        assertThat(EmvcoQr.decode(encoded).amount()).isEqualTo("120.00");
+        assertThat(status(checkout).path("bankInstructions").path("qrPayload").asString()).isEqualTo(encoded);
         assertThat(OffsetDateTime.parse(instructions.path("expiresAt").asString()))
                 .isBeforeOrEqualTo(OffsetDateTime.parse(page.path("expiresAt").asString()));
         assertThat(creditEvents(checkout)).isZero();
@@ -90,6 +98,37 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
         assertThat(db.sql("""
                 SELECT count(*) FROM rail_callback WHERE rail = :rail AND reference = :reference AND payload = '{}'::jsonb""")
                 .param("rail", bank.name()).param("reference", internalRef).query(Long.class).single()).isEqualTo(2);
+    }
+
+    @Test void missingOrUnsuitableIssuerQrPreservesManualInstructions() {
+        for (QrMode mode : List.of(QrMode.NONE, QrMode.WRONG_AMOUNT, QrMode.BAD_CRC, QrMode.WRONG_BINDING,
+                                   QrMode.STATIC, QrMode.LINK, QrMode.SURCHARGE, QrMode.SECOND_RECIPIENT)) {
+            bank.nextQr = mode;
+            String checkout = checkout("ORDER-QR-" + mode.name(), null);
+            var pending = pay(checkout, UUID.randomUUID().toString());
+            assertThat(pending.status()).as(mode + ": " + pending.body()).isEqualTo(200);
+            assertThat(pending.body().path("status").asString()).isEqualTo("processing");
+            var instructions = pending.body().path("bankInstructions");
+            assertThat(instructions.path("accountNumber").asString()).matches("[0-9]{6,34}");
+            assertThat(instructions.path("qrPayload").isNull()).as(mode.name()).isTrue();
+            assertThat(status(checkout).path("bankInstructions").path("qrPayload").isNull()).isTrue();
+            assertThat(creditEvents(checkout)).isZero();
+        }
+    }
+
+    @Test void issuerCannotReuseTheSameCodeForAnotherAssignment() {
+        bank.nextQr = QrMode.VALID;
+        String first = checkout("ORDER-QR-FIRST", null);
+        var one = pay(first, UUID.randomUUID().toString());
+        assertThat(one.body().path("bankInstructions").path("qrPayload").asString()).isNotBlank();
+        bank.reuseNextQr = one.body().path("bankInstructions").path("qrPayload").asString();
+        bank.nextQr = QrMode.VALID;
+        String second = checkout("ORDER-QR-SECOND", null);
+        var two = pay(second, UUID.randomUUID().toString());
+        assertThat(two.status()).as(two.body().toString()).isEqualTo(200);
+        assertThat(two.body().path("bankInstructions").path("accountNumber").asString())
+                .isNotEqualTo(one.body().path("bankInstructions").path("accountNumber").asString()).isNotBlank();
+        assertThat(two.body().path("bankInstructions").path("qrPayload").isNull()).isTrue();
     }
 
     @Test void timedOutProvisioningRecoversBySameReferenceWithoutTheBrowser() {
@@ -139,8 +178,10 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
     @Test void aRealLateCreditNeverFulfilsTheOrderEvenWhenTheAmountIsExact() throws InterruptedException {
         String checkout = checkout("ORDER-LATE", null);
         bank.shortenNext = true;
+        bank.nextQr = QrMode.VALID;
         var pending = pay(checkout, UUID.randomUUID().toString());
         assertThat(pending.status()).as(pending.body().toString()).isEqualTo(200);
+        assertThat(pending.body().path("bankInstructions").path("qrPayload").asString()).isNotBlank();
         String ref = railRef(checkout);
         OffsetDateTime deadline = bank.accounts.get(ref).expiresAt();
         // Wait until the fake issuing bank's window ends, without modifying the system clock or DB.
@@ -228,6 +269,8 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
     record Notice(String event, String reference, String credit, String assignment, long amount, String currency,
                   String receivedAt, String extra) {}
 
+    enum QrMode { NONE, VALID, WRONG_AMOUNT, BAD_CRC, WRONG_BINDING, STATIC, LINK, SURCHARGE, SECOND_RECIPIENT }
+
     /** No HTTP traffic or real account issuance. The callback uses an isolated test-only signing key. */
     static final class TestBank implements TemporaryBankAccountRail {
         final ObjectMapper json;
@@ -236,6 +279,8 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
         final Map<String, Result> outcomes = new ConcurrentHashMap<>();
         volatile boolean timeoutNext;
         volatile boolean shortenNext;
+        volatile QrMode nextQr = QrMode.NONE;
+        volatile String reuseNextQr;
 
         TestBank(ObjectMapper json) { this.json = json; }
 
@@ -244,18 +289,45 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
         @Override public Result provisionTemporaryAccount(AccountRequest request) {
             boolean shortWindow = shortenNext;
             shortenNext = false;
+            QrMode mode = nextQr;
+            nextQr = QrMode.NONE;
+            String reused = reuseNextQr;
+            reuseNextQr = null;
             var assignment = accounts.computeIfAbsent(request.reference(), ref -> {
                 issued.incrementAndGet();
                 // Unique even when this test suite is run twice against the same persistent test database.
                 String testNumber = "99999000" + Long.toUnsignedString(UUID.randomUUID().getLeastSignificantBits());
-                return new Assignment("A-" + ref, "Test Bank, not a live account", "Synthetic checkout", testNumber,
-                        shortWindow ? OffsetDateTime.now().plusSeconds(2).truncatedTo(ChronoUnit.MICROS) : request.expiresAt());
+                var expiry = shortWindow ? OffsetDateTime.now().plusSeconds(3).truncatedTo(ChronoUnit.MICROS) : request.expiresAt();
+                String id = "A-" + ref;
+                TransferQr qr = mode == QrMode.NONE ? null : new TransferQr(
+                        mode == QrMode.WRONG_BINDING ? "other-assignment" : id, testNumber,
+                        request.amount(), request.currency(), expiry,
+                        reused != null ? reused : qrPayload(mode, ref, request.amount()));
+                return new Assignment(id, "Test Bank, not a live account", "Synthetic checkout", testNumber, expiry, qr);
             });
             if (timeoutNext) {
                 timeoutNext = false;
                 return Result.unknown("Synthetic connection time-out");
             }
             return Result.bankAssigned(assignment);
+        }
+
+        private String qrPayload(QrMode mode, String ref, long amount) {
+            String payload = EmvcoQr.builder().schemeId("org.synthetic-issuer").merchantCode("pay-" + ref)
+                    .pointOfInitiation(mode == QrMode.STATIC ? EmvcoQr.POINT_STATIC : EmvcoQr.POINT_DYNAMIC)
+                    .amount(BigDecimal.valueOf(mode == QrMode.WRONG_AMOUNT ? amount - 1 : amount, 2).toPlainString())
+                    .merchantName(mode == QrMode.LINK ? "https://invalid.example" : "Synthetic checkout").build();
+            if (mode == QrMode.BAD_CRC) return payload.substring(0, payload.length() - 1) + "Z";
+            String extra = switch (mode) {
+                case SURCHARGE -> EmvcoQr.tlv("55", "02") + EmvcoQr.tlv("56", "1.00");
+                case SECOND_RECIPIENT -> EmvcoQr.tlv("27", EmvcoQr.tlv("00", "org.synthetic-issuer") + EmvcoQr.tlv("01", "different"));
+                default -> "";
+            };
+            if (!extra.isEmpty()) {
+                String updated = payload.substring(0, payload.length() - 8) + extra + "6304";
+                return updated + EmvcoQr.calculateCrc(updated);
+            }
+            return payload;
         }
 
         Notice deposit(String reference, String creditId, long value, String currency) {
