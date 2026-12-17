@@ -7071,6 +7071,10 @@
       },
       "PublicCheckout" : {
         "properties" : {
+          "cardPhoneRequired" : {
+            "description" : "Card payment requires the payer phone bound to this checkout; the phone itself is not returned.",
+            "type" : "boolean"
+          },
           "collector" : {
             "type" : "string"
           },

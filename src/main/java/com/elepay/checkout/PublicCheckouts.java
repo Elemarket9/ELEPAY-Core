@@ -106,7 +106,9 @@ class PublicCheckouts {
 
     record PublicCheckout(String reference, String collector, String description, String status, String currency,
                           List<PublicLine> lines, long subtotal, List<MethodTotal> methods, List<String> momoNetworks, OffsetDateTime expiresAt,
-                          OffsetDateTime paidAt, String supportReference) {}
+                          OffsetDateTime paidAt, String supportReference,
+                          @io.swagger.v3.oas.annotations.media.Schema(description = "Card payment requires the payer phone bound to this checkout; the phone itself is not returned.")
+                          boolean cardPhoneRequired) {}
 
     record RailPay(@NotBlank @Pattern(regexp = "momo|card|ghqr") String method, @Size(max = 40) String phone,
                    @Size(max = 20) String network, @Email @Size(max = 200) String email) {}
@@ -129,9 +131,11 @@ class PublicCheckouts {
             long fee = checkouts.customerFee(m, c.subtotal());
             return new MethodTotal(m, fee, c.subtotal() + fee);
         }).toList();
+        boolean cardPhoneRequired = db.sql("SELECT payer_phone IS NOT NULL FROM checkout WHERE id = :id")
+                .param("id", c.id()).query(Boolean.class).single();
         return new PublicCheckout(c.reference(), c.collectorName(), c.description(), c.status(), com.elepay.ledger.Ledger.GHS,
                 c.allocations().stream().map(a -> new PublicLine(a.merchantName(), a.kind(), a.description(), a.amount())).toList(),
-                c.subtotal(), methods, availableNetworks, c.expiresAt(), c.paidAt(), c.reference());
+                c.subtotal(), methods, availableNetworks, c.expiresAt(), c.paidAt(), c.reference(), cardPhoneRequired);
     }
 
     @GetMapping("/v1/public/checkouts/{reference}/status")

@@ -22,7 +22,7 @@ interface Line { merchant: string; kind: string; description: string | null; amo
 interface MethodTotal { method: string; fee: number; total: number }
 interface PublicCheckout {
   reference: string; collector: string; description: string | null; status: string; currency: string; lines: Line[];
-  subtotal: number; methods: MethodTotal[]; momoNetworks?: string[]; expiresAt: string; paidAt: string | null;
+  subtotal: number; methods: MethodTotal[]; momoNetworks?: string[]; cardPhoneRequired?: boolean; expiresAt: string; paidAt: string | null;
 }
 interface PaymentStatus {
   reference: string; status: string; method: string | null; fee: number; total: number;
@@ -50,6 +50,15 @@ export function checkoutMethodLabel(method: string): string {
     case "wallet": return "ELEPAY wallet";
     default: return method;
   }
+}
+
+export function cardPaymentBody(cardPhoneRequired: boolean, enteredPhone: string) {
+  if (!cardPhoneRequired) return { method: "card" };
+  const phone = normalizeGhanaPhone(enteredPhone);
+  if (!phone) {
+    throw new ApiError(400, "invalid_phone", "Enter the phone number associated with this checkout.");
+  }
+  return { method: "card", phone };
 }
 
 function methodIcon(method: string) {
@@ -116,6 +125,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
   // Only a tap at a till uses the number kept on this phone; payment links opened elsewhere never show it.
   const [payer] = useState(() => (tapped ? readPayer() : null));
   const [phone, setPhone] = useState(payer?.phone ?? "");
+  const [cardPhone, setCardPhone] = useState("");
   const [network, setNetwork] = useState(payer?.network ?? "");
   const [remember, setRemember] = useState(payer !== null);
   const [showQr, setShowQr] = useState(false);
@@ -217,7 +227,8 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
         if (tapped && method === "momo") savePayer(remember ? { phone, network } : null);
         const result = await api<PaymentStatus>(`/v1/public/checkouts/${reference}/pay`, {
           method: "POST", anonymous: true, idempotencyKey: key,
-          body: method === "momo" ? { method, phone: msisdn, network } : { method },
+          body: method === "momo" ? { method, phone: msisdn, network }
+            : method === "card" ? cardPaymentBody(checkout?.cardPhoneRequired === true, cardPhone) : { method },
         });
         if (result.qrPayload) setRailQrPayload(result.qrPayload);
         const safeUrl = safeRedirectUrl(result.redirectUrl);
@@ -501,6 +512,23 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                           </label>
                         )}
                       </div>
+                    )}
+
+                    {method === "card" && checkout.cardPhoneRequired === true && (
+                      <label style={{ marginBottom: "1rem" }}>
+                        Phone number for this checkout
+                        <input
+                          type="tel"
+                          autoComplete="tel"
+                          value={cardPhone}
+                          onChange={(e) => {
+                            clearIdempotencyKey();
+                            setCardPhone(e.target.value);
+                          }}
+                          required
+                        />
+                        <span className="small muted">Enter the number associated with this payment link.</span>
+                      </label>
                     )}
 
                     <button disabled={busy} type="submit" className="large full-width">

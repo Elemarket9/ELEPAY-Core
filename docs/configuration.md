@@ -103,6 +103,19 @@ ELEPAY does not depend on, prefer or ship any mobile money network or payment co
 
 The two mobile money switches in the Ops console (payments in, payouts) apply to every connected network, whatever it is called. The startup check reads every `elepay.rails.<name>.*` address and test-mode setting the same way, so a new network needs no change to either.
 
+### Online cards
+
+Online card acceptance is off by default. Leave `ELEPAY_CARD_ENABLED=false` until ELEPAY has a contracted acquirer and the authorized deployment has passed that acquirer's end-to-end checks. The production Compose file passes these optional settings to the Core service:
+
+| Variable | Purpose |
+| --- | --- |
+| `ELEPAY_CARD_ENABLED` | Explicit opt-in; defaults to `false`. |
+| `ELEPAY_CARD_MODE` | Use `live` in production. Simulated authorization belongs to the local test harness only. |
+| `ELEPAY_CARD_ACQUIRER_URL`, `ELEPAY_CARD_ACQUIRER_ID` | The selected acquirer's HTTPS API base URL and issued merchant/acquirer account identifier. |
+| `ELEPAY_CARD_ACQUIRER_SECRET`, `ELEPAY_CARD_WEBHOOK_SECRET` | The selected acquirer's API credential and callback signing secret. Inject these from your deployment secret manager; never commit them. |
+
+Card routing, the card payment kill switch, and custody controls are unchanged by configuring the adapter.
+
 Verification supports SMS and email webhooks. Logging is restricted to non-production profiles. For push notifications, supply one Spring bean implementing `PushService.Transport`. Without a transport, no message is marked as delivered.
 
 Migration V108 disables example routes, products, institutions and student records by their original IDs. Review any deployments that reused those IDs before upgrading. It also freezes the original unreconciled sample trust account. Configure and reconcile a real account before authorizing payouts. Existing payment and ledger records remain unchanged.
