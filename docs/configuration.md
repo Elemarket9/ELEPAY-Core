@@ -10,6 +10,8 @@
 | `ELEPAY_PUBLIC_BASE_URL` | Required, with no default. The public https address, used in payment links, receipts, QR codes, tap to pay tags and developer samples. |
 | `ELEPAY_OUTBOX_ENABLED` | Outbox dispatcher and webhook sender (default true). |
 | `ELEPAY_USSD_SECRET` | Shared secret of the connected USSD gateway (generic protocol). USSD stays disabled when unset. |
+| `ELEPAY_FIRST_ADMIN_EMAIL` | First install only. Once an account with this email has signed up and verified it, the account gets `ops_admin` and `main_admin`, recorded as a `bootstrap` grant by `deployment:first-admin-email`. The setting is ignored for good as soon as any administrator exists, so it cannot add a second one; you can remove it after the first start. |
+| `ELEPAY_STAFF_ROLE_COOLING_HOURS` | Hours before a newly granted staff role can make or check approvals (default 72). Production refuses to start below 24. Local and sandbox runs, which move no real money, use 0 under the `dev` profile. |
 | `elepay.recipient-lookup.{ttl-seconds,per-minute,per-day,misses-per-hour}` | Name confirmation lifetime and lookup limits (300, 10, 100, 10). |
 | `elepay.rails.recovery-ms`, `elepay.checkout.job-ms` | Rail status recovery and settlement/expiry job intervals. |
 | `VITE_OIDC_ISSUER`, `VITE_OIDC_CLIENT_ID` | Docker build arguments for the web app's OIDC sign-in (authorization code with PKCE). |
