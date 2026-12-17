@@ -10,6 +10,7 @@
  */
 
 import { config } from "../config";
+import { ApiError } from "../api";
 
 export type Status = "NEW" | "PREPARING" | "READY" | "SERVED" | "CANCELLED";
 export const FLOW: Status[] = ["NEW", "PREPARING", "READY", "SERVED"];
@@ -199,6 +200,11 @@ export function applySync(state: KdsState, result: SyncResult, now = Date.now())
   };
 }
 
+/** Whether a failed update is definitive rather than a retryable interruption. */
+export function isPermanentActionFailure(e: unknown): e is ApiError {
+  return e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429;
+}
+
 /** Rebuild from the newest server view even on refusal: an unchanged ticket need not appear in another sync. */
 export function settle(state: KdsState, actionId: string, result: BumpResult | null): KdsState {
   const action = state.queue.find((a) => a.actionId === actionId);
@@ -209,11 +215,26 @@ export function settle(state: KdsState, actionId: string, result: BumpResult | n
   const previous = confirmed[id];
   const server = result && (!previous || result.view.ticket.changeSeq >= previous.ticket.changeSeq)
     ? result.view : previous;
-  // Tablets upgraded with an old offline queue may have no saved server view.
-  if (!server) return { ...state, queue, cursor: 0 };
+  // A legacy cache may have no last confirmed snapshot. The full sync returns open tickets only,
+  // so a refused optimistic view cannot be left visible if the ticket is no longer open.
+  if (!server) {
+    const tickets = { ...state.tickets };
+    delete tickets[id];
+    return { ...state, queue, tickets, cursor: 0 };
+  }
   if (queue.some((a) => a.ticketId === id)) confirmed[id] = server;
   else delete confirmed[id];
   return { ...state, queue, confirmed, tickets: { ...state.tickets, [id]: withPending(server, queue) } };
+}
+
+/** Reconcile an action only when the response supplies its server outcome. */
+export function settleAcknowledgedAction(state: KdsState, actionId: string, result: BumpResult | null): KdsState {
+  // An empty or partial success response is not the same as an explicit rejection. Keep the
+  // original queued action and id so the caller can retry through the existing backoff.
+  if (!result?.view?.ticket || !Array.isArray(result.view.items) || typeof result.applied !== "boolean") {
+    throw new Error("Kitchen update acknowledgement unavailable.");
+  }
+  return settle(state, actionId, result);
 }
 
 /** Finished tickets stay briefly (so a mistaken bump can be seen) and are then dropped from the device. */

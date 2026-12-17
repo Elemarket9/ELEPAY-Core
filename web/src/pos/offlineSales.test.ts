@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
-import { isConnectionProblem, newOfflineSale, sendOfflineSales, type OfflineSale, type SaleStore } from "./offlineSales";
+import { isConnectionProblem, newOfflineSale, sendOfflineSales, persistOfflineSale, type OfflineSale, type SaleStore } from "./offlineSales";
 
 const line = { variantId: "v1", label: "Waakye", unitPricePesewas: 2500, qty: 2, seatNumber: null };
 const base = { merchantId: "m", branchId: null, terminalId: "t", cashierId: "c", lines: [line], taxPesewas: 100, cashPesewas: 6000 };
@@ -75,5 +75,63 @@ describe("offline cash sales", () => {
     }
     expect(isConnectionProblem(new TypeError("Failed to fetch"))).toBe(true);
     expect(isConnectionProblem(new ApiError(409, "x", "x"))).toBe(false);
+  });
+});
+
+describe("offline sale durability and acknowledgement", () => {
+  it.each(["PENDING", "UNRECOGNIZED", ""])("keeps a sale with a non-final acknowledgement (%s) and preserves subsequent sales", async (status) => {
+    const first = newOfflineSale(base, 1);
+    const second = newOfflineSale(base, 2);
+    const store = memory(first, second);
+    const keys: string[] = [];
+    const result = await sendOfflineSales(store, "m", async (p) => {
+      keys.push(p.idempotencyKey);
+      return { status, message: "" };
+    });
+    expect(result.sent).toBe(0);
+    expect(result.waiting).toEqual([first, second]);
+    expect(keys).toEqual([first.payload.idempotencyKey]);
+  });
+
+  it("keeps a rejected sale flagged even if the response omits a usable message", async () => {
+    const sale = newOfflineSale(base);
+    const store = memory(sale);
+    const result = await sendOfflineSales(store, "m", async () => ({ status: "REJECTED", message: " " }));
+    expect(result.sent).toBe(0);
+    expect(result.waiting[0].problem?.trim()).toBeTruthy();
+    expect((await sendOfflineSales(store, "m", async () => ({ status: "SYNCED", message: "" }))).sent).toBe(0);
+  });
+
+  it("accepts the existing conflict-resolved terminal status", async () => {
+    const sale = newOfflineSale(base);
+    const store = memory(sale);
+    const result = await sendOfflineSales(store, "m", async () => ({ status: "CONFLICT_RESOLVED", message: "" }));
+    expect(result.sent).toBe(1);
+    expect(result.waiting).toEqual([]);
+  });
+
+  it("keeps the original sale pending for a malformed successful response", async () => {
+    const sale = newOfflineSale(base);
+    const store = memory(sale);
+    const result = await sendOfflineSales(store, "m", async () => { throw new ApiError(200, "invalid_response", "Bad response"); });
+    expect(result.sent).toBe(0);
+    expect(result.waiting).toEqual([sale]);
+  });
+
+  it("reports the completed local write even when the following list read fails", async () => {
+    const sale = newOfflineSale(base);
+    const store = memory();
+    store.list = async () => { throw new Error("Read interrupted"); };
+    const result = await persistOfflineSale(store, sale);
+    expect(store.all.get(sale.id)).toEqual(sale);
+    expect(result).toEqual({ waiting: null, queueReadError: "Read interrupted" });
+  });
+
+  it("does not claim a sale is saved when the actual write fails", async () => {
+    const sale = newOfflineSale(base);
+    const store = memory();
+    store.put = async () => { throw new Error("Disk full"); };
+    await expect(persistOfflineSale(store, sale)).rejects.toThrow("Disk full");
+    expect(store.all.size).toBe(0);
   });
 });

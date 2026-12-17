@@ -6,7 +6,7 @@ import { config } from "./config";
 import { kitchenClient, learnServerTime, loadDevice, pairDevice, saveDevice, type DeviceCredential, type KitchenCall } from "./kds/device";
 import {
   applySync, backoff, bump, cancel, elapsed, groupByCourse, groupByLane, hasAutoReadyAtStation,
-  KDS_CANCEL_REASONS, LANES, load, nextStatus, save, settle, stationStatus, storageKey, urgency, visible,
+  KDS_CANCEL_REASONS, LANES, load, nextStatus, save, settle, stationStatus, storageKey, urgency, visible, isPermanentActionFailure, settleAcknowledgedAction,
   type BumpResult, type KdsState, type QueuedAction, type Status, type SyncResult, type TicketView,
 } from "./kds/engine";
 import { kitchenSetupKey, staffKitchenScope } from "./kds/setup";
@@ -353,11 +353,11 @@ function KitchenScreen({ setup, client, paired, onUnpair, onChangeStation, cache
         try {
           const result = await send(client, action);
           if (stopped) return;
-          update((s) => settle(s, action.actionId, result));
+          update((s) => settleAcknowledgedAction(s, action.actionId, result));
           if (!result.applied && result.reason === "STATUS_CHANGED") setNotice(`Order ${num(result.view)} was already updated on another screen.`);
         } catch (e) {
           if (stopped) return;
-          if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429) {
+          if (isPermanentActionFailure(e)) {
             update((s) => settle(s, action.actionId, null));
             setNotice(`Could not update order: ${e.message}`);
           } else {
