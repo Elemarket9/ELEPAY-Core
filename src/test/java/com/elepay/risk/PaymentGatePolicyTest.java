@@ -16,7 +16,7 @@ class PaymentGatePolicyTest {
         var engine = mock(RiskEngineService.class);
         var request = mock(RiskEngineService.AssessmentRequest.class);
         var assessment = mock(RiskEngineService.ComprehensiveRiskAssessment.class, RETURNS_DEEP_STUBS);
-        when(engine.assessPayment(request)).thenReturn(assessment);
+        when(engine.assessPayment(request, true)).thenReturn(assessment);
         when(request.actionType()).thenReturn("PAYOUT");
         when(assessment.decision()).thenReturn(RiskDecision.REJECT);
         when(assessment.velocityResult().allowed()).thenReturn(true);

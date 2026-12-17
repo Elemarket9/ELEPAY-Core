@@ -65,7 +65,7 @@ public class PaymentGate {
      */
     @Transactional
     public void admit(RiskEngineService.AssessmentRequest request, String payer, String boundTo, boolean approved) {
-        var assessment = engine.assessPayment(request);
+        var assessment = engine.assessPayment(request, approved);
         if (assessment.decision() == RiskDecision.REJECT) {
             String reason = reason(assessment);
             record(assessment, request, reason, null);

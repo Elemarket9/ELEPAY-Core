@@ -190,6 +190,21 @@ public class VelocityService {
         return new VelocityCheckResult(true, null, updatedStats, limits);
     }
 
+    /**
+     * Counts a payment that went over a limit but was approved by a second person, so later payments in the same
+     * windows still see it. Returns an allowed result whose totals include it.
+     */
+    @Transactional
+    public VelocityCheckResult recordApprovedOverLimit(VelocityEvent event, VelocityCheckResult refused) {
+        recordEvent(event, OffsetDateTime.now());
+        VelocityStats s = refused.stats();
+        VelocityStats updated = s == null ? null : new VelocityStats(
+                s.count1h() + 1, s.amount1h() + event.amountMinorUnits(),
+                s.count24h() + 1, s.amount24h() + event.amountMinorUnits(),
+                s.count7d() + 1, s.amount7d() + event.amountMinorUnits());
+        return new VelocityCheckResult(true, null, updated, refused.appliedLimits());
+    }
+
     @Transactional
     public void recordEvent(VelocityEvent event, OffsetDateTime timestamp) {
         String cur = normalizeCurrency(event.currency());

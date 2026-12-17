@@ -182,6 +182,17 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
     @Test
     @DisplayName("Regression: MerchantPayouts.batch enforces largePayoutPesewas dual control and LargePayoutHandler executes batch on approval")
     void testBatchPayoutDualControlAndLargePayoutHandler() {
+        approveLargeBatch(2_500_000L);
+    }
+
+    @Test
+    @DisplayName("Regression: an approved payout over the hourly limit runs, because that limit is what a merchant may pay out without approval")
+    void approvedPayoutOverTheHourlyLimitStillRuns() {
+        // Two items of GHS 30,000 make GHS 60,000, over the default GHS 50,000 an hour.
+        approveLargeBatch(3_000_000L);
+    }
+
+    private void approveLargeBatch(long eachItem) {
         UUID merchantId = UUID.randomUUID();
         String s = UUID.randomUUID().toString().substring(0, 8);
         String code = String.format("%06d", Math.abs(merchantId.hashCode()) % 900000 + 100000);
@@ -220,14 +231,13 @@ class PayoutAndKillSwitchRegressionTest extends PostgresTestBase {
         try {
             var batchInput = new MerchantPayouts.BatchInput(
                     List.of(
-                            new MerchantPayouts.ItemInput("ref-1-" + s, 2_500_000L, "momo", "mtn", "0241234567", "Kofi Mensah", null),
-                            new MerchantPayouts.ItemInput("ref-2-" + s, 2_500_000L, "momo", "mtn", "0241234568", "Ama Serwaa", null)
+                            new MerchantPayouts.ItemInput("ref-1-" + s, eachItem, "momo", "mtn", "0241234567", "Kofi Mensah", null),
+                            new MerchantPayouts.ItemInput("ref-2-" + s, eachItem, "momo", "mtn", "0241234568", "Ama Serwaa", null)
                     ),
-                    "Split large batch totaling 5M pesewas"
+                    "Split large batch of " + (2 * eachItem) + " pesewas"
             );
 
-            // The exact approval threshold is also the inclusive hourly limit.
-            // Approval is required at that boundary, without overriding a hard risk rejection.
+            // At or above the approval threshold the batch waits for a second person.
             assertThatThrownBy(() -> controller.batch(merchantId, "batch-key-" + s, batchInput))
                     .isInstanceOf(ApiException.class)
                     .hasMessageContaining("approve proposal");
