@@ -663,6 +663,11 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
     public AuthUserView updateAccountRolesAndStatus(Actor actor, UUID accountId, List<String> requestedRoles, String status) {
         actor.requireOpsAdmin();
         if (freshAuth != null) freshAuth.require("change staff roles or account status");
+        if (requestedRoles != null && requestedRoles.stream()
+                .anyMatch(r -> r != null && Actor.MAIN_ADMIN.equals(r.trim().toLowerCase(Locale.ROOT)))) {
+            // Hand-overs of main_admin (and claims) run one at a time, so two at once cannot leave two holders.
+            db.sql("SELECT pg_advisory_xact_lock(hashtext('elepay:main-admin'))").query((rs, i) -> true).single();
+        }
         AccountRow target = db.sql("""
                 SELECT id, email, phone, full_name, password_hash, roles, failed_login_attempts, locked_until, status
                 FROM auth_account WHERE id = :id FOR UPDATE""")
@@ -697,6 +702,19 @@ public class NativeAuthService implements com.elepay.common.VerifiedPhone {
                 throw ApiException.forbidden("Transfer main_admin by granting it to another administrator");
             }
             transferMain = true;
+        }
+        if (transferMain) {
+            // The caller's main_admin comes from its sign-in. Under the lock above, check the account still holds
+            // it: an earlier hand-over may have moved it after this request was signed in.
+            boolean stillMain = db.sql("""
+                    SELECT EXISTS (SELECT 1 FROM auth_account
+                    WHERE lower(email) = lower(:s) AND status = 'active'
+                      AND 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*')))""")
+                    .param("s", actor.subject()).query(Boolean.class).single();
+            if (!stillMain) {
+                throw ApiException.conflict("main_admin_moved",
+                        "The main administrator role has already been handed on; sign in again");
+            }
         }
         if (transferMain && !parseRoles(target.roles()).contains(Actor.OPS_ADMIN)) {
             // ops_admin is granted under dual control first; the hand-over itself is the holder's alone.
