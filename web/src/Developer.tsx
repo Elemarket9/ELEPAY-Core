@@ -114,7 +114,7 @@ export function DeveloperPortal() {
           {tab === "API Keys" && <ApiKeysView merchantId={merchant.id} />}
           {tab === "Webhooks" && <WebhooksView merchantId={merchant.id} />}
           {tab === "Delivery Logs & Replay" && <DeliveryLogsView merchantId={merchant.id} />}
-          {tab === "API Explorer" && <ApiExplorerView merchantId={merchant.id} />}
+          {tab === "API Explorer" && <ApiExplorerView key={merchant.id} merchantId={merchant.id} />}
           {tab === "SDK Snippets" && <SdkSnippetsView />}
           {tab === "WooCommerce Plugin" && <WooCommerceView merchantId={merchant.id} />}
         </>
@@ -707,9 +707,12 @@ function DeliveryLogsView({ merchantId }: { merchantId: string }) {
 function ApiExplorerView({ merchantId }: { merchantId: string }) {
   const [selectedEndpoint, setSelectedEndpoint] = useState("create_checkout");
   const [checkoutRef, setCheckoutRef] = useState("");
+  const [orderRef, setOrderRef] = useState("");
+  const [requestKey, setRequestKey] = useState(() => newKey());
   const [reqBody, setReqBody] = useState(`{
   "amount": 2500,
-  "description": "Order #5001"
+  "description": "Order #5001",
+  "orderReference": "STORE-5001"
 }`);
   const [resData, setResData] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -717,6 +720,7 @@ function ApiExplorerView({ merchantId }: { merchantId: string }) {
   const ENDPOINTS = [
     { id: "create_checkout", method: "POST", path: `/v1/merchants/${merchantId}/checkouts`, label: "Create Checkout Session" },
     { id: "get_checkout_status", method: "GET", path: `/v1/public/checkouts/${encodeURIComponent(checkoutRef.trim() || "YOUR_REF")}/status`, label: "Get Checkout Status" },
+    { id: "get_order_status", method: "GET", path: `/v1/merchants/${merchantId}/orders/${encodeURIComponent(orderRef.trim() || "YOUR_ORDER_REF")}`, label: "Verify a store order" },
     { id: "get_balances", method: "GET", path: `/v1/merchants/${merchantId}/balances`, label: "Get Merchant Balances" },
     { id: "list_transactions", method: "GET", path: `/v1/merchants/${merchantId}/transactions`, label: "List Transactions" },
   ];
@@ -731,11 +735,15 @@ function ApiExplorerView({ merchantId }: { merchantId: string }) {
         setResData(JSON.stringify({ error: "Enter a checkout reference first." }, null, 2));
         return;
       }
+      if (ep.id === "get_order_status" && !orderRef.trim()) {
+        setResData(JSON.stringify({ error: "Enter your store's order reference first." }, null, 2));
+        return;
+      }
       let bodyData = undefined;
       if (ep.method === "POST" && reqBody.trim()) {
         bodyData = JSON.parse(reqBody);
       }
-      const res = await api(ep.path, { method: ep.method, body: bodyData, idempotencyKey: newKey() });
+      const res = await api(ep.path, { method: ep.method, body: bodyData, idempotencyKey: ep.method === "POST" ? requestKey : undefined });
       setResData(JSON.stringify(res, null, 2));
     } catch (e) {
       setResData(JSON.stringify(e instanceof Error ? { error: e.message } : e, null, 2));
@@ -770,6 +778,9 @@ function ApiExplorerView({ merchantId }: { merchantId: string }) {
         </label>
       )}
 
+      {selectedEndpoint === "get_order_status" && <label>Store order reference
+        <input className="mono" value={orderRef} onChange={e => setOrderRef(e.target.value)} placeholder="STORE-5001" />
+      </label>}
       {ep.method === "POST" && (
         <label>Request Body (JSON)
           <textarea
@@ -777,7 +788,7 @@ function ApiExplorerView({ merchantId }: { merchantId: string }) {
             className="mono"
             style={{ width: "100%", padding: ".5rem", borderRadius: "6px", border: "1px solid var(--line)" }}
             value={reqBody}
-            onChange={(e) => setReqBody(e.target.value)}
+            onChange={(e) => { setReqBody(e.target.value); setRequestKey(newKey()); }}
           />
         </label>
       )}
@@ -814,7 +825,7 @@ function SdkSnippetsView() {
   return (
     <div>
       <div className="flex-between">
-        <h3>SDK Code Snippets</h3>
+        <h3>Store API examples</h3>
         <button
           className="small secondary"
           onClick={() => {
@@ -839,11 +850,8 @@ function SdkSnippetsView() {
 
         <label className="choice">Language:
           <select value={lang} onChange={(e) => setLang(e.target.value)} style={{ width: "auto" }}>
-            <option value="nodejs">Node.js / TypeScript</option>
+            <option value="nodejs">Node.js 20+</option>
             <option value="python">Python</option>
-            <option value="php">PHP</option>
-            <option value="java">Java 17+</option>
-            <option value="curl">cURL</option>
           </select>
         </label>
       </div>

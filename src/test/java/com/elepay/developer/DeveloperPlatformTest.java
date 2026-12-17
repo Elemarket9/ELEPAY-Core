@@ -18,40 +18,31 @@ class DeveloperPlatformTest {
     void testSnippetGenerationForMultipleLanguagesAndActions() {
         DeveloperService service = new DeveloperService(null, null, null, json, null, null);
 
-        String apiKey = "ek_live_abcdef1234567890abcdef12";
-        String baseUrl = "https://api.elepay.com";
+        String sentinelKey = "credential-must-not-be-echoed";
+        String sentinelHost = "https://configured.example.invalid";
 
-        // 1. Node.js
-        var nodeSnippet = service.generateSnippet("create_checkout", "nodejs", apiKey, baseUrl);
-        assertEquals("nodejs", nodeSnippet.language());
-        assertTrue(nodeSnippet.code().contains("ElepayClient"));
-        assertTrue(nodeSnippet.code().contains(apiKey));
-        assertTrue(nodeSnippet.code().contains(baseUrl));
-
-        // 2. Python
-        var pySnippet = service.generateSnippet("verify_payment", "python", apiKey, baseUrl);
-        assertEquals("python", pySnippet.language());
-        assertTrue(pySnippet.code().contains("verify_payment"));
-        assertTrue(pySnippet.code().contains("requests.get"));
-        assertTrue(pySnippet.code().contains(apiKey));
-
-        // 3. PHP
-        var phpSnippet = service.generateSnippet("create_checkout", "php", apiKey, baseUrl);
-        assertEquals("php", phpSnippet.language());
-        assertTrue(phpSnippet.code().contains("curl_init"));
-        assertTrue(phpSnippet.code().contains("X-Elepay-Api-Key"));
-
-        // 4. Java
-        var javaSnippet = service.generateSnippet("create_checkout", "java", apiKey, baseUrl);
-        assertEquals("java", javaSnippet.language());
-        assertTrue(javaSnippet.code().contains("HttpClient"));
-        assertTrue(javaSnippet.code().contains("HttpRequest"));
-
-        // 5. cURL
-        var curlSnippet = service.generateSnippet("create_refund", "curl", apiKey, baseUrl);
-        assertEquals("curl", curlSnippet.language());
-        assertTrue(curlSnippet.code().contains("curl -X POST"));
-        assertTrue(curlSnippet.code().contains("X-Elepay-Api-Key"));
+        for (String language : List.of("nodejs", "python")) {
+            var create = service.generateSnippet("create_checkout", language, sentinelKey, sentinelHost);
+            assertEquals(language, create.language());
+            assertTrue(create.code().contains("/v1/merchants/"));
+            assertTrue(create.code().contains("/checkouts"));
+            assertTrue(create.code().contains("orderReference"));
+            assertTrue(create.code().contains("ELEPAY_IDEMPOTENCY_KEY"));
+            assertTrue(create.code().contains("elepay-request:v2"));
+            assertTrue(create.code().contains("X-Elepay-Signature-Version"));
+            assertFalse(create.code().contains(sentinelKey) || create.code().contains(sentinelHost));
+            assertFalse(create.code().contains("returnUrl") || create.code().contains("@elepay/sdk"));
+            var status = service.generateSnippet("verify_payment", language, null, null);
+            assertTrue(status.code().contains("/orders/"));
+            assertTrue(status.code().contains("subtotal"));
+            var refund = service.generateSnippet("create_refund", language, null, null);
+            assertTrue(refund.code().contains("/allocations/"));
+        }
+        var setup = service.generateSnippet("register_webhook", "nodejs", null, null);
+        assertEquals("text", setup.language());
+        assertTrue(setup.code().contains("Developer → Webhooks"));
+        assertTrue(setup.code().contains("Elepay-Event-Id"));
+        assertEquals("nodejs", service.generateSnippet("create_checkout", "curl", null, null).language());
     }
 
     @Test
