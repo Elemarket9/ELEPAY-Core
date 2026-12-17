@@ -28,6 +28,8 @@ class StaffAccessHardeningUnitTest {
         var b = Jwt.withTokenValue("t").header("alg", "HS256").subject("a@elepay.test")
                 .issuedAt(iat).expiresAt(Instant.now().plusSeconds(3600)).claim("roles", roles);
         if (iss != null) b.claim("iss", iss);
+        // Only the native decoder marks a token as native; it never verifies another issuer's token.
+        if ("elepay-native".equals(iss)) b.header(NativeJwtDecoderConfig.NATIVE_TOKEN_HEADER, Boolean.TRUE);
         if (amr != null) b.claim("amr", amr);
         extra.forEach(b::claim);
         return b.build();
@@ -58,6 +60,10 @@ class StaffAccessHardeningUnitTest {
                 Map.of("auth_time", now.minusSeconds(900).getEpochSecond())), now, max)).isEqualTo("sign_in_too_old");
         assertThat(FreshStrongAuth.check(jwt("https://id.example", List.of(), List.of("hwk"), now.minusSeconds(3000),
                 Map.of("auth_time", now.minusSeconds(60).getEpochSecond())), now, max)).isNull();
+        // A provider's refreshed token keeps the old amr with a new iat: without auth_time it is not proof of a
+        // fresh security-key sign-in.
+        assertThat(FreshStrongAuth.check(jwt("https://id.example", List.of(), List.of("hwk"), now, Map.of()), now, max))
+                .isEqualTo("sign_in_too_old");
     }
 
     @Test
