@@ -203,6 +203,42 @@ class StaffRoleDualControlIT extends PostgresTestBase {
         assertThat(roles(target.id())).isEqualTo("user");
     }
 
+    @Test
+    void suspendingTheOtherAdministratorsDoesNotUnlockABootstrapGrant() {
+        var target = StaffTokens.account(db, "user", "active");
+        // adminA and adminB become the only administrators, and there is no main administrator. The change is
+        // committed (dual control holds in a transaction of its own) and put back afterwards.
+        record Saved(UUID id, String roles) {}
+        List<Saved> others = db.sql("""
+                SELECT id, roles FROM auth_account
+                WHERE id NOT IN (:a, :b) AND ('ops_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*'))
+                                 OR 'main_admin' = ANY (regexp_split_to_array(trim(roles), '\\s*,\\s*')))""")
+                .param("a", adminA.id()).param("b", adminB.id())
+                .query((rs, i) -> new Saved(rs.getObject("id", UUID.class), rs.getString("roles"))).list();
+        try {
+            for (Saved o : others) {
+                db.sql("UPDATE auth_account SET roles = 'user' WHERE id = :id").param("id", o.id()).update();
+            }
+            signIn(adminA);
+            var actor = Actor.current();
+            // Suspending adminB is a direct change...
+            accounts.updateAccountRolesAndStatus(actor, adminB.id(), List.of("ops_admin"), "suspended");
+            // ...but adminB still counts, so a new administrator still needs a second person.
+            assertThatThrownBy(() -> accounts.updateAccountRolesAndStatus(actor, target.id(), List.of("ops_admin"), null))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            e -> assertThat(e.code()).isEqualTo("pending_approval"));
+            assertThat(grants.history(target.id())).noneMatch(g -> "bootstrap".equals(g.kind()));
+            assertThat(roles(target.id())).isEqualTo("user");
+        } finally {
+            SecurityContextHolder.clearContext();
+            for (Saved o : others) {
+                db.sql("UPDATE auth_account SET roles = :r WHERE id = :id").param("r", o.roles()).param("id", o.id()).update();
+            }
+            db.sql("UPDATE maker_checker_proposal SET status = 'REJECTED' WHERE action_type = 'STAFF_ROLE_GRANT' "
+                    + "AND status = 'PENDING' AND resource_id = :r").param("r", target.id().toString()).update();
+        }
+    }
+
     private void signIn(StaffTokens.Account a) {
         var jwt = jwtDecoder.decode(StaffTokens.keySignIn(a, "ops_admin"));
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt,
