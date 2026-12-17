@@ -34,6 +34,9 @@ class ComplaintApi {
 
     record OpenRequest(@NotBlank String type, @NotBlank @Size(max = 2000) String description, UUID customerId) {}
 
+    /** The only moves a customer makes on their own complaint: reopen it, or withdraw it with a reason. */
+    static final java.util.Set<String> CUSTOMER_STATUSES = java.util.Set.of("REOPENED", "CLOSED");
+
     record StatusRequest(@NotBlank String status, @Size(max = 2000) String resolution) {}
 
     @PostMapping("/v1/complaints")
@@ -58,6 +61,7 @@ class ComplaintApi {
     @PostMapping("/v1/complaints/{id}/status")
     public ConsumerComplaints.Complaint status(@PathVariable UUID id, @Valid @RequestBody StatusRequest request) {
         Actor actor = Actor.current();
+        ConsumerComplaints.requireStatus(request.status());
         if (!actor.isOps()) {
             UUID customerId = db.sql("SELECT customer_id FROM consumer_complaint WHERE id = :id")
                     .param("id", id).query(UUID.class).optional()
@@ -65,6 +69,14 @@ class ComplaintApi {
             UUID mine = db.sql("SELECT id FROM customer WHERE subject = :s")
                     .param("s", actor.subject()).query(UUID.class).optional().orElse(null);
             if (mine == null || !mine.equals(customerId)) throw ApiException.forbidden("Complaint not found");
+            // A customer may reopen a decided complaint or withdraw their own, never decide it.
+            if (!CUSTOMER_STATUSES.contains(request.status())) {
+                throw ApiException.forbidden("complaint_decided_by_staff",
+                        "Only the complaints team can mark a complaint " + request.status());
+            }
+            if ("CLOSED".equals(request.status()) && (request.resolution() == null || request.resolution().isBlank())) {
+                throw ApiException.badRequest("resolution_required", "Say why you are withdrawing the complaint");
+            }
         } else {
             actor.require(Duty.COMPLAINTS);
             if (java.util.Set.of("RESOLVED", "CLOSED").contains(request.status())

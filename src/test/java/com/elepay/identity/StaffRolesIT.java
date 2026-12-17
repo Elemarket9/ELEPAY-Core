@@ -167,6 +167,30 @@ class StaffRolesIT extends PostgresTestBase {
     }
 
     @Test
+    void aCustomerCanReopenOrWithdrawTheirComplaintButNotDecideIt() {
+        String phone = TestApi.uniquePhone();
+        api.enroll(tokens.get("onboarding_officer"), "cust-" + phone, phone, "Complaining Customer");
+        String customer = api.token("cust-" + phone);
+        var opened = api.call("POST", "/v1/complaints", customer, null, Map.of("type", "FRAUD", "description", "Unknown debit"));
+        assertThat(opened.status()).as(opened.body().toString()).isEqualTo(200);
+        String path = "/v1/complaints/" + opened.body().get("id").asString() + "/status";
+
+        for (String status : List.of("RESOLVED", "PENDING_RESOLUTION")) {
+            var refused = api.call("POST", path, customer, null, Map.of("status", status, "resolution", "sorted it myself"));
+            assertThat(refused.status()).as(status).isEqualTo(403);
+        }
+        assertThat(api.call("POST", path, customer, null, Map.of("status", "CLOSED")).status()).isEqualTo(400);
+        assertThat(api.call("GET", "/v1/ops/complaints", tokens.get("disputes_officer"), null, null).body().toString())
+                .contains(opened.body().get("id").asString());
+
+        assertThat(api.call("POST", path, customer, null, Map.of("status", "CLOSED", "resolution", "Bank refunded me"))
+                .status()).isEqualTo(200);
+        assertThat(api.call("POST", path, customer, null, Map.of("status", "REOPENED")).status()).isEqualTo(200);
+        assertThat(api.call("POST", path, tokens.get("disputes_officer"), null,
+                Map.of("status", "RESOLVED", "resolution", "Debit reversed")).status()).isEqualTo(200);
+    }
+
+    @Test
     void helpIsPublicOnlyOncePublished() {
         String question = "Question " + UUID.randomUUID();
         var draft = Map.of("audience", "payer", "question", question, "answer", "An answer", "published", false);

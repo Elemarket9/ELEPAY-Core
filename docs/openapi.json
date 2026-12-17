@@ -10630,6 +10630,28 @@
         },
         "type" : "object"
       },
+      "UnrecordedSale" : {
+        "properties" : {
+          "branchId" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "itemsJson" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "problem" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "UnregisterDeviceRequest" : {
         "properties" : {
           "token" : {
@@ -13708,6 +13730,36 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/Stock"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "inventory-controller" ]
+      }
+    },
+    "/v1/inventory/stock/unrecorded-sales/{merchantId}" : {
+      "get" : {
+        "operationId" : "listUnrecordedSales",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "items" : {
+                    "$ref" : "#/components/schemas/UnrecordedSale"
+                  },
+                  "type" : "array"
                 }
               }
             },
