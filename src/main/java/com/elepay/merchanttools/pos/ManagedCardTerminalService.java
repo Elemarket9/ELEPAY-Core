@@ -94,7 +94,7 @@ public class ManagedCardTerminalService {
             }
             boolean hasOtherTender = db.sql("""
                     SELECT EXISTS (SELECT 1 FROM pos_order_split WHERE order_id = :id)
-                        OR EXISTS (SELECT 1 FROM pos_checkout_link WHERE order_id = :id AND status IN ('open','active'))
+                        OR EXISTS (SELECT 1 FROM pos_checkout_link WHERE order_id = :id AND status = 'open')
                     """).param("id", orderId).query(Boolean.class).single();
             if (hasOtherTender) throw ApiException.conflict("card_terminal_order_busy",
                     "Resolve the split bill or existing checkout before using the card reader");
@@ -135,13 +135,25 @@ public class ManagedCardTerminalService {
                 && (reference == null || !reference.matches("[A-Za-z0-9:_-]{4,128}"))) {
             throw ApiException.conflict("card_terminal_reference_missing", "Reader did not return a usable payment reference");
         }
+        try {
+            return settle(orderId, snapshot, evidence, reference, true);
+        } catch (ApiException refused) {
+            if (evidence.outcome() != ManagedCardTerminal.Outcome.CAPTURED) throw refused;
+            // The card was charged but the bill cannot take the tender now (split, or another checkout is open).
+            // Keep the provider reference for reconciliation instead of leaving the attempt WAITING for good.
+            return settle(orderId, snapshot, evidence, reference, false);
+        }
+    }
+
+    private Result settle(UUID orderId, Attempt snapshot, ManagedCardTerminal.Evidence evidence, String reference,
+                          boolean recordTender) {
         return Objects.requireNonNull(tx.execute(status -> {
             var order = lockOrder(orderId);
             var attempt = latest(orderId).orElseThrow();
             if (!attempt.sale().id().equals(snapshot.sale().id()) || !"WAITING".equals(attempt.state())) return result(attempt);
             String next = "DECLINED";
             if (evidence.outcome() == ManagedCardTerminal.Outcome.CAPTURED) {
-                if (!"PENDING".equals(order.status()) || order.paidPesewas() != order.totalPesewas() - attempt.sale().amount()) {
+                if (!recordTender || !"PENDING".equals(order.status()) || order.paidPesewas() != order.totalPesewas() - attempt.sale().amount()) {
                     next = "REVIEW";
                 } else {
                     orders.addTenderPayment(orderId, TenderType.EXTERNAL_CARD, attempt.sale().amount(), reference);

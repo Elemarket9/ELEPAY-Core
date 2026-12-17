@@ -123,6 +123,20 @@ class ManagedCardTerminalIT extends PostgresTestBase {
                 .isNotEqualTo(first);
     }
 
+    @Test void captureOnABillWithAnotherOpenCheckoutGoesToReviewAndBlocksANewCharge() {
+        reader.bind(merchant, terminal);
+        var order = newOrder();
+        var id = uuid(ok(api.call("POST", route(order), owner, UUID.randomUUID().toString(), Map.of())), "id");
+        orders.startDigital(order, "till");
+        reader.finish(id, ManagedCardTerminal.Outcome.CAPTURED);
+
+        var result = ok(api.call("POST", route(order) + "/verify", owner, null, Map.of()));
+        assertThat(result.get("state").asString()).isEqualTo("REVIEW");
+        assertThat(result.get("reference").asString()).isEqualTo("test-card-" + id);
+        assertThat(orders.listTenderPayments(order)).isEmpty();
+        assertThat(api.call("POST", route(order), owner, UUID.randomUUID().toString(), Map.of()).status()).isEqualTo(409);
+    }
+
     private UUID newOrder() {
         return uuid(ok(api.call("POST", "/v1/pos/orders", owner, UUID.randomUUID().toString(), Map.of(
                 "merchantId", merchant, "terminalId", terminal, "orderType", "TAKEAWAY", "tipPesewas", 0,
