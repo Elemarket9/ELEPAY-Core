@@ -1464,17 +1464,13 @@ public class PosOrderService {
                     .query(StockDeductionLine.class).list().stream()
                     .filter(line -> line.trackInventory() || line.hasRecipe()).toList());
             if (stockLines.isEmpty()) return;
-            // A branch sale only draws from its own location. A branchless sale needs a
-            // merchant-wide warehouse; never guess another location, even if it has stock.
-            eligible = savepointTx.execute(st -> db.sql("""
-                    SELECT id FROM inventory_warehouse
-                    WHERE merchant_id = :merchant AND branch_id IS NOT DISTINCT FROM :branch
-                      AND is_active = true
-                    ORDER BY id
-                    LIMIT 2
-                    """)
-                    .param("merchant", order.merchantId()).param("branch", order.branchId())
-                    .query(UUID.class).list());
+            // A branch sale draws from the branch's own store. A branch without one draws from the merchant-wide
+            // store (the single "Main store" the console sets up), and a branchless sale needs that store too.
+            // Never another branch's store, even if it has stock.
+            eligible = savepointTx.execute(st -> {
+                List<UUID> own = activeWarehouses(order.merchantId(), order.branchId());
+                return own.isEmpty() && order.branchId() != null ? activeWarehouses(order.merchantId(), null) : own;
+            });
         } catch (RuntimeException e) {
             log.warn("Inventory configuration lookup failed for paid POS order {}", order.id(), e);
             queueInventoryIssue("pos_inventory_location", "pos-order:" + order.id(), Map.of(
@@ -1491,7 +1487,7 @@ public class PosOrderService {
                     "reason", reason,
                     "lines", stockLines.stream().map(line -> Map.of("variantId", line.variantId(),
                             "item", line.itemName(), "quantity", line.quantity())).toList(),
-                    "action", "Configure one active warehouse for this location and reconcile this paid order."));
+                    "action", "Set up one active stock store for this branch, or one merchant-wide store, and adjust stock for this paid order."));
             return;
         }
 
@@ -1519,6 +1515,19 @@ public class PosOrderService {
                 }
             }
         }
+    }
+
+    /** Up to two active stores of the merchant at this branch, or merchant-wide ones when the branch is null. */
+    private List<UUID> activeWarehouses(UUID merchantId, UUID branchId) {
+        return db.sql("""
+                SELECT id FROM inventory_warehouse
+                WHERE merchant_id = :merchant AND branch_id IS NOT DISTINCT FROM :branch
+                  AND is_active = true
+                ORDER BY id
+                LIMIT 2
+                """)
+                .param("merchant", merchantId).param("branch", branchId)
+                .query(UUID.class).list();
     }
 
     private static Map<String, Object> inventoryIssue(PosOrder order, UUID warehouseId, StockDeductionLine item, String action) {

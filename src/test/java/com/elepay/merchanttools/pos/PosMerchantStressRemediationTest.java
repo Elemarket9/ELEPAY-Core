@@ -241,6 +241,38 @@ class PosMerchantStressRemediationTest extends PostgresTestBase {
     }
 
     @Test
+    void aBranchWithoutItsOwnStoreUsesTheMerchantWideStoreAndTheMerchantSeesUnrecordedSales() {
+        UUID saleBranch = createInventoryBranch("Store-less branch");
+        var category = catalogService.createCategory(merchantId, "Fallback Drinks");
+        var product = catalogService.createProduct(merchantId, category.id(), "Malt", "Cold", "Brand");
+        var variant = catalogService.createVariant(merchantId, product.id(), "FALLBACK-SKU", null, "Can", "{}", 100L, 200L, true);
+        var lines = List.of(new PosOrderService.OrderItemInput(variant.id(), "Malt", BigDecimal.ONE,
+                200L, 0L, 0L, "[]", null, null, null));
+
+        var unrecorded = orderService.createOrder(merchantId, saleBranch, null, null, null,
+                lines, 0L, 0L, 0L, "STANDARD");
+        assertThat(orderService.addTenderPayment(unrecorded.id(), TenderType.CASH, 200L, "CASH-NOSTORE").status())
+                .isEqualTo("PAID");
+        var visible = stockService.listUnrecordedSales(merchantId);
+        assertThat(visible).extracting(StockService.UnrecordedSale::orderId).contains(unrecorded.id());
+        assertThat(visible).filteredOn(s -> s.orderId().equals(unrecorded.id()))
+                .extracting(StockService.UnrecordedSale::problem).containsExactly("no_store");
+        assertThat(stockService.listUnrecordedSales(UUID.randomUUID())).isEmpty();
+
+        var mainStore = warehouseService.createWarehouse(merchantId, null, "MAIN", "Main store", "Accra");
+        stockService.adjustStock(mainStore.id(), variant.id(), BigDecimal.TEN,
+                MovementType.RECEIVED, null, "Stock fixture");
+        var recorded = orderService.createOrder(merchantId, saleBranch, null, null, null,
+                lines, 0L, 0L, 0L, "STANDARD");
+        assertThat(orderService.addTenderPayment(recorded.id(), TenderType.CASH, 200L, "CASH-MAIN").status())
+                .isEqualTo("PAID");
+        assertThat(stockService.getOrCreateStock(mainStore.id(), variant.id()).quantityOnHand())
+                .isEqualByComparingTo("9");
+        assertThat(stockService.listUnrecordedSales(merchantId))
+                .extracting(StockService.UnrecordedSale::orderId).doesNotContain(recorded.id());
+    }
+
+    @Test
     void untrackedProductsDoNotAlertOrDeductButRecipeIngredientsStillCount() {
         UUID branch = createInventoryBranch("Recipe branch");
         var category = catalogService.createCategory(merchantId, "Lunch");

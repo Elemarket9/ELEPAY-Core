@@ -81,6 +81,26 @@ export interface CatalogRow {
 }
 interface Category { id: string; name: string }
 interface Warehouse { id: string; code: string; name: string }
+/** A paid till sale whose stock was not taken off (see StockService.UnrecordedSale). */
+export interface UnrecordedSale { orderId: string; problem: string; branchId: string | null; itemsJson: string; createdAt: string }
+
+const UNRECORDED_REASONS: Record<string, string> = {
+  no_store: "the branch has no stock store",
+  two_stores: "more than one store could hold it",
+  not_enough_stock: "there was not enough stock recorded",
+  not_enough_ingredients: "there were not enough ingredients recorded",
+};
+
+/** One line per sale, saying why its stock was not taken off. */
+export function unrecordedSaleLine(sale: UnrecordedSale): string {
+  let items = "";
+  try {
+    const parsed = JSON.parse(sale.itemsJson) as { item?: string; quantity?: number | string }[];
+    items = parsed.filter((l) => l.item).map((l) => `${Number(l.quantity)} × ${l.item}`).join(", ");
+  } catch { /* the reason alone still helps */ }
+  const reason = UNRECORDED_REASONS[sale.problem] ?? "stock could not be updated";
+  return `${new Date(sale.createdAt).toLocaleString()}: ${items ? items + " " : ""}not taken off stock, because ${reason}`;
+}
 
 function itemLabel(r: CatalogRow) {
   return r.variantName && r.variantName !== "Standard" ? `${r.productName} (${r.variantName})` : r.productName;
@@ -96,6 +116,7 @@ async function mainWarehouse(merchantId: string): Promise<Warehouse> {
 export function InventoryAndStock({ merchantId }: { merchantId: string }) {
   const [rows, reload, loadError, loading] = useLoad<CatalogRow[]>(`/v1/inventory/catalog/merchant/${merchantId}`, []);
   const [categories, reloadCategories] = useLoad<Category[]>(`/v1/inventory/categories/merchant/${merchantId}`, []);
+  const [unrecorded] = useLoad<UnrecordedSale[]>(`/v1/inventory/stock/unrecorded-sales/${merchantId}`, []);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -159,6 +180,12 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
       {loadError && <p className="error">{loadError}</p>}
       {error && <p className="error">{error}</p>}
       {notice && <p className="notice ok">{notice}</p>}
+      {unrecorded.length > 0 && (
+        <div className="notice warn" role="alert">
+          <p>{unrecorded.length === 1 ? "1 paid sale" : `${unrecorded.length} paid sales`} did not reduce your stock. Check these items and use Update stock to correct them.</p>
+          <ul>{unrecorded.slice(0, 10).map((u) => <li key={`${u.orderId}-${u.problem}-${u.createdAt}`}>{unrecordedSaleLine(u)}</li>)}</ul>
+        </div>
+      )}
       {low.length > 0 && <p className="notice warn">Running low: {low.map((r) => `${itemLabel(r)} (${Number(r.onHand)} left)`).join(", ")}</p>}
       {adding && (
         <form className="panel" onSubmit={addProduct}>

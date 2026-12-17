@@ -158,6 +158,13 @@ public class InventoryController {
         return stockService.listLowStockAlerts(merchantId);
     }
 
+    /** Paid till sales that did not reduce stock, so the merchant can see them and adjust their stock. */
+    @GetMapping("/stock/unrecorded-sales/{merchantId}")
+    public List<StockService.UnrecordedSale> listUnrecordedSales(@PathVariable UUID merchantId) {
+        access.manage(merchantId);
+        return stockService.listUnrecordedSales(merchantId);
+    }
+
     // Batch tracking endpoints
     public record CreateBatchRequest(
             UUID warehouseId, UUID variantId, String batchNumber,

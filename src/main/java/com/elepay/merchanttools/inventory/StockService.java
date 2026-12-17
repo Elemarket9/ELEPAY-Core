@@ -292,4 +292,35 @@ public class StockService {
             .query(LowStockAlert.class)
             .list();
     }
+
+    /**
+     * A paid till sale whose stock was not taken off, so the merchant can adjust it: {@code no_store} (the branch has
+     * no stock store and there is no merchant-wide one), {@code two_stores} (more than one store could hold it),
+     * {@code not_enough_stock} or {@code not_enough_ingredients}. Items is a JSON array of item, quantity and variantId.
+     */
+    public record UnrecordedSale(UUID orderId, String problem, String branchId, String itemsJson, OffsetDateTime createdAt) {}
+
+    /** Open problems where a paid till sale did not reduce stock, newest first. Operations see the same items. */
+    public List<UnrecordedSale> listUnrecordedSales(UUID merchantId) {
+        return db.sql("""
+            SELECT CAST(details ->> 'orderId' AS uuid) AS order_id,
+                   CASE WHEN kind = 'pos_low_stock' THEN 'not_enough_stock'
+                        WHEN kind = 'pos_recipe_low_stock' THEN 'not_enough_ingredients'
+                        WHEN details ->> 'reason' = 'ambiguous_warehouse' THEN 'two_stores'
+                        ELSE 'no_store' END AS problem,
+                   details ->> 'branchId' AS branch_id,
+                   CAST(CASE WHEN details -> 'lines' IS NOT NULL THEN details -> 'lines'
+                        ELSE jsonb_build_array(jsonb_build_object('variantId', details -> 'variantId',
+                                                                  'quantity', details -> 'quantity')) END AS text) AS items_json,
+                   created_at
+            FROM ops_item
+            WHERE kind IN ('pos_inventory_location', 'pos_low_stock', 'pos_recipe_low_stock')
+              AND status = 'open' AND details ->> 'merchantId' = :merchantId
+            ORDER BY created_at DESC
+            LIMIT 100
+            """)
+            .param("merchantId", merchantId.toString())
+            .query(UnrecordedSale.class)
+            .list();
+    }
 }
