@@ -200,8 +200,11 @@ class Operations {
         }
         var apiKeys = db.sql("""
                 SELECT id, prefix AS key_prefix, COALESCE(key_type, 'legacy') AS key_type,
-                       CASE WHEN revoked_at IS NULL THEN 'active' ELSE 'revoked' END AS status,
-                       label, created_at, revoked_at
+                       CASE WHEN revoked_at IS NOT NULL THEN 'revoked'
+                            WHEN expires_at IS NOT NULL AND expires_at <= now() THEN 'expired'
+                            WHEN expires_at IS NOT NULL THEN 'expiring'
+                            ELSE 'active' END AS status,
+                       label, created_at, revoked_at, expires_at
                 FROM api_credential
                 WHERE merchant_id = :id
                 ORDER BY created_at DESC

@@ -116,6 +116,8 @@ class DeveloperPlatformTest {
                 () -> service.rotateApiKey(merchantId, keyId, "New label", "owner-1"));
         assertEquals("device_key_not_rotatable", ex.code());
         org.mockito.Mockito.verify(apiKeys, org.mockito.Mockito.never()).revoke(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verify(apiKeys, org.mockito.Mockito.never()).expireAfter(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test

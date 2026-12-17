@@ -13,6 +13,22 @@ interface ApiKey {
   createdAt: string;
   revokedAt: string | null;
   lastUsedAt: string | null;
+  /** Set after a rotation with an overlap: the key stops working at this time. */
+  expiresAt?: string | null;
+}
+
+/** Where a key stands: revoked, stopped after its overlap, still working until its overlap ends, or active. */
+export function keyState(
+  k: { revokedAt: string | null; expiresAt?: string | null },
+  now: Date = new Date(),
+): { kind: "revoked" | "expired" | "expiring" | "active"; label: string } {
+  if (k.revokedAt) return { kind: "revoked", label: "Revoked" };
+  if (k.expiresAt) {
+    const end = new Date(k.expiresAt);
+    if (end.getTime() <= now.getTime()) return { kind: "expired", label: "Replaced" };
+    return { kind: "expiring", label: `Works until ${end.toLocaleString()}` };
+  }
+  return { kind: "active", label: "Active" };
 }
 
 interface WebhookEndpoint {
@@ -175,18 +191,23 @@ function ApiKeysView({ merchantId }: { merchantId: string }) {
     }
   }
 
-  async function rotate(id: string) {
+  async function rotate(id: string, overlapHours: number) {
     if (busy) return;
-    if (!confirm("Rotate this API key? The old key will be revoked immediately and a new key generated.")) return;
+    const question = overlapHours > 0
+      ? `Rotate this API key? A new key is created and the old key keeps working for ${overlapHours} hours so your systems can switch over. Then it stops by itself.`
+      : "Replace this API key now? A new key is created and the old key stops working immediately. Use this if the old key may have leaked.";
+    if (!confirm(question)) return;
     setError(null);
     setMsg(null);
     setBusy(true);
     try {
-      const res = await api<{ apiKey: string; signingSecret?: string }>(`/v1/developer/merchants/${merchantId}/keys/${id}/rotate`, {
-        body: { label: "Rotated Key" },
+      const res = await api<{ apiKey: string; signingSecret?: string; oldKeyExpiresAt?: string | null }>(`/v1/developer/merchants/${merchantId}/keys/${id}/rotate`, {
+        body: { label: "Rotated Key", overlapHours },
       });
       setNewKeyBundle({ apiKey: res.apiKey, signingSecret: res.signingSecret });
-      setMsg("API key rotated successfully.");
+      setMsg(res.oldKeyExpiresAt
+        ? `New key created. The old key keeps working until ${new Date(res.oldKeyExpiresAt).toLocaleString()}.`
+        : "New key created. The old key has stopped working.");
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -261,16 +282,21 @@ function ApiKeysView({ merchantId }: { merchantId: string }) {
               <td className="small">{k.scopes.join(", ")}</td>
               <td className="small">{new Date(k.createdAt).toLocaleDateString()}</td>
               <td>
-                {k.revokedAt ? (
-                  <span className="tag failed">Revoked</span>
-                ) : (
-                  <span className="tag active">Active</span>
-                )}
+                {(() => {
+                  const state = keyState(k);
+                  const tag = state.kind === "active" ? "active" : state.kind === "expiring" ? "warn" : "failed";
+                  return <span className={`tag ${tag}`}>{state.label}</span>;
+                })()}
               </td>
               <td>
-                {!k.revokedAt && (
+                {(keyState(k).kind === "active" || keyState(k).kind === "expiring") && (
                   <>
-                    <button className="small secondary" disabled={busy} onClick={() => void rotate(k.id)}>Rotate</button>
+                    {keyState(k).kind === "active" && (
+                      <>
+                        <button className="small secondary" disabled={busy} onClick={() => void rotate(k.id, 24)}>Rotate</button>
+                        <button className="small secondary" disabled={busy} onClick={() => void rotate(k.id, 0)}>Replace now</button>
+                      </>
+                    )}
                     <button className="small secondary" disabled={busy} style={{ color: "#a12a1f" }} onClick={() => void revoke(k.id)}>Revoke</button>
                   </>
                 )}

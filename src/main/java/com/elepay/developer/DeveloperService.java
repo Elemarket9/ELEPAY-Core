@@ -71,11 +71,29 @@ public class DeveloperService {
 
     // --- Records / DTOs ---
 
+    /** A new key; after a rotation, {@code oldKeyExpiresAt} says until when the replaced key still works. */
     public record ApiKeyCreated(UUID id, String prefix, String apiKey, String environment, String label,
-                                List<String> scopes, OffsetDateTime createdAt, String signingSecret) {}
+                                List<String> scopes, OffsetDateTime createdAt, String signingSecret,
+                                OffsetDateTime oldKeyExpiresAt) {
+        public ApiKeyCreated(UUID id, String prefix, String apiKey, String environment, String label,
+                             List<String> scopes, OffsetDateTime createdAt, String signingSecret) {
+            this(id, prefix, apiKey, environment, label, scopes, createdAt, signingSecret, null);
+        }
 
+        ApiKeyCreated withOldKeyExpiresAt(OffsetDateTime at) {
+            return new ApiKeyCreated(id, prefix, apiKey, environment, label, scopes, createdAt, signingSecret, at);
+        }
+    }
+
+    /** {@code expiresAt} is set on a key that was rotated with an overlap: it stops working then. */
     public record ApiKeyView(UUID id, String prefix, String environment, String label, List<String> scopes,
-                             OffsetDateTime createdAt, OffsetDateTime revokedAt, OffsetDateTime lastUsedAt) {}
+                             OffsetDateTime createdAt, OffsetDateTime revokedAt, OffsetDateTime lastUsedAt,
+                             OffsetDateTime expiresAt) {}
+
+    /** How long a rotated key keeps working by default, so integrations can switch over without downtime. */
+    public static final int DEFAULT_ROTATION_OVERLAP_HOURS = 24;
+    /** The longest overlap a merchant can ask for. */
+    public static final int MAX_ROTATION_OVERLAP_HOURS = 168;
 
     public record WebhookEndpointCreated(UUID id, String url, String secret, String environment, String description,
                                          List<String> eventTypes, boolean active, OffsetDateTime createdAt) {}
@@ -126,7 +144,8 @@ public class DeveloperService {
     public List<ApiKeyView> listApiKeys(UUID merchantId, String environment) {
         access.require(merchantId, MerchantAccess.Permission.MANAGE);
         return apiKeys.listWithEnvironment(merchantId, environment).stream().map(k -> new ApiKeyView(k.id(),
-                k.prefix(), k.environment(), k.label(), k.scopes(), k.createdAt(), k.revokedAt(), k.lastUsedAt())).toList();
+                k.prefix(), k.environment(), k.label(), k.scopes(), k.createdAt(), k.revokedAt(), k.lastUsedAt(),
+                k.expiresAt())).toList();
     }
 
     @Transactional
@@ -141,7 +160,21 @@ public class DeveloperService {
 
     @Transactional
     public ApiKeyCreated rotateApiKey(UUID merchantId, UUID oldKeyId, String label, String rotatedBy) {
+        return rotateApiKey(merchantId, oldKeyId, label, DEFAULT_ROTATION_OVERLAP_HOURS, rotatedBy);
+    }
+
+    /**
+     * Issues a new key with the same environment, scopes, type and allowlist. The old key keeps working for
+     * {@code overlapHours} (0 stops it at once, for a key that may have leaked) and then stops by itself; revoking
+     * it during the overlap still stops it at once. A key that was already rotated cannot be rotated again.
+     */
+    @Transactional
+    public ApiKeyCreated rotateApiKey(UUID merchantId, UUID oldKeyId, String label, int overlapHours, String rotatedBy) {
         access.require(merchantId, MerchantAccess.Permission.MANAGE);
+        if (overlapHours < 0 || overlapHours > MAX_ROTATION_OVERLAP_HOURS) {
+            throw ApiException.badRequest("invalid_overlap",
+                    "The old key can keep working for 0 to " + MAX_ROTATION_OVERLAP_HOURS + " hours");
+        }
         var old = apiKeys.rotationSource(merchantId, oldKeyId)
                 .orElseThrow(() -> ApiException.notFound("Active API key not found to rotate"));
         if (!com.elepay.identity.ApiKeys.isRotatableKeyType(old.keyType())) {
@@ -149,15 +182,24 @@ public class DeveloperService {
                     "Paired device keys (" + old.keyType() + ") cannot be rotated via the developer portal; revoke and re-pair the device");
         }
 
-        if (!revokeApiKey(merchantId, oldKeyId, rotatedBy)) {
-            throw ApiException.conflict("api_key_already_revoked", "API key has already been revoked or rotated");
+        OffsetDateTime oldKeyExpiresAt = null;
+        if (overlapHours == 0) {
+            if (!revokeApiKey(merchantId, oldKeyId, rotatedBy)) {
+                throw ApiException.conflict("api_key_already_revoked", "API key has already been revoked or rotated");
+            }
+        } else {
+            if (!apiKeys.expireAfter(merchantId, oldKeyId, java.time.Duration.ofHours(overlapHours))) {
+                throw ApiException.conflict("api_key_already_revoked", "API key has already been revoked or rotated");
+            }
+            oldKeyExpiresAt = OffsetDateTime.now().plusHours(overlapHours);
         }
         String newLabel = (label != null && !label.isBlank()) ? label : (old.label() == null ? "Rotated key" : old.label());
         ApiKeyCreated created = createApiKey(merchantId, newLabel, old.environment(), old.scopes(),
                 old.keyType(), old.allowedIps(), rotatedBy);
         audit.record(rotatedBy, "developer.api_key_rotated", "merchant:" + merchantId,
-                Map.of("oldKeyId", oldKeyId.toString(), "newKeyId", created.id().toString()));
-        return created;
+                Map.of("oldKeyId", oldKeyId.toString(), "newKeyId", created.id().toString(),
+                        "overlapHours", overlapHours));
+        return created.withOldKeyExpiresAt(oldKeyExpiresAt);
     }
 
     // --- 2. Webhook Endpoints ---
