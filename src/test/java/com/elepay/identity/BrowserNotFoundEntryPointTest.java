@@ -48,8 +48,6 @@ class BrowserNotFoundEntryPointTest {
 
     public void knownPage() {}
 
-    public void knownPage() {}
-
     private static MockHttpServletRequest request(String method, String uri, String accept) {
         var request = new MockHttpServletRequest(method, uri);
         request.addHeader("Accept", accept);
