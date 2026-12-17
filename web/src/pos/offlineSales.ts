@@ -68,6 +68,17 @@ export function newOfflineSale(input: {
   };
 }
 
+/** A completed write is the authoritative local save. */
+export async function persistOfflineSale(store: SaleStore, sale: OfflineSale): Promise<{ waiting: OfflineSale[] | null; queueReadError: string | null }> {
+  await store.put(sale);
+  try {
+    return { waiting: await store.list(sale.merchantId), queueReadError: null };
+  } catch (e) {
+    // The transaction already committed. A list failure must not invite the cashier to save the sale again.
+    return { waiting: null, queueReadError: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /** Sends waiting sales, oldest first. Stops at the first connection problem and keeps everything not yet accepted. */
 export async function sendOfflineSales(
   store: SaleStore, merchantId: string,
@@ -79,12 +90,20 @@ export async function sendOfflineSales(
   for (const sale of sales.sort((a, b) => a.savedAt - b.savedAt)) {
     try {
       const answer = await send(sale.payload);
-      if (answer.status === "REJECTED") await store.put({ ...sale, problem: answer.message });
-      else { await store.remove(sale.id); sent++; }
+      if (answer?.status === "REJECTED") {
+        const reason = typeof answer.message === "string" ? answer.message.trim() : "";
+        await store.put({ ...sale, problem: reason || "The server rejected this sale without a reason." });
+      } else if (answer?.status === "SYNCED" || answer?.status === "CONFLICT_RESOLVED") {
+        await store.remove(sale.id);
+        sent++;
+      } else {
+        // No final acknowledgement: retain this sale and its original key for the next retry.
+        break;
+      }
     } catch (e) {
       // Signed out, too many requests, server trouble or no connection: nothing is wrong with the sale itself.
-      if (!(e instanceof ApiError) || e.status === 401 || e.status === 429 || e.status === 408 || e.status >= 500) break;
-      await store.put({ ...sale, problem: e.message });
+      if (!(e instanceof ApiError) || e.status < 400 || e.status === 401 || e.status === 429 || e.status === 408 || e.status >= 500) break;
+      await store.put({ ...sale, problem: e.message.trim() || "The server refused this sale without a reason." });
     }
   }
   return { sent, waiting: await store.list(merchantId) };
