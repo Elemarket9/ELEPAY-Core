@@ -121,6 +121,11 @@ public class InvoiceAndQuoteService {
             String notes
     ) {}
 
+    // Both document item tables use numeric(12,4) (V23). These are storage representation
+    // limits, not business policy. Reject non-representable values before computing totals.
+    private static final int QUANTITY_PRECISION = 12;
+    private static final int QUANTITY_SCALE = 4;
+
     private static List<ComputedLine> validateAndComputeLines(List<InvoiceItemCommand> items) {
         if (items == null || items.isEmpty()) {
             throw ApiException.badRequest("invalid_argument", "At least one line item is required");
@@ -136,6 +141,11 @@ public class InvoiceAndQuoteService {
             BigDecimal qty = item.quantity() != null ? item.quantity() : BigDecimal.ONE;
             if (qty.signum() <= 0) {
                 throw ApiException.badRequest("invalid_argument", "Item quantity must be positive");
+            }
+            BigDecimal normalizedQty = qty.stripTrailingZeros();
+            long integerDigits = (long) normalizedQty.precision() - normalizedQty.scale();
+            if (normalizedQty.scale() > QUANTITY_SCALE || integerDigits > QUANTITY_PRECISION - QUANTITY_SCALE) {
+                throw ApiException.badRequest("invalid_argument", "Item quantity exceeds supported storage precision");
             }
             if (item.unitPricePesewas() <= 0) {
                 throw ApiException.badRequest("invalid_argument", "Item unit price must be positive");
