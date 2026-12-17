@@ -305,4 +305,32 @@ class AdversarialWalletRiskCheckoutRegressionTest extends PostgresTestBase {
         assertThat(okGhqr.status()).isEqualTo(200);
         assertThat(okGhqr.body().get("status").asString()).isEqualTo("processing");
     }
+
+    @Test
+    void publicCardCheckoutSignalsPhoneRequirementWithoutReturningTheBoundNumber() {
+        String ownerToken = api.token("chk-card-owner-" + UUID.randomUUID());
+        UUID merchantId = createApprovedMerchant(ownerToken);
+        String boundPhone = TestApi.uniquePhone();
+        String createPath = "/v1/merchants/" + merchantId + "/checkouts";
+        for (boolean bound : List.of(true, false)) {
+            Map<String, Object> create = bound ? Map.of("amount", 5_000L, "payerPhone", "+" + boundPhone)
+                    : Map.of("amount", 5_000L);
+            var created = api.call("POST", createPath, ownerToken, UUID.randomUUID().toString(), create);
+            assertThat(created.status()).isEqualTo(200);
+            String path = "/v1/public/checkouts/" + created.body().get("reference").asString();
+            var view = api.call("GET", path, null, null, null);
+            assertThat(view.status()).isEqualTo(200);
+            assertThat(view.body().get("cardPhoneRequired").isBoolean()).isTrue();
+            assertThat(view.body().get("cardPhoneRequired").asBoolean()).isEqualTo(bound);
+            assertThat(view.body().toString()).doesNotContain(boundPhone, "payerPhone");
+            String localPhone = "0" + boundPhone.substring(3);
+            Map<String, String> payment = bound ? Map.of("method", "card", "phone", localPhone)
+                    : Map.of("method", "card");
+            var result = api.call("POST", path + "/pay", null, UUID.randomUUID().toString(), payment);
+            assertThat(result.status()).isEqualTo(200);
+            assertThat(result.body().get("status").asString()).isEqualTo("processing");
+            assertThat(result.body().get("method").asString()).isEqualTo("card");
+            assertThat(result.body().toString()).doesNotContain(boundPhone, localPhone);
+        }
+    }
 }
