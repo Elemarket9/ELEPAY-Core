@@ -89,10 +89,14 @@ class FxApi {
         } catch (SecurityException e) {
             throw new ApiException(org.springframework.http.HttpStatus.UNAUTHORIZED, "invalid_callback", e.getMessage());
         }
-        Boolean fresh = tx.execute(s -> rails.recordCallbackOnce("fx:" + partner, n.dedupeKey(), n.reference(), "fx", body));
-        if (!Boolean.TRUE.equals(fresh)) return Map.of("status", "duplicate");
-        fx.apply(n.reference(), n.status(), null, n.message());
-        return Map.of("status", "accepted");
+        // Commit the deduplication record only together with the transfer update and its ledger/outbox effects.
+        return tx.execute(s -> {
+            if (!rails.recordCallbackOnce("fx:" + partner, n.dedupeKey(), n.reference(), "fx", body)) {
+                return Map.of("status", "duplicate");
+            }
+            fx.apply(n.reference(), n.status(), null, n.message());
+            return Map.of("status", "accepted");
+        });
     }
 
     // ---- operations -----------------------------------------------------------------------
