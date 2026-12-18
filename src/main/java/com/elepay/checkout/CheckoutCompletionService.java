@@ -204,8 +204,7 @@ class CheckoutCompletionService {
         }
         db.sql("UPDATE payment_attempt SET status = 'failed' WHERE checkout_id = :c AND status = 'pending'")
                 .param("c", c.id()).update();
-        db.sql("UPDATE checkout SET status = 'open', payment_method = NULL WHERE id = :id AND status = 'processing'")
-                .param("id", c.id()).update();
+        releaseUnpaidCheckout(c.id());
     }
 
     UUID railTxOf(UUID attempt) {
@@ -376,7 +375,16 @@ class CheckoutCompletionService {
         if (checkoutId == null) return;
         store.load(checkoutId, true);
         db.sql("UPDATE payment_attempt SET status = 'failed' WHERE id = :id").param("id", event.purposeId()).update();
-        db.sql("UPDATE checkout SET status = 'open', payment_method = NULL WHERE id = :id AND status = 'processing'")
+        releaseUnpaidCheckout(checkoutId);
+    }
+
+    /** The caller holds the checkout row lock and has established there is no active payment to preserve. */
+    private void releaseUnpaidCheckout(UUID checkoutId) {
+        db.sql("""
+                UPDATE checkout
+                SET status = CASE WHEN expires_at <= clock_timestamp() THEN 'expired' ELSE 'open' END,
+                    payment_method = NULL
+                WHERE id = :id AND status = 'processing'""")
                 .param("id", checkoutId).update();
     }
 }
