@@ -567,6 +567,11 @@
           "expiresAt" : {
             "format" : "date-time",
             "type" : "string"
+          },
+          "qrPayload" : {
+            "description" : "Optional validated payment QR issued for this exact bank assignment",
+            "maxLength" : 512,
+            "type" : "string"
           }
         },
         "type" : "object"

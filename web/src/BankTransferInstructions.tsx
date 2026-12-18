@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { formatMoney } from "./money";
 import { IconCopy } from "./ui/Icons";
 
@@ -7,6 +8,7 @@ export interface BankInstructions {
   accountName: string;
   accountNumber: string;
   expiresAt: string;
+  qrPayload?: string | null;
 }
 
 type InstructionState = "preparing" | "ready" | "expired";
@@ -21,6 +23,36 @@ export function bankInstructionState(instructions: BankInstructions | null | und
     return "preparing";
   }
   return expiresAt > now ? "ready" : "expired";
+}
+
+/** Take only the optional payment payload from the current instructions; never encode account details. */
+export function activeBankQrPayload(instructions: BankInstructions | null | undefined, currency: string, now: number): string | null {
+  const payload = instructions?.qrPayload;
+  return currency === "GHS" && bankInstructionState(instructions, now) === "ready"
+    && typeof payload === "string" && payload.startsWith("000201") && payload.length <= 512 && !/[^\x20-\x7E]/.test(payload)
+    ? payload : null;
+}
+
+function BankPaymentQr({ payload }: { payload: string }) {
+  const [image, setImage] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    void QRCode.toDataURL(payload, { width: 224, margin: 4, errorCorrectionLevel: "M" })
+      .then(dataUrl => { if (current) setImage(dataUrl); })
+      .catch(() => { if (current) setImage(null); });
+    return () => { current = false; };
+  }, [payload]);
+
+  if (!image) return null;
+  return (
+    <figure style={{ margin: 0, flex: "0 1 14rem", maxWidth: "100%" }}>
+      <img src={image} width={224} height={224} alt="Bank transfer payment QR code"
+        style={{ maxWidth: "100%", height: "auto" }} />
+      <figcaption className="small muted">
+        Scan with a supported banking app. Check the recipient and exact amount before approving.
+      </figcaption>
+    </figure>
+  );
 }
 
 export function TemporaryBankTransfer({
@@ -57,7 +89,8 @@ export function TemporaryBankTransfer({
     };
   }, [expiresAt]);
 
-  const state = bankInstructionState(instructions, Date.now());
+  const now = Date.now();
+  const state = bankInstructionState(instructions, now);
   if (!instructions || state === "preparing") {
     return <p className="small" role="status">No active bank details to show. Check payment status before sending any money.</p>;
   }
@@ -78,22 +111,29 @@ export function TemporaryBankTransfer({
     }
   }
 
+  const qrPayload = activeBankQrPayload(instructions, currency, now);
+  // Unmount old image as soon as the checkout or bank assignment changes, even if encoding is still running.
+  const qrIdentity = JSON.stringify([reference, total, currency, instructions.accountNumber, instructions.accountName,
+    instructions.bankName, instructions.expiresAt, qrPayload]);
   return (
     <section className="checkout-summary-box bank-transfer-details" style={{ textAlign: "left", margin: "0.75rem 0" }} aria-label="One-time bank transfer details">
       <p className="small" style={{ marginTop: 0 }}>
         Send exactly <strong>{formatMoney(total, currency)}</strong> from your bank app before the account expires.
         Use these details for this checkout only.
       </p>
-      <dl>
-        <div><dt>Bank</dt><dd>{instructions.bankName}</dd></div>
-        <div><dt>Account name</dt><dd>{instructions.accountName}</dd></div>
-        <div><dt>Account number</dt><dd className="mono">{instructions.accountNumber}</dd></div>
-        <div><dt>Checkout reference</dt><dd className="mono">{reference}</dd></div>
-        <div>
-          <dt>Account expires</dt>
-          <dd><time dateTime={instructions.expiresAt}>{new Date(instructions.expiresAt).toLocaleString()}</time></dd>
-        </div>
-      </dl>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "1rem" }}>
+        <dl style={{ flex: "1 1 12rem", minWidth: 0 }}>
+          <div><dt>Bank</dt><dd>{instructions.bankName}</dd></div>
+          <div><dt>Account name</dt><dd>{instructions.accountName}</dd></div>
+          <div><dt>Account number</dt><dd className="mono">{instructions.accountNumber}</dd></div>
+          <div><dt>Checkout reference</dt><dd className="mono">{reference}</dd></div>
+          <div>
+            <dt>Account expires</dt>
+            <dd><time dateTime={instructions.expiresAt}>{new Date(instructions.expiresAt).toLocaleString()}</time></dd>
+          </div>
+        </dl>
+        {qrPayload && <BankPaymentQr key={qrIdentity} payload={qrPayload} />}
+      </div>
       <button type="button" className="secondary small" onClick={() => void copyAccountNumber()}>
         <IconCopy size={15} /> Copy account number
       </button>

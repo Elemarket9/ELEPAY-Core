@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { bankInstructionState, TemporaryBankTransfer } from "./BankTransferInstructions";
+import { activeBankQrPayload, bankInstructionState, TemporaryBankTransfer } from "./BankTransferInstructions";
 import { checkoutMethodLabel, resolveInitialMethod } from "./Checkout";
 
 const expiresAt = "2030-07-05T10:05:00Z";
@@ -28,10 +28,24 @@ describe("temporary bank transfer checkout", () => {
       expect(markup).toContain("120.00");
       expect(markup).toContain(expiresAt);
       expect(markup).toContain("Copy account number");
+      expect(markup).not.toContain("Bank transfer payment QR code");
       expect(markup).not.toContain("Payment received");
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it("accepts only a current, bounded partner QR payload; never derives one from manual details", () => {
+    const syntheticPayload = "000201SYNTHETIC-TEST-PAYLOAD";
+    expect(activeBankQrPayload(instructions, "GHS", beforeExpiry)).toBeNull();
+    expect(activeBankQrPayload({ ...instructions, qrPayload: syntheticPayload }, "GHS", beforeExpiry)).toBe(syntheticPayload);
+    expect(activeBankQrPayload({ ...instructions, qrPayload: syntheticPayload }, "USD", beforeExpiry)).toBeNull();
+    expect(activeBankQrPayload({ ...instructions, qrPayload: syntheticPayload }, "GHS", Date.parse(expiresAt))).toBeNull();
+    expect(activeBankQrPayload({ ...instructions, qrPayload: "000201" + "x".repeat(507) }, "GHS", beforeExpiry)).toBeNull();
+    expect(activeBankQrPayload({ ...instructions, qrPayload: "not-emv" }, "GHS", beforeExpiry)).toBeNull();
+    expect(activeBankQrPayload({ ...instructions, qrPayload: "  " }, "GHS", beforeExpiry)).toBeNull();
+    expect(activeBankQrPayload({ ...instructions, qrPayload: syntheticPayload + "\n" }, "GHS", beforeExpiry)).toBeNull();
+    expect(activeBankQrPayload({ ...instructions, qrPayload: "000201unsupported™" }, "GHS", beforeExpiry)).toBeNull();
   });
 
   it("does not show account details while issuing or when the payment window has ended", () => {

@@ -12,7 +12,21 @@ import java.time.OffsetDateTime;
 public interface TemporaryBankAccountRail extends PaymentRail {
     record AccountRequest(String reference, long amount, String currency, OffsetDateTime expiresAt) {}
 
-    record Assignment(String id, String bankName, String accountName, String accountNumber, OffsetDateTime expiresAt) {}
+    record Assignment(String id, String bankName, String accountName, String accountNumber, OffsetDateTime expiresAt,
+                      TransferQr qr) {
+        public Assignment(String id, String bankName, String accountName, String accountNumber, OffsetDateTime expiresAt) {
+            this(id, bankName, accountName, accountNumber, expiresAt, null);
+        }
+    }
+
+    /**
+     * Optional payment QR obtained from the issuer as part of this exact assignment; callers must
+     * never manufacture one. The approved adapter must verify the issuer's binding of the encoded
+     * payment recipient to the assigned account, amount, currency and expiry before forwarding it.
+     * Generic EMV tags do not prove who receives the payment.
+     */
+    record TransferQr(String assignmentId, String accountNumber, long amount, String currency,
+                      OffsetDateTime expiresAt, String payload) {}
 
     record Credit(String assignmentId, OffsetDateTime creditedAt) {}
 

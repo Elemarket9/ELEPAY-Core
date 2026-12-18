@@ -42,3 +42,25 @@ unpaid just because the checkout or account window expired.
 The receiving-account contract does not send payouts or return transfers.
 Arrange bank transfer returns in the approved partner and operations workflow;
 do not present a return as complete without partner evidence.
+
+## Optional scan-to-pay QR
+
+A partner can optionally supply a dynamic GHS payment QR for the **same**
+one-order account and exact checkout total. The bank name, account name,
+account number and amount stay visible for manual transfer. Without a valid
+partner QR, checkout shows only those manual details. This feature does
+not turn a text QR containing an account number into an interoperable payment
+code and does not register ELEPAY as a GhQR acquirer.
+
+The adapter must supply a QR routing to the receiving account it issued, not a
+static merchant code on a separate rail. Before accepting the payload, Core
+checks the dynamic payment format, Ghana/GHS, checksum and exact frozen amount.
+The checksum checks formatting, not authenticity or the recipient. The provider
+contract and authenticated assignment are what link the QR's recipient to this
+checkout; validate routing with the issuing partner before enabling it.
+
+Scan with a supported banking app and check the recipient and amount before
+approving. A QR scan by itself does not confirm a transfer. The existing
+provider callback/query and order verification flow still determines whether
+payment was received. The QR disappears with the bank details after expiry or
+when the order is paid or the transfer needs review.
