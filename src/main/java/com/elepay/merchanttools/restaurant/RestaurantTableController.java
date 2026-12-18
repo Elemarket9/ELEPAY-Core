@@ -73,11 +73,12 @@ public class RestaurantTableController {
     }
 
     @PostMapping("/{tableId}/print-bill")
-    public RestaurantTableService.RestaurantTable printBill(@PathVariable UUID tableId) {
+    public RestaurantTableService.RestaurantTable printBill(@PathVariable UUID tableId,
+            @RequestParam(required = false) UUID expectedOrderId) {
         var caller = access.operateAccess(TABLE, tableId);
         if (caller != null && caller.branchScoped()) {
             access.requireBranch(caller, tableService.tableBranchId(tableId));
         }
-        return tableService.markBillPrinted(tableId);
+        return tableService.markBillPrinted(tableId, expectedOrderId);
     }
 }

@@ -74,6 +74,7 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
   const [newTableBranch,setNewTableBranch] = useState("");
   const [plans, setPlans] = useState<FloorPlan[]>([]);
   const [tables, setTables] = useState<DiningTable[]>([]);
+  const [billRequests, setBillRequests] = useState<ReadonlySet<string>>(new Set());
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -158,6 +159,37 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
       });
     return () => {
       cancelled = true;
+    };
+  }, [merchantId, tablesPath]);
+
+  // Requests are independent from table status and may arrive from another device.
+  useEffect(() => {
+    let active = true;
+    let pending = false;
+    setBillRequests(new Set());
+    async function refreshBillRequests() {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const ids = await api<string[]>(`/v1/restaurant/waiter/${merchantId}/bill-requests`);
+        if (!active) return;
+        setBillRequests(new Set(ids));
+        // A waiter may have opened this table after the cashier opened the floor plan.
+        if (ids.length > 0) {
+          const latestTables = await api<DiningTable[]>(tablesPath);
+          if (active) setTables(latestTables);
+        }
+      } catch {
+        // Keep the floor plan usable if the bill-request list is unavailable.
+      } finally {
+        pending = false;
+      }
+    }
+    void refreshBillRequests();
+    const interval = window.setInterval(() => void refreshBillRequests(), 15000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
     };
   }, [merchantId, tablesPath]);
 
@@ -254,10 +286,7 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
   }
 
   async function setStatus(t: DiningTable, status: TableStatus) {
-    if (status === "BILL_PRINTED") {
-      await previewBill(t);
-      return;
-    }
+    if (status === "BILL_PRINTED") return;
     setError(null);
     setNotice(null);
     setBusyId(t.id);
@@ -302,15 +331,8 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
     setError(null);
     setBusyId(t.id);
     try {
-      // Do not mark an unrelated bill if a server has moved or changed the table.
-      const latest = await api<DiningTable[]>(tablesPath);
-      if (!latest.some(row => row.id === t.id && row.currentOrderId === bill.orderId)) {
-        setBillPreview(null);
-        setError("This table’s order has changed. Open its latest bill.");
-        await reloadTables();
-        return;
-      }
-      await api(`/v1/restaurant/tables/${t.id}/print-bill`, { method: "POST" });
+      await api(`/v1/restaurant/tables/${t.id}/print-bill?expectedOrderId=${encodeURIComponent(bill.orderId)}`,
+        { method: "POST" });
       setNotice(`Bill marked printed for ${t.tableNumber}.`);
       setBillPreview(null);
       await reloadTables();
@@ -462,6 +484,9 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
                         <strong style={{ fontSize: "1rem" }}>{t.tableNumber}</strong>
                         <span className={`tag ${statusTagClass(t.status)}`}>{statusLabel(t.status)}</span>
                       </div>
+                      {t.status === "OCCUPIED" && t.currentOrderId && billRequests.has(t.currentOrderId) && (
+                        <span className="tag pending">Bill requested</span>
+                      )}
                       <span className="small muted">{t.capacity} seats</span>
                       {canManageBranches && branchChoices.length>0 && <label>Branch
                         <select aria-label={`Branch for ${t.tableNumber}`} value={t.branchId??""}
@@ -484,7 +509,7 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
                       >
                         <option value="AVAILABLE">Available</option>
                         <option value="OCCUPIED">Occupied</option>
-                        <option value="BILL_PRINTED">Bill printed</option>
+                        {t.status === "BILL_PRINTED" && <option value="BILL_PRINTED">Bill printed</option>}
                         <option value="RESERVED">Reserved</option>
                         <option value="DIRTY">Needs cleaning</option>
                       </select>
