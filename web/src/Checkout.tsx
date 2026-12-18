@@ -28,11 +28,20 @@ interface PublicCheckout {
 }
 interface PaymentStatus {
   reference: string; status: string; method: string | null; fee: number; total: number;
-  railStatus: string | null; redirectUrl: string | null; message: string | null;
+  attemptId?: string | null; railStatus: string | null; redirectUrl: string | null; message: string | null;
   qrPayload?: string | null;
   bankInstructions?: BankInstructions | null;
 }
 
+
+/** An open read can overtake a slow submission; a failed *older* attempt is not its outcome. */
+export function unconfirmedCheckoutAttempt(
+  pending: { reference: string; priorAttemptId: string | null } | null,
+  status: Pick<PaymentStatus, "reference" | "status" | "railStatus" | "attemptId">,
+): boolean {
+  return pending?.reference === status.reference && status.status === "open"
+    && !(status.railStatus === "failed" && !!status.attemptId && status.attemptId !== pending.priorAttemptId);
+}
 
 export function resolveInitialMethod(methods: Pick<MethodTotal, "method">[], currentMethod?: string): string {
   if (currentMethod && methods.some((m) => m.method === currentMethod)) {
@@ -151,13 +160,14 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
   const [busy, setBusy] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
   const refreshGeneration = useRef(0);
+  const unconfirmed = useRef<{ reference: string; priorAttemptId: string | null } | null>(null);
   const keyName = `elepay.pay.${reference}`;
 
   const clearIdempotencyKey = useCallback(() => {
     try { localStorage.removeItem(keyName); } catch { /* ignore */ }
   }, [keyName]);
 
-  const refresh = useCallback(async (preserveError = false) => {
+  const refresh = useCallback(async (preserveError = false, allowManualRetry = false) => {
     const generation = ++refreshGeneration.current;
     try {
       const [c, s, signedIn] = await Promise.all([
@@ -172,10 +182,14 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
       setMethod((prev) => resolveInitialMethod(c.methods, prev || (tapped ? tapMethod(c.methods, signedIn) : undefined)));
       setStatus(s);
       if (s.qrPayload) setRailQrPayload(s.qrPayload);
-      if (s.status === "paid" || s.railStatus === "failed") {
+      const stillUnconfirmed = unconfirmedCheckoutAttempt(unconfirmed.current, s);
+      if (s.status === "paid" || (s.railStatus === "failed" && !stillUnconfirmed)) {
         clearIdempotencyKey();
       }
-      if (!preserveError) {
+      if (!preserveError && (!stillUnconfirmed || allowManualRetry)) {
+        // Manual check can show the form again, but an ambiguous read never clears its stored retry key.
+        // Keep the prior-attempt guard until the API actually resolves the submission or the next POST starts.
+        if (!stillUnconfirmed) unconfirmed.current = null;
         setError(null);
         setInterrupted(false);
       }
@@ -200,7 +214,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
   }, [refresh]);
 
   useEffect(() => {
-    if (status?.status !== "processing") return;
+    if (status?.status !== "processing" && !interrupted) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const schedule = () => {
@@ -211,7 +225,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
     };
     schedule();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [status?.status, refresh]);
+  }, [status?.status, interrupted, refresh]);
 
   // Browser URL QR for opening checkout on another device
   useEffect(() => {
@@ -289,12 +303,14 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
           }
           throw new ApiError(401, "sign_in_required", "Please sign in at /app before paying with your ELEPAY Wallet.");
         }
+        unconfirmed.current = { reference, priorAttemptId: status?.attemptId ?? null };
         submitted = true;
         await api(`/v1/checkouts/${reference}/pay/wallet`, { method: "POST", idempotencyKey: key });
       } else {
         const msisdn = normalizeGhanaPhone(phone);
         if (method === "momo" && !msisdn) throw new ApiError(400, "invalid_phone", "Enter your mobile money number, e.g. 024 123 4567");
         if (tapped && method === "momo") savePayer(remember ? { phone, network } : null);
+        unconfirmed.current = { reference, priorAttemptId: status?.attemptId ?? null };
         submitted = true;
         const result = await api<PaymentStatus>(`/v1/public/checkouts/${reference}/pay`, {
           method: "POST", anonymous: true, idempotencyKey: key,
@@ -320,6 +336,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
         setInterrupted(true);
         setError("We couldn’t confirm the payment yet. Check its status before trying again.");
       } else {
+        if (submitted) unconfirmed.current = null;
         setError(e instanceof Error ? e.message : String(e));
       }
       if (!(e instanceof ApiError && e.code === "invalid_phone")) {
@@ -465,7 +482,8 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                   <span className="spinner" />
                 </div>
                 <h2 style={{ margin: "0 0 0.3rem", fontSize: "1.1rem", color: "inherit" }}>Waiting for confirmation…</h2>
-                {status?.message && <p className="small" style={{ marginBottom: "0.65rem" }}>{status.message}</p>}
+                {status?.message && !(interrupted && status.status === "open")
+                  && <p className="small" style={{ marginBottom: "0.65rem" }}>{status.message}</p>}
                 {displayMethod === "momo" && status?.status === "processing" && (
                   <div className="notice warn" style={{ textAlign: "left", margin: "0.75rem 0" }}>
                     <strong>Approve on your phone:</strong>
@@ -496,7 +514,7 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                   </p>
                 )}
                 <div style={{ margin: "0.75rem 0" }}>
-                  <button type="button" className="secondary small" onClick={() => void refresh()}>
+                  <button type="button" className="secondary small" onClick={() => void refresh(false, true)}>
                     Check payment status
                   </button>
                 </div>

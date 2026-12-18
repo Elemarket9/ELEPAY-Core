@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, newKey } from "./api";
 import { config } from "./config";
+import { useApiQuery } from "./useApiQuery";
 
 interface MerchantView { id: string; tradingName: string; kind: string; status: string; merchantCode: string; role: string }
 
@@ -889,34 +890,34 @@ function ApiExplorerView({ merchantId }: { merchantId: string }) {
 function SdkSnippetsView() {
   const [lang, setLang] = useState("nodejs");
   const [action, setAction] = useState("create_checkout");
-  const [snippet, setSnippet] = useState<string>("Loading…");
-  const [copied, setCopied] = useState(false);
+  const path = `/v1/developer/snippets?action=${action}&language=${lang}`;
+  const query = useApiQuery<{ code: string }>(path);
+  const snippet = query.data?.code;
+  const [copyResult, setCopyResult] = useState<{ path: string; code: string; outcome: "copied" | "failed" } | null>(null);
+  const feedback = copyResult?.path === path && copyResult.code === snippet ? copyResult.outcome : null;
 
-  useEffect(() => {
-    api<{ code: string }>(`/v1/developer/snippets?action=${action}&language=${lang}`)
-      .then((res) => setSnippet(res.code))
-      .catch(() => setSnippet("// Snippet generation unavailable"));
-  }, [lang, action]);
+  async function copySnippet() {
+    if (!snippet) return;
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setCopyResult({ path, code: snippet, outcome: "copied" });
+    } catch {
+      setCopyResult({ path, code: snippet, outcome: "failed" });
+    }
+  }
 
   return (
     <div>
       <div className="flex-between">
         <h3>Store API examples</h3>
-        <button
-          className="small secondary"
-          onClick={() => {
-            navigator.clipboard.writeText(snippet);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-          }}
-        >
-          {copied ? "✓ Copied" : "Copy Code"}
+        <button type="button" className="small secondary" disabled={!snippet} onClick={() => void copySnippet()}>
+          Copy Code
         </button>
       </div>
 
       <div className="flex-row" style={{ margin: "1rem 0" }}>
         <label className="choice">Action:
-          <select value={action} onChange={(e) => setAction(e.target.value)} style={{ width: "auto" }}>
+          <select value={action} onChange={(e) => { setAction(e.target.value); setCopyResult(null); }} style={{ width: "auto" }}>
             <option value="create_checkout">Create Checkout Session</option>
             <option value="verify_payment">Verify Payment Status</option>
             <option value="create_refund">Create Refund</option>
@@ -925,14 +926,21 @@ function SdkSnippetsView() {
         </label>
 
         <label className="choice">Language:
-          <select value={lang} onChange={(e) => setLang(e.target.value)} style={{ width: "auto" }}>
+          <select value={lang} onChange={(e) => { setLang(e.target.value); setCopyResult(null); }} style={{ width: "auto" }}>
             <option value="nodejs">Node.js 20+</option>
             <option value="python">Python</option>
           </select>
         </label>
       </div>
 
-      <div className="code-box">{snippet}</div>
+      {query.loading && <p role="status">Loading example…</p>}
+      {query.error && <div className="notice error" role="alert">
+        <p>Could not load this example. {query.error}</p>
+        <button type="button" className="small secondary" onClick={query.reload}>Retry</button>
+      </div>}
+      {snippet && <div className="code-box">{snippet}</div>}
+      <p className="small muted" role="status">{feedback === "copied" ? "Code copied."
+        : feedback === "failed" ? "Clipboard unavailable. Select and copy the code manually." : null}</p>
     </div>
   );
 }
