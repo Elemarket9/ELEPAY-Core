@@ -186,7 +186,10 @@ public class RestaurantTableService {
             .query(RestaurantTable.class)
             .optional()
             .orElseThrow(() -> ApiException.notFound("Table not found"));
-        if (table.currentOrderId() != null && status != TableStatus.OCCUPIED && status != TableStatus.BILL_PRINTED) {
+        if (status == TableStatus.BILL_PRINTED) {
+            throw ApiException.conflict("bill_print_confirmation_required", "Use the bill print confirmation action");
+        }
+        if (table.currentOrderId() != null && status != TableStatus.OCCUPIED) {
             throw ApiException.conflict("table_in_use",
                     "Cannot change status to " + status.name() + " while table has an active order");
         }
@@ -266,12 +269,20 @@ public class RestaurantTableService {
 
     @Transactional
     public RestaurantTable markBillPrinted(UUID tableId) {
+        return markBillPrinted(tableId, null);
+    }
+
+    @Transactional
+    public RestaurantTable markBillPrinted(UUID tableId, UUID expectedOrderId) {
         RestaurantTable table = db.sql("SELECT " + TABLE_COLUMNS + " FROM restaurant_table WHERE id = :id FOR UPDATE")
             .param("id", tableId)
             .query(RestaurantTable.class)
             .optional()
             .orElseThrow(() -> ApiException.notFound("Table not found"));
 
+        if (expectedOrderId != null && !expectedOrderId.equals(table.currentOrderId())) {
+            throw ApiException.conflict("bill_order_changed", "This table’s order changed. Open its latest bill.");
+        }
         if (table.currentOrderId() == null) {
             throw ApiException.conflict("table_not_occupied", "Table does not have an active order");
         }
@@ -294,23 +305,6 @@ public class RestaurantTableService {
             .update();
 
         return getTable(tableId).orElseThrow();
-    }
-
-    @Transactional
-    public int markBillPrintedForOrder(UUID merchantId, UUID orderId) {
-        if (merchantId == null || orderId == null) {
-            return 0;
-        }
-        return db.sql("""
-            UPDATE restaurant_table
-            SET status = 'BILL_PRINTED'
-            WHERE merchant_id = :merchantId
-              AND current_order_id = :orderId
-              AND status = 'OCCUPIED'
-            """)
-            .param("merchantId", merchantId)
-            .param("orderId", orderId)
-            .update();
     }
 
     @Transactional

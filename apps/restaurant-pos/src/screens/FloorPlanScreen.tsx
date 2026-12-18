@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { colors, DiningTable, ElepayClient, FloorPlan, MerchantView, newKey, radius, spacing } from "@elepay/mobile-core";
 
 interface Props {
@@ -98,12 +98,14 @@ export function FloorPlanScreen({ client, merchant, onStartTableOrder }: Props) 
     }
   }
 
-  async function printBill(t: FloorTable) {
+  async function markBillPrinted(t: FloorTable) {
+    if (!t.currentOrderId) return;
     setBusyTableId(t.id);
     setNotice(null);
     setError(null);
     try {
-      await client.call(`/v1/restaurant/tables/${t.id}/print-bill`, { method: "POST" });
+      await client.call(`/v1/restaurant/tables/${t.id}/print-bill?expectedOrderId=${encodeURIComponent(t.currentOrderId)}`,
+        { method: "POST" });
       setNotice(`Bill marked printed for Table ${t.tableNumber}.`);
       await load();
     } catch (e) {
@@ -232,7 +234,7 @@ export function FloorPlanScreen({ client, merchant, onStartTableOrder }: Props) 
                         <Text style={styles.tableNum}>Table {t.tableNumber}</Text>
                         <Text style={styles.tableSeats}>{t.capacity} seats</Text>
                       </View>
-                      {t.currentOrderId && billRequests.includes(t.currentOrderId) && (
+                      {t.status === "OCCUPIED" && t.currentOrderId && billRequests.includes(t.currentOrderId) && (
                         <Text style={styles.billReqText}>BILL REQUESTED</Text>
                       )}
                       <Text
@@ -266,9 +268,16 @@ export function FloorPlanScreen({ client, merchant, onStartTableOrder }: Props) 
                             <Pressable
                               style={[styles.billBtn, isBusy && styles.btnDisabled]}
                               disabled={isBusy}
-                              onPress={() => void printBill(t)}
+                              onPress={() => Alert.alert(
+                                "Confirm bill printed",
+                                "Only mark the bill printed after it comes out of your printer.",
+                                [
+                                  { text: "Cancel", style: "cancel" },
+                                  { text: "Mark printed", onPress: () => void markBillPrinted(t) },
+                                ],
+                              )}
                             >
-                              <Text style={styles.billBtnText}>Print Bill</Text>
+                              <Text style={styles.billBtnText}>Mark bill printed</Text>
                             </Pressable>
                           )}
                           <Pressable
