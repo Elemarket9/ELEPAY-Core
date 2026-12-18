@@ -36,6 +36,7 @@ import tools.jackson.databind.ObjectMapper;
     "elepay.rails.temporary-bank-accounts.enabled=true",
     "elepay.rails.temporary-bank-accounts.rail=bank-fixture",
     "elepay.rails.recovery-enabled=false",
+    "elepay.checkout.jobs-enabled=false",
     "elepay.ingestion.callbacks.async=true"
 })
 class TemporaryBankCheckoutIT extends PostgresTestBase {
@@ -210,6 +211,55 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
                 .isEqualTo("reconciliation");
     }
 
+    @Test void confirmedUnpaidClosureReopensOnlyACheckoutStillInItsPaymentWindow() {
+        String liveCheckout = checkout("ORDER-UNPAID-LIVE", null);
+        assertThat(pay(liveCheckout, UUID.randomUUID().toString()).body().path("status").asString())
+                .isEqualTo("processing");
+        bank.closeUnpaid(railRef(liveCheckout));
+        assertThat(api.call("POST", "/v1/ops/rails/recover", ops, null, null).status()).isEqualTo(200);
+        assertThat(status(liveCheckout).path("status").asString()).isEqualTo("open");
+        assertThat(order("ORDER-UNPAID-LIVE").path("status").asString()).isEqualTo("open");
+        assertThat(creditEvents(liveCheckout)).isZero();
+
+        String expiredCheckout = checkout("ORDER-UNPAID-EXPIRED", null);
+        var pending = pay(expiredCheckout, UUID.randomUUID().toString());
+        assertThat(pending.body().path("status").asString()).isEqualTo("processing");
+        String originalRail = railRef(expiredCheckout);
+        // Advance only the fixture's deadline; the real expiry job is disabled for this test.
+        // No ledger, payment, or provider outcome is written through the database.
+        endCheckoutWindow(expiredCheckout);
+        assertThat(status(expiredCheckout).path("status").asString()).isEqualTo("processing");
+        bank.closeUnpaid(originalRail);
+        assertThat(api.call("POST", "/v1/ops/rails/recover", ops, null, null).status()).isEqualTo(200);
+        assertThat(status(expiredCheckout).path("status").asString()).isEqualTo("expired");
+        assertThat(publicCheckout(expiredCheckout).body().path("status").asString()).isEqualTo("expired");
+        assertThat(order("ORDER-UNPAID-EXPIRED").path("status").asString()).isEqualTo("expired");
+        assertThat(status(expiredCheckout).path("bankInstructions").isNull()).isTrue();
+        int issued = bank.issued.get();
+        assertThat(pay(expiredCheckout, UUID.randomUUID().toString()).status()).isEqualTo(409);
+        assertThat(bank.issued.get()).isEqualTo(issued);
+        assertThat(railRef(expiredCheckout)).isEqualTo(originalRail);
+        assertThat(creditEvents(expiredCheckout)).isZero();
+    }
+
+    @Test void confirmsAnOnTimeCreditEvenAfterTheCheckoutWindowEnds() {
+        String checkout = checkout("ORDER-ON-TIME-CONFIRMED-LATER", null);
+        assertThat(pay(checkout, UUID.randomUUID().toString()).body().path("status").asString())
+                .isEqualTo("processing");
+        var received = bank.deposit(railRef(checkout), UUID.randomUUID().toString(), 12_000, "GHS");
+        endCheckoutWindow(checkout);
+        // No reset or expiry sweep can decide the outcome of a still-pending payment.
+        assertThat(status(checkout).path("status").asString()).isEqualTo("processing");
+        assertThat(callback(received).status()).isEqualTo(200);
+        assertThat(order("ORDER-ON-TIME-CONFIRMED-LATER").path("status").asString()).isEqualTo("paid");
+        assertThat(creditEvents(checkout)).isOne();
+    }
+
+    private void endCheckoutWindow(String checkout) {
+        assertThat(db.sql("UPDATE checkout SET expires_at = clock_timestamp() WHERE reference = :ref")
+                .param("ref", checkout).update()).isOne();
+    }
+
     @Test void checkoutWithAPayerPhoneDoesNotOfferUnverifiedBankTransfer() {
         String checkout = checkout("ORDER-BOUND", "0241234567");
         assertThat(publicCheckout(checkout).body().path("methods").findValues("method").stream().map(JsonNode::asString).toList())
@@ -335,6 +385,10 @@ class TemporaryBankCheckoutIT extends PostgresTestBase {
                     value, currency, OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS).toString(), "not stored");
             outcomes.put(reference, confirmation(notice));
             return notice;
+        }
+
+        void closeUnpaid(String reference) {
+            outcomes.put(reference, Result.bankClosedUnpaid(accounts.get(reference).id()));
         }
 
         @Override public Result query(String direction, String reference, String providerReference) {
