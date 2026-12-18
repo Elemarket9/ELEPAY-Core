@@ -233,6 +233,26 @@ public class VerificationDelivery {
         log.info("Verification SMS dispatched via {} to {} for {}", smsProvider, maskPhone(phone), purposeLabel);
     }
 
+    /** A transaction receipt is sent only to a configured, idempotent production SMS relay. */
+    public void requireReceiptSmsGateway() {
+        if (!isProduction() || !"webhook".equals(smsProvider) || !smsApiUrl.startsWith("https://")
+                || smsApiKey.isBlank()) {
+            throw new IllegalStateException("Payment receipt SMS requires an authenticated HTTPS SMS webhook");
+        }
+    }
+
+    public void sendPaymentReceiptSms(String phone, String body, String idempotencyKey) {
+        requireReceiptSmsGateway();
+        var response = http.post().uri(smsApiUrl).contentType(MediaType.APPLICATION_JSON)
+                .header("Authorization", "Bearer " + smsApiKey)
+                .header("Idempotency-Key", idempotencyKey)
+                .body(Map.of("channel", "sms", "from", smsSenderId, "to", phone, "message", body))
+                .retrieve().toBodilessEntity();
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new IllegalStateException("SMS gateway did not accept payment receipt");
+        }
+    }
+
     /** Test/dev-only helper to inspect the last dispatched code for a channel and destination. */
     public DispatchedMessage lastDispatchedForTest(String channel, String destination) {
         if (isProduction()) return null;

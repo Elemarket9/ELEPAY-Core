@@ -48,6 +48,11 @@ public class CheckoutConfigService {
     public static final SettingDefinition FEE_CARD_FIXED = feeFixed("card", "card");
     public static final SettingDefinition FEE_GHQR_BPS = feeBps("ghqr", "GhQR");
     public static final SettingDefinition FEE_GHQR_FIXED = feeFixed("ghqr", "GhQR");
+    public static final SettingDefinition FEE_BANK_BPS = feeBps("bank", "bank transfer");
+    public static final SettingDefinition FEE_BANK_FIXED = feeFixed("bank", "bank transfer");
+    public static final SettingDefinition BANK_ACCOUNT_EXPIRY_MINUTES = SettingDefinition.whole(
+            "checkout.bank_account_expiry_minutes", CHECKOUT, "Bank transfer account window",
+            "Longest a one-order bank account may accept payments before its checkout expires.", "minutes", 30, 1, 480);
 
     private static SettingDefinition feeBps(String method, String name) {
         return SettingDefinition.bps("checkout.fee.customer." + method + "_bps", FEES, "Customer fee: " + name + " (%)",
@@ -78,7 +83,8 @@ public class CheckoutConfigService {
         public List<SettingDefinition> settings() {
             return List.of(MAX_ALLOCATIONS, MAX_TOTAL, DELIVERY_CONFIRM_DAYS, SETTLEMENT_DELAY_HOURS, MAX_EXPIRY_MINUTES,
                 MAX_RESERVE_BPS, POS_EXPIRY_MINUTES, POS_GHQR_EXPIRY_MINUTES, FEE_WALLET_BPS, FEE_WALLET_FIXED,
-                FEE_MOMO_BPS, FEE_MOMO_FIXED, FEE_CARD_BPS, FEE_CARD_FIXED, FEE_GHQR_BPS, FEE_GHQR_FIXED);
+                FEE_MOMO_BPS, FEE_MOMO_FIXED, FEE_CARD_BPS, FEE_CARD_FIXED, FEE_GHQR_BPS, FEE_GHQR_FIXED,
+                FEE_BANK_BPS, FEE_BANK_FIXED, BANK_ACCOUNT_EXPIRY_MINUTES);
         }
     }
 
@@ -114,6 +120,10 @@ public class CheckoutConfigService {
         return settings.getInt(POS_GHQR_EXPIRY_MINUTES);
     }
 
+    public int bankAccountExpiryMinutes() {
+        return settings.getInt(BANK_ACCOUNT_EXPIRY_MINUTES);
+    }
+
     public long calculateCustomerFee(String method, long subtotal) {
         if (method == null) throw ApiException.badRequest("invalid_method", "Payment method is required");
         SettingDefinition bps;
@@ -123,7 +133,8 @@ public class CheckoutConfigService {
             case "momo" -> { bps = FEE_MOMO_BPS; fixed = FEE_MOMO_FIXED; }
             case "card" -> { bps = FEE_CARD_BPS; fixed = FEE_CARD_FIXED; }
             case "ghqr" -> { bps = FEE_GHQR_BPS; fixed = FEE_GHQR_FIXED; }
-            default -> throw ApiException.badRequest("invalid_method", "Choose wallet, momo, card or ghqr");
+            case "bank" -> { bps = FEE_BANK_BPS; fixed = FEE_BANK_FIXED; }
+            default -> throw ApiException.badRequest("invalid_method", "Choose wallet, momo, card, ghqr or bank");
         }
         return Math.addExact(Math.multiplyExact(subtotal, settings.getLong(bps)) / 10_000L, settings.getLong(fixed));
     }

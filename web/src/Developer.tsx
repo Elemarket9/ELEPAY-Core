@@ -64,7 +64,7 @@ interface WebhookLog {
   createdAt: string;
 }
 
-const DEV_TABS = ["API Keys", "Webhooks", "Delivery Logs & Replay", "API Explorer", "SDK Snippets", "WooCommerce Plugin"] as const;
+const DEV_TABS = ["API Keys", "Checkout Return", "Webhooks", "Delivery Logs & Replay", "API Explorer", "SDK Snippets", "WooCommerce Plugin"] as const;
 
 export function DeveloperPortal() {
   const [merchants, setMerchants] = useState<MerchantView[]>([]);
@@ -112,9 +112,10 @@ export function DeveloperPortal() {
           </nav>
 
           {tab === "API Keys" && <ApiKeysView merchantId={merchant.id} />}
+          {tab === "Checkout Return" && <CheckoutReturnView key={merchant.id} merchantId={merchant.id} />}
           {tab === "Webhooks" && <WebhooksView merchantId={merchant.id} />}
           {tab === "Delivery Logs & Replay" && <DeliveryLogsView merchantId={merchant.id} />}
-          {tab === "API Explorer" && <ApiExplorerView merchantId={merchant.id} />}
+          {tab === "API Explorer" && <ApiExplorerView key={merchant.id} merchantId={merchant.id} />}
           {tab === "SDK Snippets" && <SdkSnippetsView />}
           {tab === "WooCommerce Plugin" && <WooCommerceView merchantId={merchant.id} />}
         </>
@@ -128,6 +129,81 @@ export function DeveloperPortal() {
 // -------------------------------------------------------------------------------------------------
 // 1. API Keys View
 // -------------------------------------------------------------------------------------------------
+interface StoreReturnSettings {
+  host: string | null;
+  pathTemplate: string | null;
+  dnsRecord: string | null;
+  dnsValue: string | null;
+  verifiedAt: string | null;
+}
+
+function CheckoutReturnView({ merchantId }: { merchantId: string }) {
+  const path = `/v1/merchants/${merchantId}/checkout-return`;
+  const [settings, setSettings] = useState<StoreReturnSettings | null>(null);
+  const [host, setHost] = useState("");
+  const [template, setTemplate] = useState("/order/{orderReference}");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    api<StoreReturnSettings>(path).then(value => {
+      if (!current) return;
+      setSettings(value);
+      setHost(value.host ?? "");
+      setTemplate(value.pathTemplate ?? "/order/{orderReference}");
+    }).catch(e => { if (current) setError(e instanceof Error ? e.message : String(e)); });
+    return () => { current = false; };
+  }, [path]);
+  async function update(method: "PUT" | "POST" | "DELETE") {
+    setBusy(true);
+    setError("");
+    try {
+      if (method === "DELETE") {
+        await api(path, { method });
+        setSettings({ host: null, pathTemplate: null, dnsRecord: null, dnsValue: null, verifiedAt: null });
+        setHost("");
+        setTemplate("/order/{orderReference}");
+      } else {
+        const value = await api<StoreReturnSettings>(method === "POST" ? `${path}/verify` : path, {
+          method, body: method === "PUT" ? { host: host.trim(), pathTemplate: template.trim() } : undefined,
+        });
+        setSettings(value);
+        setHost(value.host ?? "");
+        setTemplate(value.pathTemplate ?? "/order/{orderReference}");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="card">
+    <h2>Send buyers back to their order</h2>
+    <p>Use your store’s HTTPS domain. If a checkout has order reference <code>1042</code>, a path of
+      <code> /order/{"{orderReference}"}</code> returns the buyer to <code>/order/1042</code>.</p>
+    <p className="small muted">Use the order API or a verified webhook to show payment status. A return is not proof of payment.</p>
+    {error && <p className="error" role="alert">{error}</p>}
+    {settings && <>
+      <form onSubmit={event => { event.preventDefault(); void update("PUT"); }}>
+        <label>Store hostname <input required value={host} maxLength={253} placeholder="Your store hostname"
+          onChange={event => setHost(event.target.value)} /></label>
+        <label>Order path <input required value={template} maxLength={400}
+          onChange={event => setTemplate(event.target.value)} /></label>
+        <button disabled={busy}>Save checkout return</button>
+      </form>
+      {settings.host && <div className="notice info">
+        {settings.verifiedAt ? <p>Verified: {settings.host}. Enabled for new checkouts with an order reference.</p>
+          : <p>Add this TXT record to your DNS, then verify the hostname.</p>}
+        <p>Record name: <code>{settings.dnsRecord}</code><br />Value: <code>{settings.dnsValue}</code></p>
+        {!settings.verifiedAt && <button type="button" disabled={busy} onClick={() => void update("POST")}>Verify domain</button>}
+        <button type="button" className="secondary" disabled={busy} onClick={() => {
+          if (window.confirm("Disable returns to this domain, including links already created?")) void update("DELETE");
+        }}>Disable return</button>
+      </div>}
+    </>}
+  </section>;
+}
+
 function ApiKeysView({ merchantId }: { merchantId: string }) {
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [envFilter, setEnvFilter] = useState<string>("all");
@@ -707,9 +783,12 @@ function DeliveryLogsView({ merchantId }: { merchantId: string }) {
 function ApiExplorerView({ merchantId }: { merchantId: string }) {
   const [selectedEndpoint, setSelectedEndpoint] = useState("create_checkout");
   const [checkoutRef, setCheckoutRef] = useState("");
+  const [orderRef, setOrderRef] = useState("");
+  const [requestKey, setRequestKey] = useState(() => newKey());
   const [reqBody, setReqBody] = useState(`{
   "amount": 2500,
-  "description": "Order #5001"
+  "description": "Order #5001",
+  "orderReference": "STORE-5001"
 }`);
   const [resData, setResData] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -717,6 +796,7 @@ function ApiExplorerView({ merchantId }: { merchantId: string }) {
   const ENDPOINTS = [
     { id: "create_checkout", method: "POST", path: `/v1/merchants/${merchantId}/checkouts`, label: "Create Checkout Session" },
     { id: "get_checkout_status", method: "GET", path: `/v1/public/checkouts/${encodeURIComponent(checkoutRef.trim() || "YOUR_REF")}/status`, label: "Get Checkout Status" },
+    { id: "get_order_status", method: "GET", path: `/v1/merchants/${merchantId}/orders/${encodeURIComponent(orderRef.trim() || "YOUR_ORDER_REF")}`, label: "Verify a store order" },
     { id: "get_balances", method: "GET", path: `/v1/merchants/${merchantId}/balances`, label: "Get Merchant Balances" },
     { id: "list_transactions", method: "GET", path: `/v1/merchants/${merchantId}/transactions`, label: "List Transactions" },
   ];
@@ -731,11 +811,15 @@ function ApiExplorerView({ merchantId }: { merchantId: string }) {
         setResData(JSON.stringify({ error: "Enter a checkout reference first." }, null, 2));
         return;
       }
+      if (ep.id === "get_order_status" && !orderRef.trim()) {
+        setResData(JSON.stringify({ error: "Enter your store's order reference first." }, null, 2));
+        return;
+      }
       let bodyData = undefined;
       if (ep.method === "POST" && reqBody.trim()) {
         bodyData = JSON.parse(reqBody);
       }
-      const res = await api(ep.path, { method: ep.method, body: bodyData, idempotencyKey: newKey() });
+      const res = await api(ep.path, { method: ep.method, body: bodyData, idempotencyKey: ep.method === "POST" ? requestKey : undefined });
       setResData(JSON.stringify(res, null, 2));
     } catch (e) {
       setResData(JSON.stringify(e instanceof Error ? { error: e.message } : e, null, 2));
@@ -770,6 +854,9 @@ function ApiExplorerView({ merchantId }: { merchantId: string }) {
         </label>
       )}
 
+      {selectedEndpoint === "get_order_status" && <label>Store order reference
+        <input className="mono" value={orderRef} onChange={e => setOrderRef(e.target.value)} placeholder="STORE-5001" />
+      </label>}
       {ep.method === "POST" && (
         <label>Request Body (JSON)
           <textarea
@@ -777,7 +864,7 @@ function ApiExplorerView({ merchantId }: { merchantId: string }) {
             className="mono"
             style={{ width: "100%", padding: ".5rem", borderRadius: "6px", border: "1px solid var(--line)" }}
             value={reqBody}
-            onChange={(e) => setReqBody(e.target.value)}
+            onChange={(e) => { setReqBody(e.target.value); setRequestKey(newKey()); }}
           />
         </label>
       )}
@@ -814,7 +901,7 @@ function SdkSnippetsView() {
   return (
     <div>
       <div className="flex-between">
-        <h3>SDK Code Snippets</h3>
+        <h3>Store API examples</h3>
         <button
           className="small secondary"
           onClick={() => {
@@ -839,11 +926,8 @@ function SdkSnippetsView() {
 
         <label className="choice">Language:
           <select value={lang} onChange={(e) => setLang(e.target.value)} style={{ width: "auto" }}>
-            <option value="nodejs">Node.js / TypeScript</option>
+            <option value="nodejs">Node.js 20+</option>
             <option value="python">Python</option>
-            <option value="php">PHP</option>
-            <option value="java">Java 17+</option>
-            <option value="curl">cURL</option>
           </select>
         </label>
       </div>

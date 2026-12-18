@@ -11,6 +11,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import tools.jackson.databind.JsonNode;
 
 /** Platform API orders, scoped credentials, delegated withdrawals and event recovery. */
+@org.springframework.test.context.TestPropertySource(properties = "elepay.rails.recovery-enabled=false")
 class PlatformApiIT extends PostgresTestBase {
     @LocalServerPort int port;
     @Autowired Ledger ledger;
@@ -185,6 +186,76 @@ class PlatformApiIT extends PostgresTestBase {
         assertThat(withKey("POST", "/v1/merchants/" + marketplace + "/payout-batches", collect, UUID.randomUUID().toString(),
                 Map.of("items", List.of(Map.of("reference", "x", "amount", 1, "type", "momo", "network", "mtn",
                         "accountNumber", "0245550005", "accountName", "X")))).status()).isEqualTo(403);
+    }
+
+    @Test
+    void singleStoreSignsCheckoutRetriesAndConfirmsPaidByOrderReference() {
+        String owner = api.token("test-store-" + UUID.randomUUID());
+        UUID store = merchant(owner, "Single store " + UUID.randomUUID(), "merchant");
+        String base = "/v1/merchants/" + store;
+        JsonNode bundle = api.call("POST", base + "/api-keys", owner, null,
+                Map.of("label", "store", "scopes", List.of("view", "collect"), "keyType", "secret")).body();
+        String apiKey = bundle.get("secret").asString();
+        String signingSecret = bundle.get("signingSecret").asString();
+        String checkoutPath = base + "/checkouts";
+        String key = UUID.randomUUID().toString();
+        String body = "{\"amount\":12000,\"orderReference\":\"STORE-1042\"}";
+        var created = signedStorePost(checkoutPath, body, key, apiKey, signingSecret);
+        assertThat(created.status()).as(created.body().toString()).isEqualTo(200);
+        String reference = created.body().get("reference").asString();
+        assertThat(created.body().get("payUrl").asString()).endsWith("/pay/" + reference);
+        assertThat(signedStorePost(checkoutPath, body, key, apiKey, signingSecret).body()).isEqualTo(created.body());
+
+        String orderPath = base + "/orders/STORE-1042";
+        assertThat(withKey("GET", orderPath, apiKey, null, null).body().get("status").asString()).isEqualTo("open");
+        String publicCheckout = "/v1/public/checkouts/" + reference;
+        var offered = api.call("GET", publicCheckout, null, null, null);
+        assertThat(offered.status()).isEqualTo(200);
+        assertThat(offered.body().path("methods").findValues("method").stream().map(JsonNode::asString).toList())
+                .doesNotContain("bank");
+        assertThat(api.call("POST", publicCheckout + "/pay", null, UUID.randomUUID().toString(),
+                Map.of("method", "bank")).status()).isEqualTo(422);
+        assertThat(withKey("GET", orderPath, apiKey, null, null).body().get("status").asString()).isEqualTo("open");
+
+        // Provider accepts the charge, but the phone never sees a definitive response.
+        var initiated = api.call("POST", "/v1/public/checkouts/" + reference + "/pay", null, UUID.randomUUID().toString(),
+                Map.of("method", "momo", "phone", "0245550002", "network", "mtn"));
+        assertThat(initiated.status()).as(initiated.body().toString()).isEqualTo(200);
+        assertThat(initiated.body().get("status").asString()).isEqualTo("processing");
+        assertThat(initiated.body().get("railStatus").asString()).isEqualTo("unknown");
+        assertThat(withKey("GET", orderPath, apiKey, null, null).body().get("status").asString()).isEqualTo("processing");
+        String eventsPath = base + "/events?after=0";
+        var beforeConfirmation = withKey("GET", eventsPath, apiKey, null, null);
+        assertThat(beforeConfirmation.status()).isEqualTo(200);
+        assertThat(beforeConfirmation.body().findValues("type").stream().map(JsonNode::asString).toList())
+                .doesNotContain("checkout.paid");
+
+        // No browser return or payment retry. Core asks the provider from the server.
+        assertThat(api.call("POST", "/v1/ops/rails/recover", ops, null, null).status()).isEqualTo(200);
+
+        var verified = withKey("GET", orderPath, apiKey, null, null);
+        assertThat(verified.status()).isEqualTo(200);
+        assertThat(verified.body().get("status").asString()).isEqualTo("paid");
+        assertThat(verified.body().get("reference").asString()).isEqualTo(reference);
+        assertThat(verified.body().get("subtotal").asLong()).isEqualTo(12000L);
+        var events = withKey("GET", eventsPath, apiKey, null, null);
+        assertThat(events.status()).isEqualTo(200);
+        assertThat(java.util.stream.StreamSupport.stream(events.body().spliterator(), false)
+                .filter(e -> e.path("type").asString().equals("checkout.paid")
+                        && e.path("aggregateId").asString().equals(reference))
+                .count()).isEqualTo(1L);
+    }
+
+    private TestApi.Response signedStorePost(String path, String body, String key, String apiKey, String secret) {
+        String t = Long.toString(java.time.Instant.now().getEpochSecond());
+        String nonce = UUID.randomUUID().toString();
+        String signature = com.elepay.identity.RequestSigningFilter.computeSignatureV2(secret, t, "POST", path, "", nonce, key, body);
+        return api.http.post().uri(path).contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .header("X-Elepay-Api-Key", apiKey).header("Idempotency-Key", key)
+                .header("X-Elepay-Timestamp", t).header("X-Elepay-Nonce", nonce)
+                .header("X-Elepay-Signature-Version", "2").header("X-Elepay-Enforce-Signature", "true")
+                .header("X-Elepay-Signature", signature).body(body)
+                .exchange((rq, rs) -> new TestApi.Response(rs.getStatusCode().value(), read(rs)));
     }
 
     @Test

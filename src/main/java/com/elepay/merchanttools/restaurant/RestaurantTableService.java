@@ -269,12 +269,20 @@ public class RestaurantTableService {
 
     @Transactional
     public RestaurantTable markBillPrinted(UUID tableId) {
+        return markBillPrinted(tableId, null);
+    }
+
+    @Transactional
+    public RestaurantTable markBillPrinted(UUID tableId, UUID expectedOrderId) {
         RestaurantTable table = db.sql("SELECT " + TABLE_COLUMNS + " FROM restaurant_table WHERE id = :id FOR UPDATE")
             .param("id", tableId)
             .query(RestaurantTable.class)
             .optional()
             .orElseThrow(() -> ApiException.notFound("Table not found"));
 
+        if (expectedOrderId != null && !expectedOrderId.equals(table.currentOrderId())) {
+            throw ApiException.conflict("bill_order_changed", "This table’s order changed. Open its latest bill.");
+        }
         if (table.currentOrderId() == null) {
             throw ApiException.conflict("table_not_occupied", "Table does not have an active order");
         }

@@ -40,6 +40,12 @@ class CheckoutCompletionService {
     private ApplicationEventPublisher events;
     private com.elepay.wallet.TransferLimits transferLimits;
     private com.elepay.risk.PaymentGate riskEngine;
+    private CheckoutReceiptSms receiptSms;
+
+    @Autowired
+    void setReceiptSms(CheckoutReceiptSms receiptSms) {
+        this.receiptSms = receiptSms;
+    }
 
     @Autowired(required = false)
     void setEvents(ApplicationEventPublisher events) {
@@ -111,7 +117,9 @@ class CheckoutCompletionService {
         UUID attempt = UUID.randomUUID();
         db.sql("INSERT INTO payment_attempt (id, checkout_id, method, status) VALUES (:id, :c, 'wallet', 'succeeded')")
                 .param("id", attempt).param("c", c.id()).update();
-        complete(c, "wallet", CustomerDirectory.available(customer), customer, fee, total);
+        String receiptPhone = receiptSms != null && receiptSms.enabled()
+                ? customers.phoneOf(customer).orElse(null) : null;
+        complete(c, "wallet", CustomerDirectory.available(customer), customer, fee, total, receiptPhone);
         UUID journal = db.sql("SELECT journal_tx FROM checkout WHERE id = :c").param("c", c.id()).query(UUID.class).single();
         customers.recordOperation(References.next("WLT"), customer, "payment", total, "completed",
                 c.collectorName() + " " + c.reference(), journal, c.id());
@@ -126,6 +134,9 @@ class CheckoutCompletionService {
         if (current.status().equals("paid")) return status(reference);
         String boundPhone = db.sql("SELECT payer_phone FROM checkout WHERE reference = :r")
                 .param("r", reference).query(String.class).optional().orElse(null);
+        if ("bank".equals(method) && boundPhone != null) {
+            throw ApiException.unprocessable("bank_transfer_not_allowed", "A bank transfer cannot verify this checkout's payer phone");
+        }
         if (boundPhone != null && (msisdn == null || !boundPhone.equals(msisdn))) {
             throw new ApiException(org.springframework.http.HttpStatus.FORBIDDEN,
                     "payer_phone_mismatch", "This checkout is bound to a different phone number");
@@ -143,15 +154,25 @@ class CheckoutCompletionService {
                     c.collectorId().toString(), null, null, msisdn, network, null, false, false, false, false, false, null), null, c.reference(), false);
         }
         UUID attempt = UUID.randomUUID();
-        var tx = rails.create(rails.defaultRail(), "charge", "checkout", attempt, total,
-                new RailTransactions.Request(method, msisdn, network, email, null,
-                        c.collectorName() + " " + c.reference(), returnUrl, null, null, null, null, null));
+        RailTransactions.RailTx tx;
+        if ("bank".equals(method)) {
+            var configuredExpiry = OffsetDateTime.now().plusMinutes(config.bankAccountExpiryMinutes());
+            var bankExpiry = c.expiresAt().isBefore(configuredExpiry) ? c.expiresAt() : configuredExpiry;
+            tx = rails.createTemporaryBankCharge(attempt, total, bankExpiry);
+        } else {
+            tx = rails.create(rails.defaultRail(), "charge", "checkout", attempt, total,
+                    new RailTransactions.Request(method, msisdn, network, email, null,
+                            c.collectorName() + " " + c.reference(), returnUrl, null, null, null, null, null));
+        }
         db.sql("INSERT INTO payment_attempt (id, checkout_id, method, rail_tx, status) VALUES (:id, :c, :m, :tx, 'pending')")
                 .param("id", attempt).param("c", c.id()).param("m", method).param("tx", tx.id()).update();
         db.sql("UPDATE checkout SET status = 'processing', payment_method = :m, customer_fee = :fee WHERE id = :id")
                 .param("m", method).param("fee", fee).param("id", c.id()).update();
-        String msg = "ghqr".equals(method) ? "Scan the GhQR code to complete payment"
-                : "Approve the payment on your phone";
+        String msg = switch (method) {
+            case "bank" -> "Waiting for bank transfer instructions";
+            case "ghqr" -> "Scan the GhQR code to complete payment";
+            default -> "Approve the payment on your phone";
+        };
         return new PaymentResult(c.reference(), "processing", method, c.subtotal(), fee, total, attempt, "created", null, msg);
     }
 
@@ -174,7 +195,8 @@ class CheckoutCompletionService {
             var txOpt = rails.find(railTxId);
             if (txOpt.isPresent()) {
                 String rs = txOpt.get().status();
-                if ("created".equals(rs) || "pending".equals(rs) || "unknown".equals(rs) || "succeeded".equals(rs)) {
+                if (("bank".equals(txOpt.get().channel()) && !"failed".equals(rs))
+                        || "created".equals(rs) || "pending".equals(rs) || "unknown".equals(rs) || "succeeded".equals(rs)) {
                     throw ApiException.conflict("rail_in_flight",
                             "Cannot reset checkout while payment rail transaction is " + rs + "; wait for finality or run rail recovery");
                 }
@@ -200,22 +222,40 @@ class CheckoutCompletionService {
                         rs.getObject(4, UUID.class))).optional();
         String railStatus = null;
         String redirect = null;
+        RailTransactions.BankInstructions bankInstructions = null;
+        boolean bankWindowEnded = false;
+        boolean bankNeedsReview = false;
+        Long frozenBankAmount = null;
         if (attempt.isPresent() && attempt.get().railTx() != null) {
             var tx = rails.find(attempt.get().railTx()).orElseThrow();
             railStatus = tx.status();
             redirect = tx.status().equals("pending") ? tx.redirectUrl() : null;
+            if ("bank".equals(tx.channel()) && "processing".equals(c.status())) {
+                frozenBankAmount = tx.amount();
+                bankNeedsReview = rails.bankTransferNeedsReview(tx.id());
+                if (!bankNeedsReview && Set.of("pending", "unknown").contains(tx.status())) {
+                    bankInstructions = rails.bankInstructions(tx.id()).orElse(null);
+                }
+                bankWindowEnded = rails.bankInstructionWindowEnded(tx.id());
+            }
         }
         String method = c.paymentMethod() != null ? c.paymentMethod() : attempt.map(Attempt::method).orElse(null);
-        long fee = method == null ? 0 : (c.totalPaid() != null ? c.customerFee() : config.calculateCustomerFee(method, c.subtotal()));
+        long fee = method == null ? 0 : ((c.totalPaid() != null || frozenBankAmount != null)
+                ? c.customerFee() : config.calculateCustomerFee(method, c.subtotal()));
         String message = switch (c.status()) {
             case "paid" -> "Payment received";
-            case "processing" -> "Waiting for payment confirmation. You can safely reopen this link with reference " + c.reference();
+            case "processing" -> {
+                if (bankNeedsReview) yield "Your bank transfer needs review. Do not send another transfer.";
+                if (bankWindowEnded) yield "The bank transfer window ended. Do not send another transfer until the bank confirms this payment.";
+                yield "Waiting for payment confirmation. You can safely reopen this link with reference " + c.reference();
+            }
             case "expired" -> "This checkout expired before payment";
             default -> attempt.filter(a -> a.status().equals("failed")).isPresent()
                     ? "The last payment attempt failed. You can try again." : "Awaiting payment";
         };
-        return new PaymentResult(c.reference(), c.status(), method, c.subtotal(), fee, c.subtotal() + fee,
-                attempt.map(Attempt::id).orElse(null), railStatus, redirect, message);
+        return new PaymentResult(c.reference(), c.status(), method, c.subtotal(), fee,
+                frozenBankAmount != null ? frozenBankAmount : Math.addExact(c.subtotal(), fee),
+                attempt.map(Attempt::id).orElse(null), railStatus, redirect, message, bankInstructions);
     }
 
     /**
@@ -224,7 +264,8 @@ class CheckoutCompletionService {
      * fee to deferred revenue. Nothing is earned until the line settles. The customer fee is ELEPAY's charge
      * to the payer, not merchant funds, and is recognised now.
      */
-    private void complete(Checkout c, String method, String source, UUID customer, long customerFee, long total) {
+    private void complete(Checkout c, String method, String source, UUID customer, long customerFee, long total,
+                          String receiptPhone) {
         List<Leg> legs = new ArrayList<>();
         legs.add(Leg.debit(source, total));
         long deferred = 0;
@@ -268,10 +309,13 @@ class CheckoutCompletionService {
                        total_paid = :total, journal_tx = :tx, paid_at = now() WHERE id = :id""")
                 .param("m", method).param("cust", customer).param("fee", customerFee).param("total", total)
                 .param("tx", posted.transactionId()).param("id", c.id()).update();
-        outbox.publish("checkout", c.reference(), "checkout.paid", Map.of(
+        UUID paidEventId = outbox.publish("checkout", c.reference(), "checkout.paid", Map.of(
                 "reference", c.reference(), "method", method, "total", total,
                 "allocations", c.allocations().stream().map(a -> Map.of("line", a.line(),
                         "merchantId", a.merchantId().toString(), "amount", a.amount())).toList()), CheckoutStore.recipients(c));
+        if (receiptSms != null && receiptPhone != null) {
+            receiptSms.queue(paidEventId, c.id(), receiptPhone, total);
+        }
         audit.record("system", "checkout.paid", "checkout:" + c.reference(), Map.of("method", method, "total", total));
         if (events != null) {
             String channel = db.sql("SELECT channel FROM checkout WHERE id = :id")
@@ -307,7 +351,20 @@ class CheckoutCompletionService {
             return;
         }
         String method = c.paymentMethod() != null ? c.paymentMethod() : attemptMethod;
-        complete(c, method, clearing, null, c.customerFee(), event.amount());
+        String receiptPhone = null;
+        if (receiptSms != null && receiptSms.enabled() && !event.rail().equals("sandbox")) {
+            // Use only the successful attempt's phone. Card forms can carry an arbitrary number unless
+            // the merchant bound the checkout to it. GhQR supplies no verified payer number.
+            String submittedPhone = rails.find(event.railTxId()).map(RailTransactions.RailTx::msisdn).orElse(null);
+            if ("momo".equals(attemptMethod)) {
+                receiptPhone = submittedPhone;
+            } else if ("card".equals(attemptMethod) && submittedPhone != null) {
+                String boundPhone = db.sql("SELECT payer_phone FROM checkout WHERE id = :id")
+                        .param("id", c.id()).query(String.class).optional().orElse(null);
+                if (submittedPhone.equals(boundPhone)) receiptPhone = boundPhone;
+            }
+        }
+        complete(c, method, clearing, null, c.customerFee(), event.amount(), receiptPhone);
     }
 
     @EventListener

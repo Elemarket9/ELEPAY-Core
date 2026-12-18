@@ -123,9 +123,15 @@ class WaiterKitchenBillIT extends PostgresTestBase {
         assertThat(api.call("GET", "/v1/pos/orders/" + order + "/items", owner, null, null).status()).isEqualTo(200);
         assertThat(tables.getTable(table).orElseThrow().status()).isEqualTo("OCCUPIED");
 
-        var confirmed = api.call("POST", print, owner, null, null);
+        String stale = print + "?expectedOrderId=" + UUID.randomUUID();
+        assertThat(api.call("POST", stale, owner, null, null).status()).isEqualTo(409);
+        assertThat(tables.getTable(table).orElseThrow().status()).isEqualTo("OCCUPIED");
+        String matching = print + "?expectedOrderId=" + order;
+        var confirmed = api.call("POST", matching, owner, null, null);
         assertThat(confirmed.status()).isEqualTo(200);
         assertThat(confirmed.body().get("status").asString()).isEqualTo("BILL_PRINTED");
+        assertThat(api.call("POST", matching, owner, null, null).status()).isEqualTo(200);
+        assertThat(api.call("POST", stale, owner, null, null).status()).isEqualTo(409);
         assertThat(api.call("POST", request, ama, null, null).status()).isEqualTo(200);
         assertThat(tables.getTable(table).orElseThrow().status()).isEqualTo("BILL_PRINTED");
     }

@@ -24,7 +24,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -59,6 +58,7 @@ public class RailTransactions {
     private final boolean recoveryEnabled;
     private final CustodianBankBackstopService custodianBackstop;
     private final KillSwitchService killSwitch;
+    private final TemporaryBankTransfers temporaryBank;
     private com.elepay.common.ScheduledJobLock jobLock;
     private PayoutMerchantResolver payouts;
     private int maxUnknownChecks = DEFAULT_MAX_UNKNOWN_CHECKS;
@@ -119,12 +119,33 @@ public class RailTransactions {
         this.recoveryEnabled = recoveryEnabled;
         this.custodianBackstop = custodianBackstop;
         this.killSwitch = killSwitch;
+        this.temporaryBank = new TemporaryBankTransfers(db, ops, ledger);
     }
 
     public record RailTx(UUID id, String rail, String direction, String reference, String purpose,
                              UUID purposeId, long amount, String currency, String channel, String msisdn,
                              String status, String railReference, String redirectUrl, String failureReason,
                              String request, OffsetDateTime createdAt) {}
+
+    public record BankInstructions(String bankName, String accountName, String accountNumber, OffsetDateTime expiresAt,
+                                   @io.swagger.v3.oas.annotations.media.Schema(description = "Optional validated payment QR issued for this exact bank assignment", maxLength = 512)
+                                   String qrPayload) {
+        public BankInstructions(String bankName, String accountName, String accountNumber, OffsetDateTime expiresAt) {
+            this(bankName, accountName, accountNumber, expiresAt, null);
+        }
+    }
+
+    public Optional<BankInstructions> bankInstructions(UUID railTx) {
+        return temporaryBank.instructions(railTx);
+    }
+
+    public boolean bankTransferNeedsReview(UUID railTx) {
+        return temporaryBank.needsReview(railTx);
+    }
+
+    public boolean bankInstructionWindowEnded(UUID railTx) {
+        return temporaryBank.windowEnded(railTx);
+    }
 
     public record Request(String channel, String msisdn, String network, String email, String customerName,
                           String description, String returnUrl, String accountName, String accountNumber,
@@ -175,6 +196,26 @@ public class RailTransactions {
     @Transactional(propagation = Propagation.MANDATORY)
     public RailTx create(String rail, String direction, String purpose, UUID purposeId, long amount,
                              Request request) {
+        if (TemporaryBankTransfers.isBankCharge(direction, request.channel())) {
+            throw ApiException.badRequest("checkout_required", "Temporary bank accounts require a checkout expiry");
+        }
+        return recordIntent(rail, direction, purpose, purposeId, amount, request);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RailTx createTemporaryBankCharge(UUID attempt, long amount, OffsetDateTime expiresAt) {
+        OffsetDateTime expiry = java.util.Objects.requireNonNull(expiresAt).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        if (!expiry.isAfter(OffsetDateTime.now())) {
+            throw ApiException.conflict("checkout_expired", "This checkout has expired");
+        }
+        var request = new Request("bank", null, null, null, null, null, null, null, null, null, null, null);
+        RailTx charge = recordIntent(defaultRail(), "charge", "checkout", attempt, amount, request);
+        temporaryBank.create(charge, expiry);
+        return charge;
+    }
+
+    private RailTx recordIntent(String rail, String direction, String purpose, UUID purposeId, long amount,
+                                Request request) {
         if (!"refund".equals(direction)) rail = rails.select(direction, request.channel(), request.network());
         if (!switchedOn(direction, request.channel(), rail)) {
             // Switched off from the admin dashboard: refuse before anything is recorded or reserved.
@@ -303,8 +344,10 @@ public class RailTransactions {
         long startedAt = System.nanoTime();
         try {
             Result res = switch (t.direction()) {
-                case "charge" -> rail.charge(new PaymentRail.Charge(t.reference(), t.amount(), t.currency(),
-                        r.channel(), r.msisdn(), r.network(), r.email(), r.customerName(), r.description(), r.returnUrl()));
+                case "charge" -> TemporaryBankTransfers.isBankCharge(t.direction(), t.channel())
+                        ? provisionTemporaryAccount(t, rail)
+                        : rail.charge(new PaymentRail.Charge(t.reference(), t.amount(), t.currency(), r.channel(),
+                                r.msisdn(), r.network(), r.email(), r.customerName(), r.description(), r.returnUrl()));
                 case "payout" -> rail.payout(new PaymentRail.Payout(t.reference(), t.amount(), t.currency(),
                         r.type() == null ? "momo" : r.type(), r.network(), r.accountNumber() != null ? r.accountNumber() : r.msisdn(),
                         r.accountName(), r.description()));
@@ -316,10 +359,26 @@ public class RailTransactions {
                     res.status() == Status.UNKNOWN, startedAt);
             return new SendOutcome(res, false);
         } catch (RuntimeException e) {
-            log.warn("Rail {} call for {} failed: {}", t.rail(), t.reference(), e.toString());
+            log.warn("Rail {} call for {} failed: {}", t.rail(), t.reference(),
+                    TemporaryBankTransfers.isBankCharge(t.direction(), t.channel())
+                            ? e.getClass().getSimpleName() : e.toString());
             recordHealth(rail, false, false, startedAt);
             return new SendOutcome(Result.unknown(e.getClass().getSimpleName()), false);
         }
+    }
+
+    private Result provisionTemporaryAccount(RailTx tx, PaymentRail rail) {
+        OffsetDateTime deadline = temporaryBank.deadline(tx.id());
+        if (!rails.permitsNewTemporaryBankAccounts(tx.rail()) || !switchedOn("charge", "bank", tx.rail())
+                || !deadline.isAfter(OffsetDateTime.now())) {
+            // Claiming created -> unknown is exclusive; this branch has not called the provider.
+            return Result.bankClosedUnpaid(null);
+        }
+        if (!(rail instanceof TemporaryBankAccountRail bank)) {
+            return Result.unknown("Temporary bank account is not configured");
+        }
+        return bank.provisionTemporaryAccount(new TemporaryBankAccountRail.AccountRequest(
+                tx.reference(), tx.amount(), tx.currency(), deadline));
     }
 
     /** Feeds the backup decision for later payments. A declined customer is an answer, so it counts as healthy. */
@@ -349,6 +408,14 @@ public class RailTransactions {
     private String applyLocked(UUID id, Result result, String source) {
         RailTx t = db.sql("SELECT * FROM rail_transaction WHERE id = :id FOR UPDATE")
                 .param("id", id).query(RailTransactions::map).single();
+        if (TemporaryBankTransfers.isBankCharge(t.direction(), t.channel())) {
+            if (!temporaryBank.knownAttempt(id)) {
+                ops.raise("temporary_bank_account_review", "high", "rail_tx:" + t.reference(),
+                        Map.of("reason", "bank_account_binding_missing", "rail", t.rail()));
+                return "held:missing_bank_binding";
+            }
+            result = temporaryBank.verify(t, result, source);
+        }
         boolean terminal = Set.of("succeeded", "failed", "mismatch", "returned").contains(t.status());
         Status status = result.status();
         if (status == Status.RETURNED) {
@@ -687,6 +754,11 @@ public class RailTransactions {
     public record CallbackOutcome(boolean duplicate, String outcome) {}
 
     private Optional<RailTx> findMatchingCallbackTx(String railName, PaymentRail.Callback callback) {
+        if (rails.get(railName) instanceof TemporaryBankAccountRail) {
+            if (callback.reference() == null || !"charge".equals(callback.direction())) return Optional.empty();
+            return findByReference(callback.reference()).filter(t -> t.rail().equals(railName)
+                    && TemporaryBankTransfers.isBankCharge(t.direction(), t.channel()));
+        }
         Optional<RailTx> match = Optional.empty();
         if (callback.reference() != null) {
             UUID asUuid = null;
@@ -718,15 +790,22 @@ public class RailTransactions {
     /** Verifies, deduplicates and applies a rail callback. */
     public CallbackOutcome handleCallback(String railName, Map<String, String> headers, String body) {
         PaymentRail rail = rails.get(railName);
+        boolean bankCallback = rail instanceof TemporaryBankAccountRail;
         PaymentRail.Callback callback;
         try {
             callback = rail.verifyCallback(headers, body);
         } catch (PaymentRail.InvalidCallbackException e) {
-            throw new ApiException(org.springframework.http.HttpStatus.UNAUTHORIZED, "invalid_callback", e.getMessage());
+            throw new ApiException(org.springframework.http.HttpStatus.UNAUTHORIZED, "invalid_callback",
+                    bankCallback ? "Bank callback could not be verified" : e.getMessage());
+        }
+        if (bankCallback && (callback.dedupeKey() == null || !callback.dedupeKey().matches("[A-Za-z0-9._:-]{1,128}")
+                || callback.reference() == null || !callback.reference().matches("[A-Za-z0-9-]{1,64}"))) {
+            throw ApiException.badRequest("invalid_bank_callback", "Bank callback lacks a verified event and checkout reference");
         }
         UUID callbackId = UUID.randomUUID();
-        JsonNode payload = json.readTree(body);
-        String payloadJson = json.writeValueAsString(payload);
+        // Do not store payer identities, account numbers or raw partner webhook bodies on bank transfers.
+        String payloadJson = bankCallback ? "{}" : json.writeValueAsString(json.readTree(body));
+        String eventType = bankCallback ? "temporary_bank_account" : callback.eventType();
 
         // Perform external HTTP status verification outside the database transaction when the callback
         // is non-authoritative or carries no direct result, avoiding holding DB locks/connections across HTTP I/O.
@@ -754,7 +833,7 @@ public class RailTransactions {
                     VALUES (:id, :rail, :key, :reference, :type, CAST(:payload AS jsonb))
                     ON CONFLICT (rail, dedupe_key) DO NOTHING""")
                     .param("id", callbackId).param("rail", railName).param("key", callback.dedupeKey())
-                    .param("reference", callback.reference()).param("type", callback.eventType())
+                    .param("reference", callback.reference()).param("type", eventType)
                     .param("payload", payloadJson).update() == 1;
             if (!fresh) return new CallbackOutcome(true, "duplicate");
 
@@ -762,11 +841,12 @@ public class RailTransactions {
             String outcome;
             if (match.isEmpty() || !match.get().rail().equals(railName)) {
                 ops.raise("callback_unknown_reference", "medium", "callback:" + railName + ":" + callback.dedupeKey(),
-                        Map.of("reference", String.valueOf(callback.reference()), "event", String.valueOf(callback.eventType())));
+                        Map.of("reference", String.valueOf(callback.reference()), "event", String.valueOf(eventType)));
                 outcome = "unmatched";
             } else {
                 RailTx t = match.get();
-                Result result = effectiveCallbackResult != null ? effectiveCallbackResult : safeQuery(rail, t);
+                Result result = effectiveCallbackResult != null ? effectiveCallbackResult
+                        : bankCallback ? Result.unknown("Waiting for bank confirmation") : safeQuery(rail, t);
                 outcome = applyLocked(t.id(), result, "callback");
             }
             db.sql("UPDATE rail_callback SET outcome = :o WHERE id = :id")

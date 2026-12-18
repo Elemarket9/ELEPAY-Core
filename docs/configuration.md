@@ -32,6 +32,21 @@ agree, so one wrong or tampered address cannot redirect money or customer data.
 
 These stay in the deployment's settings, not the ops console, so a console account cannot redirect payments.
 
+### Checkout payment receipt SMS
+
+Set `ELEPAY_CHECKOUT_RECEIPT_SMS_ENABLED=true` only after configuring the production authenticated
+HTTPS SMS webhook (`ELEPAY_SMS_PROVIDER=webhook`, `ELEPAY_SMS_API_URL`, `ELEPAY_SMS_API_KEY`, and an
+approved `ELEPAY_SMS_SENDER_ID`). The relay must treat the `Idempotency-Key` header as a durable
+deduplication key for at least 24 hours, including requests whose response was lost. A 2xx means
+the relay accepted the message, not that the customer handset has received it. ELEPAY retries
+relay failures for up to 24 hours and erases the queued recipient and message after acceptance or expiry.
+
+A receipt is queued only with a committed, successful checkout. It uses the successful MoMo attempt's
+number, the wallet customer's registered number, or a card checkout's merchant-bound phone if the
+successful attempt supplied the same number. No receipt is sent if a trusted number is unavailable.
+Pending, declined, unmatched and synthetic sandbox payments do not send a success SMS. This setting
+defaults to off and does not enable any live payment rail.
+
 ## Business settings (ops console, not the environment)
 
 Tax bands, KYC limits, loyalty rates, risk thresholds and batch limits are business decisions, so they are **not** environment variables. Departments manage them in the console under **Settings**:
@@ -102,6 +117,19 @@ API: `GET /v1/ops/payment-routes`, `POST /v1/ops/payment-routes/changes`, `GET /
 ELEPAY does not depend on, prefer or ship any mobile money network or payment company. The mobile money network list starts empty. Each enabled code must identify a registered payment adapter that supports the requested operation. Checkout and POS query availability before showing networks. The test profile supplies isolated fixtures.
 
 The two mobile money switches in the Ops console (payments in, payouts) apply to every connected network, whatever it is called. The startup check reads every `elepay.rails.<name>.*` address and test-mode setting the same way, so a new network needs no change to either.
+
+### Online cards
+
+Online card acceptance is off by default. Leave `ELEPAY_CARD_ENABLED=false` until ELEPAY has a contracted acquirer and the authorized deployment has passed that acquirer's end-to-end checks. The production Compose file passes these optional settings to the Core service:
+
+| Variable | Purpose |
+| --- | --- |
+| `ELEPAY_CARD_ENABLED` | Explicit opt-in; defaults to `false`. |
+| `ELEPAY_CARD_MODE` | Use `live` in production. Simulated authorization belongs to the local test harness only. |
+| `ELEPAY_CARD_ACQUIRER_URL`, `ELEPAY_CARD_ACQUIRER_ID` | The selected acquirer's HTTPS API base URL and issued merchant/acquirer account identifier. |
+| `ELEPAY_CARD_ACQUIRER_SECRET`, `ELEPAY_CARD_WEBHOOK_SECRET` | The selected acquirer's API credential and callback signing secret. Inject these from your deployment secret manager; never commit them. |
+
+Card routing, the card payment kill switch, and custody controls are unchanged by configuring the adapter.
 
 Verification supports SMS and email webhooks. Logging is restricted to non-production profiles. For push notifications, supply one Spring bean implementing `PushService.Transport`. Without a transport, no message is marked as delivered.
 

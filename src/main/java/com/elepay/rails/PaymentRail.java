@@ -30,7 +30,33 @@ public interface PaymentRail {
                   String currency, String msisdn, String network) {}
 
     record Result(Status status, String railReference, Long amount, String currency, Long fee,
-                  String redirectUrl, String message) {
+                  String redirectUrl, String message,
+                  TemporaryBankAccountRail.Assignment bankAssignment, TemporaryBankAccountRail.Credit bankCredit,
+                  TemporaryBankAccountRail.NoCredit bankNoCredit) {
+        public Result(Status status, String railReference, Long amount, String currency, Long fee,
+                      String redirectUrl, String message) {
+            this(status, railReference, amount, currency, fee, redirectUrl, message, null, null, null);
+        }
+
+        public static Result bankAssigned(TemporaryBankAccountRail.Assignment assignment) {
+            return new Result(Status.PENDING, null, null, null, null, null, null, assignment, null, null);
+        }
+
+        public static Result bankCredit(String creditId, long amount, String currency, Long fee,
+                                        TemporaryBankAccountRail.Credit credit) {
+            return new Result(Status.SUCCEEDED, creditId, amount, currency, fee, null, null, null, credit, null);
+        }
+
+        public static Result bankCredit(String creditId, long amount, String currency, Long fee,
+                                        TemporaryBankAccountRail.Credit credit, TemporaryBankAccountRail.Assignment assignment) {
+            return new Result(Status.SUCCEEDED, creditId, amount, currency, fee, null, null, assignment, credit, null);
+        }
+
+        public static Result bankClosedUnpaid(String assignmentId) {
+            return new Result(Status.FAILED, null, null, null, null, null, null, null, null,
+                    new TemporaryBankAccountRail.NoCredit(assignmentId));
+        }
+
         public static Result unknown(String message) {
             return new Result(Status.UNKNOWN, null, null, null, null, null, message);
         }

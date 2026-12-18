@@ -99,11 +99,13 @@ export function FloorPlanScreen({ client, merchant, onStartTableOrder }: Props) 
   }
 
   async function markBillPrinted(t: FloorTable) {
+    if (!t.currentOrderId) return;
     setBusyTableId(t.id);
     setNotice(null);
     setError(null);
     try {
-      await client.call(`/v1/restaurant/tables/${t.id}/print-bill`, { method: "POST" });
+      await client.call(`/v1/restaurant/tables/${t.id}/print-bill?expectedOrderId=${encodeURIComponent(t.currentOrderId)}`,
+        { method: "POST" });
       setNotice(`Bill marked printed for Table ${t.tableNumber}.`);
       await load();
     } catch (e) {

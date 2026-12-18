@@ -553,6 +553,29 @@
         },
         "type" : "object"
       },
+      "BankInstructions" : {
+        "properties" : {
+          "accountName" : {
+            "type" : "string"
+          },
+          "accountNumber" : {
+            "type" : "string"
+          },
+          "bankName" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "format" : "date-time",
+            "type" : "string"
+          },
+          "qrPayload" : {
+            "description" : "Optional validated payment QR issued for this exact bank assignment",
+            "maxLength" : 512,
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
       "Batch" : {
         "properties" : {
           "id" : {
@@ -1256,6 +1279,27 @@
             "type" : "string"
           },
           "type" : {
+            "type" : "string"
+          }
+        },
+        "type" : "object"
+      },
+      "Configuration" : {
+        "properties" : {
+          "dnsRecord" : {
+            "type" : "string"
+          },
+          "dnsValue" : {
+            "type" : "string"
+          },
+          "host" : {
+            "type" : "string"
+          },
+          "pathTemplate" : {
+            "type" : "string"
+          },
+          "verifiedAt" : {
+            "format" : "date-time",
             "type" : "string"
           }
         },
@@ -6005,6 +6049,9 @@
             "format" : "uuid",
             "type" : "string"
           },
+          "bankInstructions" : {
+            "$ref" : "#/components/schemas/BankInstructions"
+          },
           "fee" : {
             "format" : "int64",
             "type" : "integer"
@@ -7071,6 +7118,10 @@
       },
       "PublicCheckout" : {
         "properties" : {
+          "cardPhoneRequired" : {
+            "description" : "Card payment requires the payer phone bound to this checkout; the phone itself is not returned.",
+            "type" : "boolean"
+          },
           "collector" : {
             "type" : "string"
           },
@@ -7110,6 +7161,10 @@
             "type" : "string"
           },
           "status" : {
+            "type" : "string"
+          },
+          "storeReturnUrl" : {
+            "description" : "Optional buyer return to the exact order on a verified merchant domain. This URL does not assert payment status.",
             "type" : "string"
           },
           "subtotal" : {
@@ -7310,7 +7365,7 @@
           },
           "method" : {
             "minLength" : 1,
-            "pattern" : "momo|card|ghqr",
+            "pattern" : "momo|card|ghqr|bank",
             "type" : "string"
           },
           "network" : {
@@ -8372,6 +8427,22 @@
             "type" : "string"
           }
         },
+        "type" : "object"
+      },
+      "ReturnSettingsRequest" : {
+        "properties" : {
+          "host" : {
+            "maxLength" : 253,
+            "minLength" : 0,
+            "type" : "string"
+          },
+          "pathTemplate" : {
+            "maxLength" : 400,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        },
+        "required" : [ "host", "pathTemplate" ],
         "type" : "object"
       },
       "RevenueSweep" : {
@@ -15445,6 +15516,113 @@
           }
         },
         "tags" : [ "marketplace-seller-directory" ]
+      }
+    },
+    "/v1/merchants/{merchantId}/checkout-return" : {
+      "delete" : {
+        "operationId" : "disableCheckoutReturn",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "204" : {
+            "description" : "No Content"
+          }
+        },
+        "tags" : [ "checkout-return-settings" ]
+      },
+      "get" : {
+        "operationId" : "getCheckoutReturnSettings",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Configuration"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "checkout-return-settings" ]
+      },
+      "put" : {
+        "operationId" : "configureCheckoutReturn",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReturnSettingsRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Configuration"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "checkout-return-settings" ]
+      }
+    },
+    "/v1/merchants/{merchantId}/checkout-return/verify" : {
+      "post" : {
+        "operationId" : "verifyCheckoutReturnDomain",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Configuration"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "checkout-return-settings" ]
       }
     },
     "/v1/merchants/{merchantId}/checkouts" : {
@@ -24647,6 +24825,14 @@
           "in" : "path",
           "name" : "tableId",
           "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "expectedOrderId",
+          "required" : false,
           "schema" : {
             "format" : "uuid",
             "type" : "string"

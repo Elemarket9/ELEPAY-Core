@@ -331,15 +331,8 @@ export function FloorPlanView({ merchantId, branchId, canManageBranches = false 
     setError(null);
     setBusyId(t.id);
     try {
-      // Do not mark an unrelated bill if a server has moved or changed the table.
-      const latest = await api<DiningTable[]>(tablesPath);
-      if (!latest.some(row => row.id === t.id && row.currentOrderId === bill.orderId)) {
-        setBillPreview(null);
-        setError("This table’s order has changed. Open its latest bill.");
-        await reloadTables();
-        return;
-      }
-      await api(`/v1/restaurant/tables/${t.id}/print-bill`, { method: "POST" });
+      await api(`/v1/restaurant/tables/${t.id}/print-bill?expectedOrderId=${encodeURIComponent(bill.orderId)}`,
+        { method: "POST" });
       setNotice(`Bill marked printed for ${t.tableNumber}.`);
       setBillPreview(null);
       await reloadTables();
