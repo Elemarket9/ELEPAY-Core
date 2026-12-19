@@ -13747,6 +13747,14 @@
     "/v1/inventory/stock/adjust" : {
       "post" : {
         "operationId" : "adjustStock",
+        "parameters" : [ {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
         "requestBody" : {
           "content" : {
             "application/json" : {

@@ -1,6 +1,7 @@
 package com.elepay.merchanttools.inventory;
 
 import com.elepay.common.ApiException;
+import com.elepay.common.Idempotency;
 import com.elepay.merchanttools.MerchantToolAccess;
 import static com.elepay.merchanttools.MerchantToolAccess.Resource.*;
 import java.math.BigDecimal;
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -21,6 +23,7 @@ public class InventoryController {
     private final BatchTrackingService batchService;
     private final StockTransferService transferService;
     private final PurchaseOrderService poService;
+    private final Idempotency idempotency;
 
     public InventoryController(
             MerchantToolAccess access,
@@ -29,7 +32,8 @@ public class InventoryController {
             StockService stockService,
             BatchTrackingService batchService,
             StockTransferService transferService,
-            PurchaseOrderService poService
+            PurchaseOrderService poService,
+            Idempotency idempotency
     ) {
         this.access = access;
         this.warehouseService = warehouseService;
@@ -38,6 +42,7 @@ public class InventoryController {
         this.batchService = batchService;
         this.transferService = transferService;
         this.poService = poService;
+        this.idempotency = idempotency;
     }
 
     // Warehouse endpoints
@@ -143,13 +148,17 @@ public class InventoryController {
     ) {}
 
     @PostMapping("/stock/adjust")
-    public StockService.Stock adjustStock(@RequestBody StockAdjustmentRequest req) {
+    @Transactional
+    public StockService.Stock adjustStock(@RequestBody StockAdjustmentRequest req,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         UUID merchant = access.manage(WAREHOUSE, req.warehouseId());
         access.belongs(merchant, VARIANT, req.variantId());
-        return stockService.adjustStock(
+        java.util.function.Supplier<StockService.Stock> apply = () -> stockService.adjustStock(
                 req.warehouseId(), req.variantId(), req.quantityChange(),
-                req.movementType(), req.referenceId(), req.notes()
-        );
+                req.movementType(), req.referenceId(), req.notes());
+        // Older integrations may omit the header. A keyed adjustment and its stock movement commit together.
+        return key == null ? apply.get() : idempotency.execute(
+                "stock-adjustment:" + merchant, key, req, StockService.Stock.class, apply);
     }
 
     @GetMapping("/stock/alerts/{merchantId}")
