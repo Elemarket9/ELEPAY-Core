@@ -141,14 +141,15 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ name: "", category: "", sku: "", barcode: "", cost: "", price: "", stock: "", reorder: "" });
-  const [adjust, setAdjust] = useState<{ row: CatalogRow; qty: string; reason: "RECEIVED" | "DAMAGED" | "LOST" | "ADJUSTMENT" } | null>(null);
+  const [adjust, setAdjust] = useState<{ row: CatalogRow; qty: string; key: string; reason: "RECEIVED" | "DAMAGED" | "LOST" | "ADJUSTMENT" } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [adjustmentUnconfirmed, setAdjustmentUnconfirmed] = useState(false);
 
   const shown = rows.filter((r) => `${itemLabel(r)} ${r.sku} ${r.barcode ?? ""} ${r.categoryName ?? ""}`.toLowerCase().includes(search.toLowerCase()));
   const low = rows.filter((r) => r.trackInventory && Number(r.onHand) <= Number(r.reorderPoint));
 
   async function addProduct(e: React.FormEvent) {
-    e.preventDefault(); if (busy) return; setError(null); setNotice(null);
+    e.preventDefault(); if (busy || adjustmentUnconfirmed) return; setError(null); setNotice(null);
     if (!openingLocation && !firstLocation) { setError("Choose an active stock location"); return; }
     const price = money(form.price), cost = form.cost ? money(form.cost) : 0;
     const stock = form.stock ? Number(form.stock) : 0, reorder = form.reorder ? Number(form.reorder) : 0;
@@ -186,16 +187,27 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
     setBusy(true);
     try {
       await api("/v1/inventory/stock/adjust", { body: { warehouseId: adjustmentLocation, variantId: adjust.row.variantId,
-        quantityChange: change, movementType: adjust.reason, referenceId: null, notes: null } });
+        quantityChange: change, movementType: adjust.reason, referenceId: null, notes: null },
+        idempotencyKey: adjust.key });
+      setAdjustmentUnconfirmed(false);
       setNotice(`Stock updated for ${itemLabel(adjust.row)}.`); setAdjust(null); await reload();
-    } catch (err) { setError(message(err)); } finally { setBusy(false); }
+    } catch (err) {
+      const uncertain = !(err instanceof ApiError) || err.status === 408 || err.status >= 500
+        || err.code === "invalid_response" || err.code === "idempotency_in_progress";
+      if (uncertain || adjustmentUnconfirmed) {
+        setAdjustmentUnconfirmed(true);
+        setError("Couldn't confirm this stock update. Retry this same update; don't enter it again as a new one.");
+      } else {
+        setError(message(err));
+      }
+    } finally { setBusy(false); }
   }
 
   return (
     <div>
       <div className="flex-between">
         <h3>Inventory &amp; stock</h3>
-        <button disabled={busy} onClick={() => { setAdding(!adding); setOpeningWarehouseId(""); setError(null); }}>{adding ? "Close" : "Add product"}</button>
+        <button disabled={busy || adjustmentUnconfirmed} onClick={() => { setAdding(!adding); setOpeningWarehouseId(""); setError(null); }}>{adding ? "Close" : "Add product"}</button>
       </div>
       {loadError && <p className="error">{loadError}</p>}
       {error && <p className="error">{error}</p>}
@@ -227,7 +239,7 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
           {firstLocation && <p className="muted">Opening stock will start in your new Main store.</p>}
           {warehouses.data && !firstLocation && <StockLocationField warehouses={warehouses.data} value={openingLocation ?? ""}
             onChange={setOpeningWarehouseId} disabled={busy} />}
-          <button type="submit" disabled={busy || (!openingLocation && !firstLocation)}>{busy ? "Saving…" : "Save product"}</button>
+          <button type="submit" disabled={busy || adjustmentUnconfirmed || (!openingLocation && !firstLocation)}>{busy ? "Saving…" : "Save product"}</button>
         </form>
       )}
       <input placeholder="Search by name, SKU, barcode or category" value={search} onChange={(e) => setSearch(e.target.value)} style={{ margin: ".8rem 0" }} />
@@ -243,7 +255,7 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
                 <td>{formatMoney(r.retailPricePesewas)}</td>
                 <td className="small">{formatMoney(r.costPricePesewas)}</td>
                 <td>{Number(r.onHand)}{r.trackInventory && Number(r.onHand) <= Number(r.reorderPoint) && <span className="tag warn" style={{ marginLeft: ".4rem" }}>low</span>}</td>
-                <td><button className="secondary small" disabled={busy} onClick={() => { setAdjustWarehouseId(""); setAdjust({ row: r, qty: "", reason: "RECEIVED" }); }}>Update stock</button></td>
+                <td><button className="secondary small" disabled={busy || adjustmentUnconfirmed} onClick={() => { setAdjustWarehouseId(""); setAdjust({ row: r, qty: "", key: newKey(), reason: "RECEIVED" }); }}>Update stock</button></td>
               </tr>
             ))}
           </tbody>
@@ -253,18 +265,18 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
         <form className="panel" onSubmit={saveAdjustment} style={{ marginTop: "1rem" }}>
           <h4>Update stock: {itemLabel(adjust.row)}</h4>
           {warehouses.data && <StockLocationField warehouses={warehouses.data} value={adjustmentLocation ?? ""}
-            onChange={setAdjustWarehouseId} disabled={busy} />}
+            onChange={setAdjustWarehouseId} disabled={busy || adjustmentUnconfirmed} />}
           <label>What happened
-            <select value={adjust.reason} onChange={(e) => setAdjust({ ...adjust, reason: e.target.value as typeof adjust.reason })}>
+            <select value={adjust.reason} disabled={busy || adjustmentUnconfirmed} onChange={(e) => setAdjust({ ...adjust, reason: e.target.value as typeof adjust.reason })}>
               <option value="RECEIVED">Received new stock (adds)</option>
               <option value="DAMAGED">Damaged (removes)</option>
               <option value="LOST">Lost or stolen (removes)</option>
               <option value="ADJUSTMENT">Count correction (removes)</option>
             </select>
           </label>
-          <label>Quantity<input inputMode="decimal" value={adjust.qty} onChange={(e) => setAdjust({ ...adjust, qty: e.target.value })} required /></label>
-          <button type="submit" disabled={busy || !adjustmentLocation}>Save</button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => setAdjust(null)}>Cancel</button>
+          <label>Quantity<input inputMode="decimal" value={adjust.qty} disabled={busy || adjustmentUnconfirmed} onChange={(e) => setAdjust({ ...adjust, qty: e.target.value })} required /></label>
+          <button type="submit" disabled={busy || !adjustmentLocation}>{adjustmentUnconfirmed ? "Retry stock update" : "Save"}</button>
+          <button type="button" className="secondary" disabled={busy || adjustmentUnconfirmed} onClick={() => setAdjust(null)}>Cancel</button>
         </form>
       )}
     </div>

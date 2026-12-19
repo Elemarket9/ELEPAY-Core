@@ -98,6 +98,31 @@ class AdversarialInventoryRestaurantRegressionTest extends PostgresTestBase {
     }
 
     @Test
+    void retryAfterSavedStockAdjustmentWritesOneMovement() {
+        var wh = warehouseService.createWarehouse(merchantId, branchAId, "RETRY", "Stock retries", null);
+        var product = catalogService.createProduct(merchantId, null, "Rice", null, null);
+        var variant = catalogService.createVariant(merchantId, product.id(), "RICE-RETRY", null,
+                "Standard", "{}", 500, 800, true);
+        String path = "/v1/inventory/stock/adjust";
+        String key = UUID.randomUUID().toString();
+        var request = Map.of("warehouseId", wh.id(), "variantId", variant.id(),
+                "quantityChange", 3, "movementType", "RECEIVED");
+        var first = api.call("POST", path, ownerToken, key, request);
+        assertThat(first.status()).isEqualTo(200);
+        var replay = api.call("POST", path, ownerToken, key, request);
+        assertThat(replay.status()).isEqualTo(200);
+        assertThat(replay.body().path("quantityOnHand").asLong()).isEqualTo(3L);
+
+        var different = api.call("POST", path, ownerToken, UUID.randomUUID().toString(), request);
+        assertThat(different.status()).isEqualTo(200);
+        assertThat(different.body().path("quantityOnHand").asLong()).isEqualTo(6L);
+        assertThat(db.sql("""
+                SELECT count(*) FROM inventory_stock_movement
+                WHERE warehouse_id = :warehouse AND variant_id = :variant
+                """).param("warehouse", wh.id()).param("variant", variant.id()).query(Long.class).single()).isEqualTo(2L);
+    }
+
+    @Test
     @DisplayName("CRIT-09: PO fractional quantity computes exact rounded cost, and stock/batch/reserve reject invalid quantities")
     void inventoryQuantityAndFractionalPoValidation() {
         var wh = warehouseService.createWarehouse(merchantId, branchAId, "WH-C9-" + UUID.randomUUID().toString().substring(0, 6), "Main WH", "Accra");
