@@ -107,7 +107,7 @@ class Checkouts {
                             @Size(max = 500) List<@Valid FeeRuleInput> rules) {}
 
     record CheckoutSummary(String reference, String status, long subtotal, String method, Long totalPaid,
-                           UUID branchId, OffsetDateTime createdAt, OffsetDateTime paidAt, List<Line> lines) {}
+                           UUID branchId, OffsetDateTime createdAt, OffsetDateTime paidAt, List<Line> lines, String currency) {}
 
     // ---- checkouts --------------------------------------------------------------------------
 
@@ -210,7 +210,8 @@ class Checkouts {
                 .map(x -> line(c, x)).toList();
         boolean full = onlyMerchant == null;
         return new CheckoutSummary(c.reference(), c.status(), full ? c.subtotal() : lines.stream().mapToLong(Line::amount).sum(),
-                c.paymentMethod(), full ? c.totalPaid() : null, full ? c.branchId() : null, c.createdAt(), c.paidAt(), lines);
+                c.paymentMethod(), full ? c.totalPaid() : null, full ? c.branchId() : null, c.createdAt(), c.paidAt(), lines,
+                c.currency() == null ? null : c.currency().trim());
     }
 
     private static Line line(CheckoutService.Checkout c, CheckoutService.Allocation x) {

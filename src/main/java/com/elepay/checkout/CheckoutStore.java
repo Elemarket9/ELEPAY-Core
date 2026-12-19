@@ -42,14 +42,14 @@ class CheckoutStore {
         var head = db.sql("""
                 SELECT c.id, c.reference, c.collector_id, NULL, c.branch_id, c.status, c.subtotal, c.description,
                        c.payment_method, c.customer_fee, c.total_paid, c.customer_id, c.journal_tx, c.expires_at,
-                       c.paid_at, c.created_at, c.delivery_deadline
+                       c.paid_at, c.created_at, c.delivery_deadline, c.currency
                 FROM checkout c WHERE c.id = :id""" + (lock ? " FOR UPDATE OF c" : ""))
                 .param("id", id).query((rs, i) -> new Object[]{
                         rs.getObject(1, UUID.class), rs.getString(2), rs.getObject(3, UUID.class), rs.getString(4),
                         rs.getObject(5, UUID.class), rs.getString(6), rs.getLong(7), rs.getString(8), rs.getString(9),
                         rs.getLong(10), (Long) rs.getObject(11), rs.getObject(12, UUID.class), rs.getObject(13, UUID.class),
                         rs.getObject(14, OffsetDateTime.class), rs.getObject(15, OffsetDateTime.class),
-                        rs.getObject(16, OffsetDateTime.class), rs.getObject(17, OffsetDateTime.class)})
+                        rs.getObject(16, OffsetDateTime.class), rs.getObject(17, OffsetDateTime.class), rs.getString(18)})
                 .optional().orElseThrow(() -> ApiException.notFound("Checkout not found"));
         List<Allocation> lines = db.sql("""
                 SELECT a.line, a.merchant_id, NULL, a.kind, a.description, a.amount, a.merchant_fee, a.refunded,
@@ -75,7 +75,7 @@ class CheckoutStore {
         return new Checkout((UUID) head[0], (String) head[1], (UUID) head[2], (String) head[3], (UUID) head[4],
                 (String) head[5], (long) head[6], (String) head[7], (String) head[8], (long) head[9], (Long) head[10],
                 (UUID) head[11], (UUID) head[12], (OffsetDateTime) head[13], (OffsetDateTime) head[14],
-                (OffsetDateTime) head[15], (OffsetDateTime) head[16], lines);
+                (OffsetDateTime) head[15], (OffsetDateTime) head[16], lines, (String) head[17]);
     }
 
     private String tradingName(UUID merchant) {

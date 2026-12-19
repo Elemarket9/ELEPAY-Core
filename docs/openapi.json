@@ -1082,6 +1082,9 @@
             "format" : "date-time",
             "type" : "string"
           },
+          "currency" : {
+            "type" : "string"
+          },
           "lines" : {
             "items" : {
               "$ref" : "#/components/schemas/Line"
