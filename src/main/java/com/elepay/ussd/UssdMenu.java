@@ -26,6 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 class UssdMenu {
     static final String ROOT = "ELEPAY\n1. Balance\n2. Send money\n3. Pay merchant\n0. Exit";
     private static final long DEFAULT_SESSION_IDLE_SECONDS = 300;
+    private static final String RETRY_AMOUNT = "Invalid amount. Enter a positive amount in GHS, e.g. 12.50.";
 
     private final JdbcClient db;
     private final WalletChannel wallet;
@@ -126,7 +127,8 @@ class UssdMenu {
                 return Response.more("Send to " + r.verifiedName() + " (" + r.destination() + ")\nEnter amount in GHS");
             }
             case "send_amount" -> {
-                long amount = amount(input);
+                Long amount = parseAmount(input);
+                if (amount == null) return Response.more(RETRY_AMOUNT);
                 s.put("amount", Long.toString(amount));
                 s.put("step", "send_pin");
                 return Response.more("Send " + money(amount) + " to " + s.get("name") + " " + s.get("destination")
@@ -149,7 +151,8 @@ class UssdMenu {
                 return Response.more("Pay " + name + "\nEnter amount in GHS");
             }
             case "pay_amount" -> {
-                long amount = amount(input);
+                Long amount = parseAmount(input);
+                if (amount == null) return Response.more(RETRY_AMOUNT);
                 long fee = checkout.walletFee(amount);
                 s.put("amount", Long.toString(amount));
                 s.put("step", "pay_pin");
@@ -179,12 +182,11 @@ class UssdMenu {
         };
     }
 
-    static long amount(String input) {
-        if (!input.matches("[0-9]{1,7}(\\.[0-9]{1,2})?")) throw ApiException.badRequest("invalid_amount", "Invalid amount. Dial again.");
+    private static Long parseAmount(String input) {
+        if (!input.matches("[0-9]{1,7}(\\.[0-9]{1,2})?")) return null;
         String[] parts = input.split("\\.");
         long pesewas = Long.parseLong(parts[0]) * 100 + (parts.length > 1 ? Long.parseLong((parts[1] + "0").substring(0, 2)) : 0);
-        if (pesewas <= 0) throw ApiException.badRequest("invalid_amount", "Invalid amount. Dial again.");
-        return pesewas;
+        return pesewas > 0 ? pesewas : null;
     }
 
     static String money(long pesewas) {
