@@ -51,3 +51,10 @@ it("labels the checkout total as paid only after confirmation", () => {
   expect(checkoutTotalLabel("pending")).toBe("Total due");
   expect(checkoutTotalLabel(undefined)).toBe("Total due");
 });
+
+it("does not show confirmed, in-flight, or closed checkouts as asking for another payment", () => {
+  expect(checkoutTotalLabel("processing")).toBe("Amount awaiting confirmation");
+  for (const status of ["expired", "cancelled"]) {
+    expect(checkoutTotalLabel(status)).toBe("Original order amount");
+  }
+});

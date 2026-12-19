@@ -61,7 +61,13 @@ export function storeOrderReturnUrl(value: string | null | undefined): string | 
 }
 
 export function checkoutTotalLabel(status: string | undefined): string {
-  return status === "paid" ? "Total paid" : "Total due";
+  switch (status) {
+    case "paid": return "Total paid";
+    case "processing": return "Amount awaiting confirmation";
+    case "expired":
+    case "cancelled": return "Original order amount";
+    default: return "Total due";
+  }
 }
 
 export function checkoutMethodLabel(method: string): string {
@@ -252,8 +258,10 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
   const selected = checkout?.methods.find((m) => m.method === method);
   const isSettledOrProcessing = status?.status === "paid" || status?.status === "processing";
   const displayMethod = isSettledOrProcessing && status?.method ? status.method : method;
-  const displayFee = isSettledOrProcessing ? status.fee : (selected?.fee ?? 0);
-  const displayTotal = isSettledOrProcessing ? status.total : (selected?.total ?? checkout?.subtotal ?? 0);
+  const closedUnpaid = status?.status === "expired" || status?.status === "cancelled";
+  const displayFee = isSettledOrProcessing ? status.fee : (closedUnpaid ? 0 : (selected?.fee ?? 0));
+  const displayTotal = isSettledOrProcessing
+    ? status.total : (closedUnpaid ? (checkout?.subtotal ?? 0) : (selected?.total ?? checkout?.subtotal ?? 0));
 
   const storeReturn = storeOrderReturnUrl(checkout?.storeReturnUrl);
   const paid = status?.status === "paid";
@@ -436,12 +444,14 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                       <td className="num mono">{formatMoney(l.amount, checkout.currency)}</td>
                     </tr>
                   ))}
-                  <tr>
-                    <td className="small muted">Processing fee ({checkoutMethodLabel(displayMethod)})</td>
-                    <td className="num small mono muted">{formatMoney(displayFee, checkout.currency)}</td>
-                  </tr>
+                  {!closedUnpaid && (
+                    <tr>
+                      <td className="small muted">Processing fee ({checkoutMethodLabel(displayMethod)})</td>
+                      <td className="num small mono muted">{formatMoney(displayFee, checkout.currency)}</td>
+                    </tr>
+                  )}
                   <tr className="total">
-                    <td>Total</td>
+                    <td>{checkoutTotalLabel(status?.status)}</td>
                     <td className="num mono">{formatMoney(displayTotal, checkout.currency)}</td>
                   </tr>
                 </tbody>
@@ -522,11 +532,16 @@ export function Checkout({ reference, tapped = false }: { reference: string; tap
                   You can close this page and reopen the same link. Reference <span className="mono">{checkout.reference}</span>.
                 </p>
               </div>
-            ) : checkout.status !== "open" ? (
+            ) : status?.status !== "open" ? (
               <div className="notice warn">
                 <div className="flex-row" style={{ gap: "0.5rem" }}>
                   <IconAlertTriangle size={17} />
-                  <strong>This checkout is {checkout.status}.</strong>
+                  <strong>{status?.status === "expired" ? "This payment link has expired."
+                    : status?.status === "cancelled" ? "This payment link was cancelled."
+                    : "This checkout is no longer accepting payment."}</strong>
+                </div>
+                <div className="small">
+                  If you already sent money, contact the merchant before paying again. Otherwise, ask for a new payment link.
                 </div>
               </div>
             ) : (
