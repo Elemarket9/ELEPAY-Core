@@ -1670,8 +1670,19 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
 interface Customer { id: string; customerCode: string; fullName: string; phone: string; email: string | null; totalSpendPesewas: number;
   transactionCount: number; rfmSegment: string; loyaltyTier: string; pointsBalance: number; lastPurchaseAt: string | null }
 
+export function loyaltyActionBody(kind: "purchase" | "redeem", value: string): { amountPesewas: number } | { points: number } | null {
+  if (kind === "purchase") {
+    const amountPesewas = money(value);
+    return amountPesewas ? { amountPesewas } : null;
+  }
+  if (!/^\d+$/.test(value.trim())) return null;
+  const points = Number(value.trim());
+  return Number.isSafeInteger(points) && points > 0 ? { points } : null;
+}
+
 export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
-  const [customers, reload, loadError] = useLoad<Customer[]>(`/v1/customers/merchant/${merchantId}`, []);
+  const list = useApiQuery<Customer[]>(`/v1/customers/merchant/${merchantId}`);
+  const customers = list.data ?? [];
   const [form, setForm] = useState({ name: "", phone: "", email: "" });
   const [adding, setAdding] = useState(false);
   const [action, setAction] = useState<{ customer: Customer; kind: "purchase" | "redeem"; value: string } | null>(null);
@@ -1679,53 +1690,63 @@ export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
+  const [actionUnconfirmed, setActionUnconfirmed] = useState(false);
   const actionKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const shown = customers.filter((c) => `${c.fullName} ${c.phone} ${c.customerCode}`.toLowerCase().includes(search.toLowerCase()));
 
   async function add(e: React.FormEvent) {
-    e.preventDefault(); if (busy) return; setError(null);
+    e.preventDefault(); if (busy || actionUnconfirmed) return; setError(null);
     setBusy(true);
     try { await api("/v1/customers", { body: { merchantId, fullName: form.name, phone: form.phone, email: form.email || null, address: null } });
-      setForm({ name: "", phone: "", email: "" }); setAdding(false); await reload(); }
+      setForm({ name: "", phone: "", email: "" }); setAdding(false); list.reload(); }
     catch (err) { setError(message(err)); }
     finally { setBusy(false); }
   }
 
   async function act(e: React.FormEvent) {
     e.preventDefault(); if (!action || busy) return; setError(null); setNotice(null);
-    const sig = `${action.customer.id}:${action.kind}:${action.value.trim()}`;
+    const body = loyaltyActionBody(action.kind, action.value);
+    if (!body) { setError(action.kind === "purchase" ? "Enter the purchase amount" : "Enter whole points to redeem"); return; }
+    const sig = `${action.customer.id}:${action.kind}:${JSON.stringify(body)}`;
     if (actionKeyRef.current?.sig !== sig) {
       actionKeyRef.current = { sig, key: newKey() };
     }
     const idempotencyKey = actionKeyRef.current.key;
     setBusy(true);
     try {
-      if (action.kind === "purchase") {
-        const amount = money(action.value);
-        if (!amount) { setError("Enter the purchase amount"); return; }
-        const r = await api<{ pointsDelta: number; newPointsBalance: number }>(`/v1/customers/${action.customer.id}/purchases`, { body: { amountPesewas: amount }, idempotencyKey });
+      if ("amountPesewas" in body) {
+        const r = await api<{ pointsDelta: number; newPointsBalance: number }>(`/v1/customers/${action.customer.id}/purchases`, { body, idempotencyKey });
         setNotice(`${action.customer.fullName} earned ${r.pointsDelta} points (now ${r.newPointsBalance}).`);
       } else {
-        const points = Number(action.value);
-        if (!Number.isInteger(points) || points <= 0) { setError("Enter whole points to redeem"); return; }
-        const r = await api<{ newPointsBalance: number; monetaryEquivalentPesewas: number }>(`/v1/customers/${action.customer.id}/redeem`, { body: { points }, idempotencyKey });
-        setNotice(`Redeemed ${points} points (worth ${formatMoney(r.monetaryEquivalentPesewas)} off). ${r.newPointsBalance} points left.`);
+        const r = await api<{ newPointsBalance: number; monetaryEquivalentPesewas: number }>(`/v1/customers/${action.customer.id}/redeem`, { body, idempotencyKey });
+        setNotice(`Redeemed ${body.points} points (worth ${formatMoney(r.monetaryEquivalentPesewas)} off). ${r.newPointsBalance} points left.`);
       }
       actionKeyRef.current = null;
-      setAction(null); await reload();
-    } catch (err) { setError(message(err)); }
-    finally { setBusy(false); }
+      setActionUnconfirmed(false);
+      setAction(null);
+      list.reload();
+    } catch (err) {
+      const uncertain = !(err instanceof ApiError) || err.status === 408 || err.status >= 500
+        || err.code === "invalid_response" || err.code === "idempotency_in_progress";
+      if (uncertain || actionUnconfirmed) {
+        setActionUnconfirmed(true);
+        setError("Couldn't confirm this loyalty update. Retry the same action before making another one.");
+      } else {
+        setError(message(err));
+      }
+    } finally { setBusy(false); }
   }
 
   return (
     <div>
       <div className="flex-between">
         <h3>Customers &amp; loyalty</h3>
-        <button onClick={() => setAdding(!adding)}>{adding ? "Close" : "Add customer"}</button>
+        <button disabled={busy || actionUnconfirmed} onClick={() => setAdding(!adding)}>{adding ? "Close" : "Add customer"}</button>
       </div>
       <p className="small muted">Customers earn points on what they spend and can redeem them for a discount. Store credit and gift cards are not offered:
         they hold customer money, which needs Bank of Ghana approval first.</p>
-      {(loadError || error) && <p className="error">{loadError ?? error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {list.error && <p className="error" role="alert">Couldn't load customers. {list.error} <button type="button" className="secondary small" onClick={list.reload}>Refresh customers</button></p>}
       {notice && <p className="notice ok">{notice}</p>}
       {adding && (
         <form className="panel" onSubmit={add}>
@@ -1734,11 +1755,11 @@ export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
             <label>Phone<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required placeholder="024 000 0000" /></label>
             <label>Email<input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
           </div>
-          <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save customer"}</button>
+          <button type="submit" disabled={busy || actionUnconfirmed}>{busy ? "Saving…" : "Save customer"}</button>
         </form>
       )}
       <input placeholder="Search by name or phone" value={search} onChange={(e) => setSearch(e.target.value)} style={{ margin: ".8rem 0" }} />
-      {customers.length === 0 ? <p className="muted">No customers yet.</p> : (
+      {list.loading ? <p className="muted" role="status">Loading customers…</p> : list.error ? null : customers.length === 0 ? <p className="muted">No customers yet.</p> : (
         <table className="grid">
           <thead><tr><th>Customer</th><th>Phone</th><th>Spent</th><th>Visits</th><th>Tier</th><th>Points</th><th /></tr></thead>
           <tbody>{shown.map((c) => (
@@ -1747,8 +1768,8 @@ export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
               <td>{formatMoney(c.totalSpendPesewas)}</td><td>{c.transactionCount}</td>
               <td><span className="tag info">{c.loyaltyTier.toLowerCase()}</span></td><td>{c.pointsBalance}</td>
               <td style={{ whiteSpace: "nowrap" }}>
-                <button className="secondary small" disabled={busy} onClick={() => { actionKeyRef.current = null; setAction({ customer: c, kind: "purchase", value: "" }); }}>Record purchase</button>
-                <button className="secondary small" disabled={busy || c.pointsBalance <= 0} onClick={() => { actionKeyRef.current = null; setAction({ customer: c, kind: "redeem", value: "" }); }}>Redeem</button>
+                <button className="secondary small" disabled={busy || actionUnconfirmed} onClick={() => { actionKeyRef.current = null; setAction({ customer: c, kind: "purchase", value: "" }); }}>Record purchase</button>
+                <button className="secondary small" disabled={busy || actionUnconfirmed || c.pointsBalance <= 0} onClick={() => { actionKeyRef.current = null; setAction({ customer: c, kind: "redeem", value: "" }); }}>Redeem</button>
               </td>
             </tr>))}</tbody>
         </table>
@@ -1756,9 +1777,9 @@ export function CustomersAndLoyalty({ merchantId }: { merchantId: string }) {
       {action && (
         <form className="panel" onSubmit={act} style={{ marginTop: "1rem" }}>
           <h4>{action.kind === "purchase" ? `Purchase by ${action.customer.fullName}` : `Redeem points for ${action.customer.fullName} (${action.customer.pointsBalance} available)`}</h4>
-          <label>{action.kind === "purchase" ? `Amount spent (${config.defaultCurrencySymbol})` : "Points"}<input inputMode="decimal" value={action.value} onChange={(e) => setAction({ ...action, value: e.target.value })} required /></label>
-          <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => { actionKeyRef.current = null; setAction(null); }}>Cancel</button>
+          <label>{action.kind === "purchase" ? `Amount spent (${config.defaultCurrencySymbol})` : "Points"}<input inputMode={action.kind === "purchase" ? "decimal" : "numeric"} disabled={busy || actionUnconfirmed} value={action.value} onChange={(e) => setAction({ ...action, value: e.target.value })} required /></label>
+          <button type="submit" disabled={busy}>{busy ? "Saving…" : actionUnconfirmed ? "Retry loyalty update" : "Save"}</button>
+          <button type="button" className="secondary" disabled={busy || actionUnconfirmed} onClick={() => { actionKeyRef.current = null; setAction(null); }}>Cancel</button>
         </form>
       )}
     </div>
