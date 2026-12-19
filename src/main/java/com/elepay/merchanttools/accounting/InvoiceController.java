@@ -59,22 +59,37 @@ public class InvoiceController {
     }
 
     @PostMapping("/invoices")
-    public InvoiceAndQuoteService.InvoiceSummary createInvoice(@RequestBody DocumentRequest req) {
+    @Transactional
+    public InvoiceAndQuoteService.InvoiceSummary createInvoice(@RequestBody DocumentRequest req,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         access.manage(req.merchantId());
         validate(req);
-        ledger.initializeStandardChartOfAccounts(req.merchantId());
+        // Older API clients can omit the key. A keyed request commits with its invoice and journal entry.
+        return key == null ? issueInvoice(req) : idempotency.execute("invoice-create:" + req.merchantId(),
+                key, req, InvoiceAndQuoteService.InvoiceSummary.class, () -> issueInvoice(req));
+    }
+
+    private InvoiceAndQuoteService.InvoiceSummary issueInvoice(DocumentRequest req) {
         LocalDate issue = req.issueDate() == null ? LocalDate.now() : req.issueDate();
         LocalDate due = req.dueDate() == null ? issue.plusDays(14) : req.dueDate();
         if (due.isBefore(issue)) throw ApiException.badRequest("due_date_invalid", "Due date cannot be before the issue date");
+        ledger.initializeStandardChartOfAccounts(req.merchantId());
         return invoices.createInvoice(new InvoiceAndQuoteService.CreateInvoiceCommand(req.merchantId(),
                 null, null, null, req.customerName().strip(), blank(req.customerEmail()),
                 blank(req.customerPhone()), blank(req.customerTin()), issue, due, "GHS", lines(req), blank(req.notes())));
     }
 
     @PostMapping("/quotes")
-    public InvoiceAndQuoteService.QuoteSummary createQuote(@RequestBody DocumentRequest req) {
+    @Transactional
+    public InvoiceAndQuoteService.QuoteSummary createQuote(@RequestBody DocumentRequest req,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         access.manage(req.merchantId());
         validate(req);
+        return key == null ? issueQuote(req) : idempotency.execute("quote-create:" + req.merchantId(),
+                key, req, InvoiceAndQuoteService.QuoteSummary.class, () -> issueQuote(req));
+    }
+
+    private InvoiceAndQuoteService.QuoteSummary issueQuote(DocumentRequest req) {
         LocalDate issue = req.issueDate() == null ? LocalDate.now() : req.issueDate();
         LocalDate expiry = req.dueDate() == null ? issue.plusDays(30) : req.dueDate();
         if (expiry.isBefore(issue)) {

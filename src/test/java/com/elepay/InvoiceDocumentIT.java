@@ -104,6 +104,40 @@ class InvoiceDocumentIT extends PostgresTestBase {
                 .param("invoice", invoice).query(Long.class).single()).isEqualTo(10_000L);
     }
 
+    @Test
+    void keyedInvoiceAndQuoteCreationCanRetryWithoutDuplicateDocumentsOrJournal() {
+        TestApi api = new TestApi(port);
+        String owner = "document-create-retry-" + UUID.randomUUID();
+        UUID merchant = createMerchant(owner);
+        String token = api.token(owner);
+        String key = UUID.randomUUID().toString();
+        var items = List.of(Map.of("description", "Goods", "quantity", 1, "unitPricePesewas", 10_000));
+        var request = Map.of("merchantId", merchant, "customerName", "Retry test", "items", items);
+        var different = Map.of("merchantId", merchant, "customerName", "Another customer", "items", items);
+
+        var invoice = api.call("POST", "/v1/invoicing/invoices", token, key, request);
+        assertThat(invoice.status()).isEqualTo(200);
+        var repeatedInvoice = api.call("POST", "/v1/invoicing/invoices", token, key, request);
+        assertThat(repeatedInvoice.status()).isEqualTo(200);
+        assertThat(repeatedInvoice.body()).isEqualTo(invoice.body());
+        assertThat(api.call("POST", "/v1/invoicing/invoices", token, key, different).status()).isEqualTo(409);
+
+        var quote = api.call("POST", "/v1/invoicing/quotes", token, key, request);
+        assertThat(quote.status()).isEqualTo(200);
+        var repeatedQuote = api.call("POST", "/v1/invoicing/quotes", token, key, request);
+        assertThat(repeatedQuote.status()).isEqualTo(200);
+        assertThat(repeatedQuote.body()).isEqualTo(quote.body());
+        assertThat(api.call("POST", "/v1/invoicing/quotes", token, key, different).status()).isEqualTo(409);
+
+        assertThat(db.sql("SELECT count(*) FROM merchant_invoice WHERE merchant_id = :m")
+                .param("m", merchant).query(Long.class).single()).isEqualTo(1L);
+        assertThat(db.sql("SELECT count(*) FROM merchant_quote WHERE merchant_id = :m")
+                .param("m", merchant).query(Long.class).single()).isEqualTo(1L);
+        assertThat(db.sql("""
+                SELECT count(*) FROM merchant_gl_journal_entry WHERE merchant_id = :m AND reference_type = 'INVOICE'
+                """).param("m", merchant).query(Long.class).single()).isEqualTo(1L);
+    }
+
     private UUID createMerchant(String owner) {
         UUID id = UUID.randomUUID();
         String code = String.format("%06d", Math.floorMod(id.hashCode(), 900000) + 100000);
