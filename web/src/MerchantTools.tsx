@@ -3,6 +3,7 @@ import { api, ApiError, newKey } from "./api";
 import { config } from "./config";
 import { useApiQuery } from "./useApiQuery";
 import { InvoicePreview } from "./InvoicePreview";
+import { browserStore, clearPendingInvoicePayment, isUncertainWriteError, readPendingInvoicePayment, savePendingInvoicePayment } from "./pendingInvoicePayment";
 import { formatMoney, parseMoney } from "./money";
 import {
   buildPosOrderPayload,
@@ -1541,6 +1542,8 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
   const createKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const [createUnconfirmed, setCreateUnconfirmed] = useState(false);
   const paymentKeyRef = useRef<{ sig: string; key: string } | null>(null);
+  const [paymentUnconfirmed, setPaymentUnconfirmed] = useState(false);
+  const paymentStore = useMemo(() => browserStore(), []);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -1583,6 +1586,31 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
     finally { setBusy(false); }
   }
 
+  function openPayment(inv: Invoice) {
+    setError(null);
+    const pending = readPendingInvoicePayment(paymentStore, merchantId, inv.id);
+    if (pending) {
+      // Retry the uncertain payment with its original key; the server returns the saved receipt if it went through.
+      paymentKeyRef.current = { sig: `${inv.id}:${pending.amountPesewas}:${pending.method}`, key: pending.key };
+      setPayment({ invoice: inv, amount: (pending.amountPesewas / 100).toFixed(2), method: pending.method });
+      setPaymentUnconfirmed(true);
+      setError(`A payment of ${formatMoney(pending.amountPesewas, inv.currency)} for ${inv.invoiceNumber} may already be saved. Retry it to confirm; it won't be recorded twice.`);
+      return;
+    }
+    paymentKeyRef.current = null;
+    setPaymentUnconfirmed(false);
+    setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" });
+  }
+
+  function closePayment() {
+    if (payment && paymentUnconfirmed) {
+      setError(`The unconfirmed payment for ${payment.invoice.invoiceNumber} is kept. Use Retry payment on that invoice to confirm it.`);
+    } else setError(null);
+    paymentKeyRef.current = null;
+    setPaymentUnconfirmed(false);
+    setPayment(null);
+  }
+
   async function recordPayment(e: React.FormEvent) {
     e.preventDefault(); if (!payment || busy || createUnconfirmed) return; setError(null);
     const amount = money(payment.amount);
@@ -1591,18 +1619,35 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
     if (paymentKeyRef.current?.sig !== sig) {
       paymentKeyRef.current = { sig, key: newKey() };
     }
+    const key = paymentKeyRef.current.key;
+    // Keep the key before sending, so a closed form, a reload or a lost response all retry the same request.
+    savePendingInvoicePayment(paymentStore, merchantId,
+      { invoiceId: payment.invoice.id, amountPesewas: amount, method: payment.method, key, savedAt: Date.now() });
     setBusy(true);
     try {
       await api(`/v1/invoicing/invoices/${payment.invoice.id}/payments`, {
         body: { amountPesewas: amount, method: payment.method },
-        idempotencyKey: paymentKeyRef.current.key,
+        idempotencyKey: key,
       });
+      clearPendingInvoicePayment(paymentStore, merchantId, payment.invoice.id);
       paymentKeyRef.current = null;
+      setPaymentUnconfirmed(false);
       if (invoiceView?.invoiceId === payment.invoice.id) setInvoiceView(null);
       setPayment(null);
       reloadInvoices();
-    } catch (err) { setError(message(err)); }
-    finally { setBusy(false); }
+    } catch (err) {
+      if (isUncertainWriteError(err)) {
+        setPaymentUnconfirmed(true);
+        setError(`Couldn't confirm whether the payment for ${payment.invoice.invoiceNumber} was saved. Retry the same payment rather than entering it again.`);
+        reloadInvoices();
+      } else {
+        // The server answered: this request was not saved, so its key can be dropped.
+        clearPendingInvoicePayment(paymentStore, merchantId, payment.invoice.id);
+        paymentKeyRef.current = null;
+        setPaymentUnconfirmed(false);
+        setError(message(err));
+      }
+    } finally { setBusy(false); }
   }
 
   const statusTag = (s: string) => s === "PAID" ? "active" : s === "PARTIALLY_PAID" || s === "ISSUED" || s === "DRAFT" ? "pending" : s === "CONVERTED" ? "info" : "failed";
@@ -1651,7 +1696,10 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
               <td className="mono">{inv.invoiceNumber}</td><td>{inv.customerName}</td><td className="small">{inv.dueDate}</td>
               <td>{formatMoney(inv.totalPesewas, inv.currency)}</td><td>{formatMoney(inv.paidAmountPesewas, inv.currency)}</td>
               <td><span className={`tag ${statusTag(inv.status)}`}>{inv.status.replace("_", " ").toLowerCase()}</span></td>
-              <td><button type="button" className="secondary small" onClick={(event) => { invoiceViewTrigger.current = event.currentTarget; setInvoiceView({ merchantId, invoiceId: inv.id }); }}>View invoice</button>{" "}{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" disabled={busy || createUnconfirmed} onClick={() => { paymentKeyRef.current = null; setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" }); }}>Record payment</button>}</td>
+              <td><button type="button" className="secondary small" onClick={(event) => { invoiceViewTrigger.current = event.currentTarget; setInvoiceView({ merchantId, invoiceId: inv.id }); }}>View invoice</button>{" "}{(() => {
+                const pending = readPendingInvoicePayment(paymentStore, merchantId, inv.id) !== null;
+                return (pending || (inv.status !== "PAID" && inv.status !== "VOID")) && <button className="secondary small" disabled={busy || createUnconfirmed || (paymentUnconfirmed && payment?.invoice.id !== inv.id)} onClick={() => openPayment(inv)}>{pending ? "Retry payment" : "Record payment"}</button>;
+              })()}</td>
             </tr>))}</tbody>
         </table>
       )}
@@ -1660,11 +1708,11 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
         <form className="panel" onSubmit={recordPayment} style={{ marginTop: "1rem" }}>
           <h4>Payment received for {payment.invoice.invoiceNumber}</h4>
           <p className="small muted">Record money you already received. ELEPAY does not collect invoice payments for you yet.</p>
-          <label>Amount ({payment.invoice.currency})<input inputMode="decimal" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
-          <label>Received by<select value={payment.method} onChange={(e) => setPayment({ ...payment, method: e.target.value as "CASH" | "BANK" | "MOMO" })}>
+          <label>Amount ({payment.invoice.currency})<input inputMode="decimal" value={payment.amount} disabled={busy || paymentUnconfirmed} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
+          <label>Received by<select value={payment.method} disabled={busy || paymentUnconfirmed} onChange={(e) => setPayment({ ...payment, method: e.target.value as "CASH" | "BANK" | "MOMO" })}>
             <option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="MOMO">Mobile money</option></select></label>
-          <button type="submit" disabled={busy || createUnconfirmed}>{busy ? "Saving…" : "Save payment"}</button>
-          <button type="button" className="secondary" disabled={busy || createUnconfirmed} onClick={() => { paymentKeyRef.current = null; setPayment(null); }}>Cancel</button>
+          <button type="submit" disabled={busy || createUnconfirmed}>{busy ? "Saving…" : paymentUnconfirmed ? "Retry payment" : "Save payment"}</button>
+          <button type="button" className="secondary" disabled={busy || createUnconfirmed} onClick={closePayment}>{paymentUnconfirmed ? "Close and keep for retry" : "Cancel"}</button>
         </form>
       )}
       <h3>Quotes</h3>
