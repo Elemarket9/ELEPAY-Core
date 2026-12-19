@@ -134,7 +134,7 @@ const CUSTODIAL_TABS: ReadonlySet<MerchantTab> = new Set<MerchantTab>([
 ]);
 
 /** Merchant BackOffice & Business Management Dashboard */
-export function MerchantDashboard({ onMarketplaceWorkspace }: { onMarketplaceWorkspace?: (active: boolean) => void } = {}) {
+export function MerchantDashboard({ callerSubject, onMarketplaceWorkspace }: { callerSubject?: string; onMarketplaceWorkspace?: (active: boolean) => void } = {}) {
   const [merchants, setMerchants] = useState<MerchantView[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [current, setCurrent] = useState<string | null>(null);
@@ -295,7 +295,7 @@ export function MerchantDashboard({ onMarketplaceWorkspace }: { onMarketplaceWor
             {tab === "Inventory & Stock" && <InventoryAndStock key={merchant.id} merchantId={merchant.id} />}
             {tab === "Restaurant & KDS" && <RestaurantAndKds key={merchant.id} merchantId={merchant.id}
               canManage={merchant.role === "owner" || merchant.role === "admin"} openRegister={() => setTab("POS Register")} />}
-            {tab === "Invoices & Quotes" && <InvoicesAndQuotes key={merchant.id} merchantId={merchant.id} />}
+            {tab === "Invoices & Quotes" && <InvoicesAndQuotes key={JSON.stringify([merchant.id, callerSubject])} merchantId={merchant.id} callerSubject={callerSubject} />}
             {tab === "Payroll & Employees" && <PayrollAndEmployees key={merchant.id} merchantId={merchant.id} />}
             {tab === "Customers & Loyalty" && <CustomersAndLoyalty key={merchant.id} merchantId={merchant.id} />}
             {tab === "Business Accounting" && <BusinessAccounting key={merchant.id} merchantId={merchant.id}
