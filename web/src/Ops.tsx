@@ -889,30 +889,15 @@ export function formatDualControlOutcome(res: unknown, completedMessage: string)
 // -------------------------------------------------------------------------------------------------
 // Disputes
 // -------------------------------------------------------------------------------------------------
-function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boolean }) {
-  const [rows, setRows] = useState<Record<string, string | number>[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+export function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boolean }) {
+  const { data, loading, error: listError, reload } = useApiQuery<Record<string, string | number>[]>("/v1/ops/disputes");
+  const rows = data ?? [];
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [opening, setOpening] = useState<boolean>(false);
   const [submittingOpen, setSubmittingOpen] = useState<boolean>(false);
   const [form, setForm] = useState({ checkout: "", line: "0", amount: "", reason: "", caseReference: "" });
-
-  const load = async () => {
-    setLoading(true);
-    try {
-      const res = await api<Record<string, string | number>[]>("/v1/ops/disputes");
-      setRows(res);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { void load(); }, []);
 
   async function openDispute(e: React.FormEvent) {
     e.preventDefault();
@@ -938,7 +923,7 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
       setForm({ checkout: "", line: "0", amount: "", reason: "", caseReference: "" });
       setOpening(false);
       setMsg("Dispute opened and merchant reserve held.");
-      await load();
+      reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -955,7 +940,7 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
         body: { outcome, note: "Resolved in console" },
       });
       setMsg(formatDualControlOutcome(res, "Dispute resolved"));
-      await load();
+      reload();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -966,12 +951,15 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
   return (
     <>
       <div className="flex-between" style={{ marginBottom: "0.75rem" }}>
-        <span className="small muted">{!loading && !error ? `${rows.length} open dispute${rows.length === 1 ? "" : "s"}` : "Disputes"}</span>
-        {canOpen && (
-          <button type="button" className="small" onClick={() => setOpening(!opening)}>
-            {opening ? "Close Form" : "+ Open Dispute"}
-          </button>
-        )}
+        <span className="small muted">{!loading && !listError ? `${rows.length} open dispute${rows.length === 1 ? "" : "s"} shown` : "Disputes"}</span>
+        <div className="btn-row">
+          <button type="button" className="small secondary" disabled={loading || submittingOpen || busyId !== null} onClick={reload}>Refresh disputes</button>
+          {canOpen && (
+            <button type="button" className="small" onClick={() => setOpening(!opening)}>
+              {opening ? "Close Form" : "+ Open Dispute"}
+            </button>
+          )}
+        </div>
       </div>
       {canOpen && opening && (
         <form className="panel" style={{ marginBottom: "1rem" }} onSubmit={(e) => void openDispute(e)}>
@@ -988,7 +976,8 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
       )}
       {error && <p className="notice error" role="alert">{error}</p>}
       {msg && <p className="notice ok">{msg}</p>}
-      {loading && rows.length === 0 && <p className="muted">Loading disputes…</p>}
+      {listError && <p className="notice error" role="alert">Dispute queue unavailable: {listError}</p>}
+      {loading && <p className="muted" role="status">Loading disputes…</p>}
       <div className="table-wrap">
         <table className="grid">
           <thead><tr><th>Checkout</th><th>Merchant</th><th className="num">Amount</th><th>Reason</th><th /></tr></thead>
@@ -1015,7 +1004,7 @@ function Disputes({ canOpen, canResolve }: { canOpen: boolean; canResolve: boole
                 </tr>
               );
             })}
-            {!loading && !error && rows.length === 0 && (
+            {!loading && !listError && rows.length === 0 && (
               <tr><td colSpan={5} className="muted" style={{ textAlign: "center", padding: "1.5rem" }}>No open disputes.</td></tr>
             )}
           </tbody>
