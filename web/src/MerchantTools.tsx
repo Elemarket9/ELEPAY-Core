@@ -1730,7 +1730,7 @@ interface Employee { id: string; employeeCode: string; fullName: string; phone: 
   bankCode: string | null; bankAccountNumber: string | null; employmentType: string; baseSalaryPesewas: number; allowancesPesewas: number }
 interface PayrollRun { id: string; periodMonth: number; periodYear: number; totalGrossPesewas: number; totalPayeTaxPesewas: number; totalNetPayPesewas: number;
   status: string; initiatedBy: string; approvedBy: string | null }
-interface Payslip { id: string; employeeId: string; employeeName: string; grossPayPesewas: number; ssnitTier2Pesewas: number;
+interface Payslip { id: string; payrollRunId: string; employeeId: string; employeeName: string; grossPayPesewas: number; ssnitTier2Pesewas: number;
   payeTaxPesewas: number; netPayPesewas: number; ssnitTier1EmployerPesewas: number; paymentStatus: string; payoutReference: string | null }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -1742,6 +1742,14 @@ export function formatPayrollPayoutError(submittedBatchRef: string | null, errMe
   return `Staff were not paid: ${errMessage}`;
 }
 
+export function payrollPayslipsMatch(run: Pick<PayrollRun, "id" | "totalNetPayPesewas">,
+    slips: Pick<Payslip, "id" | "payrollRunId" | "netPayPesewas">[]): boolean {
+  return slips.length > 0 && new Set(slips.map((s) => s.id)).size === slips.length
+    && slips.every((s) => s.payrollRunId === run.id && Number.isSafeInteger(s.netPayPesewas) && s.netPayPesewas >= 0)
+    && Number.isSafeInteger(run.totalNetPayPesewas) && run.totalNetPayPesewas > 0
+    && slips.reduce((net, s) => net + s.netPayPesewas, 0) === run.totalNetPayPesewas;
+}
+
 /** Pays staff through a real ELEPAY payout batch, then links the batch to this payroll. */
 export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
   const [employees, reloadEmployees, empError] = useLoad<Employee[]>(`/v1/payroll/employees/merchant/${merchantId}`, []);
@@ -1751,7 +1759,9 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
   const now = new Date();
   const [period, setPeriod] = useState({ month: now.getMonth() + 1, year: now.getFullYear() });
   const [open, setOpen] = useState<PayrollRun | null>(null);
-  const [slips, setSlips] = useState<Payslip[]>([]);
+  const slipsQuery = useApiQuery<Payslip[]>(open ? `/v1/payroll/runs/${open.id}/payslips` : null);
+  const slips = slipsQuery.data ?? [];
+  const canPay = open?.status === "APPROVED" && payrollPayslipsMatch(open, slips);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1772,19 +1782,19 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
     } catch (err) { setError(message(err)); }
   }
 
-  async function openRun(r: PayrollRun) {
+  function openRun(r: PayrollRun) {
     setOpen(r); setError(null);
-    try { setSlips(await api<Payslip[]>(`/v1/payroll/runs/${r.id}/payslips`)); } catch (err) { setError(message(err)); }
+    slipsQuery.reload();
   }
 
   async function createRun() {
     setError(null); setBusy(true);
-    try { const r = await api<PayrollRun>("/v1/payroll/runs", { body: { merchantId, month: period.month, year: period.year } }); await reloadRuns(); await openRun(r); }
+    try { const r = await api<PayrollRun>("/v1/payroll/runs", { body: { merchantId, month: period.month, year: period.year } }); await reloadRuns(); openRun(r); }
     catch (err) { setError(message(err)); } finally { setBusy(false); }
   }
 
   async function step(path: "submit" | "approve") {
-    if (!open) return; setError(null); setBusy(true);
+    if (!open || busy) return; setError(null); setBusy(true);
     try {
       const updated = await api<PayrollRun>(`/v1/payroll/runs/${open.id}/${path}`, { method: "POST" });
       await reloadRuns();
@@ -1795,7 +1805,7 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
 
   /** Pays staff through a real ELEPAY payout batch, then links the batch to this payroll. */
   async function payStaff() {
-    if (!open || busy) return;
+    if (!open || busy || !canPay) return;
     setError(null); setNotice(null); setBusy(true);
     let submittedBatchRef: string | null = null;
     try {
@@ -1812,7 +1822,7 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
       submittedBatchRef = batch.reference;
       await api(`/v1/payroll/runs/${open.id}/payout`, { body: { payoutBatchReference: batch.reference } });
       setNotice(`Payroll sent to ELEPAY Payouts as batch ${batch.reference}. Track each payment in the Payouts tab.`);
-      await reloadRuns(); await openRun({ ...open, status: "PAYMENT_SUBMITTED" });
+      await reloadRuns(); openRun({ ...open, status: "PAYMENT_SUBMITTED" });
     } catch (err) { setError(formatPayrollPayoutError(submittedBatchRef, message(err))); } finally { setBusy(false); }
   }
 
@@ -1867,25 +1877,29 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
           <tbody>{runs.map((r) => (
             <tr key={r.id}><td>{MONTHS[r.periodMonth - 1]} {r.periodYear}</td><td>{formatMoney(r.totalGrossPesewas)}</td><td>{formatMoney(r.totalPayeTaxPesewas)}</td>
               <td>{formatMoney(r.totalNetPayPesewas)}</td><td><span className={`tag ${r.status === "PAYMENT_SUBMITTED" ? "info" : "pending"}`}>{label(r.status)}</span></td>
-              <td><button className="secondary small" onClick={() => void openRun(r)}>Open</button></td></tr>))}</tbody>
+              <td><button className="secondary small" disabled={busy} onClick={() => openRun(r)}>Open</button></td></tr>))}</tbody>
         </table>
       )}
       {open && (
         <div className="panel" style={{ marginTop: "1rem" }}>
           <div className="flex-between"><h4>{MONTHS[open.periodMonth - 1]} {open.periodYear} · {label(open.status)}</h4>
-            <button className="secondary small" onClick={() => setOpen(null)}>Close</button></div>
-          <table className="grid">
+            <button className="secondary small" disabled={busy} onClick={() => setOpen(null)}>Close</button></div>
+          {slipsQuery.loading && <p role="status">Loading payslips…</p>}
+          {slipsQuery.error && <p className="error" role="alert">Couldn't load payslips. {slipsQuery.error}</p>}
+          {!slipsQuery.loading && <button type="button" className="secondary small" disabled={busy} onClick={slipsQuery.reload}>Refresh payslips</button>}
+          {slipsQuery.data && <table className="grid">
             <thead><tr><th>Employee</th><th>Gross</th><th>Employee SSNIT</th><th>PAYE</th><th>Net pay</th><th>Payment</th></tr></thead>
             <tbody>{slips.map((s) => (
               <tr key={s.id}><td>{s.employeeName}</td><td>{formatMoney(s.grossPayPesewas)}</td><td>{formatMoney(s.ssnitTier2Pesewas)}</td>
                 <td>{formatMoney(s.payeTaxPesewas)}</td><td><strong>{formatMoney(s.netPayPesewas)}</strong></td>
                 <td className="small">{s.paymentStatus === "SUBMITTED" ? `sent to payouts (${s.payoutReference})` : s.paymentStatus.toLowerCase()}</td></tr>))}</tbody>
-          </table>
+          </table>}
           {open.status === "DRAFT" && <button onClick={() => void step("submit")} disabled={busy}>Submit for approval</button>}
           {open.status === "SUBMITTED" && <button onClick={() => void step("approve")} disabled={busy}>Approve payroll</button>}
           {open.status === "APPROVED" && <>
             <p className="small muted">Paying sends one ELEPAY payout per employee from your available balance, with the usual payout checks.</p>
-            <button onClick={() => void payStaff()} disabled={busy}>Pay staff ({formatMoney(slips.reduce((t, s) => t + s.netPayPesewas, 0))})</button>
+            {slipsQuery.data && !canPay && <p className="error" role="alert">Payslips don't match the approved payroll total. Refresh and review before paying.</p>}
+            <button onClick={() => void payStaff()} disabled={busy || !canPay}>Pay staff ({formatMoney(open.totalNetPayPesewas)})</button>
           </>}
           {open.status === "PAYMENT_SUBMITTED" && <p className="small">Payments are being processed. See each one in the <strong>Payouts</strong> tab.</p>}
         </div>

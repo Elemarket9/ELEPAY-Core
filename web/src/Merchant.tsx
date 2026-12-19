@@ -296,7 +296,7 @@ export function MerchantDashboard({ onMarketplaceWorkspace }: { onMarketplaceWor
             {tab === "Restaurant & KDS" && <RestaurantAndKds key={merchant.id} merchantId={merchant.id}
               canManage={merchant.role === "owner" || merchant.role === "admin"} openRegister={() => setTab("POS Register")} />}
             {tab === "Invoices & Quotes" && <InvoicesAndQuotes key={merchant.id} merchantId={merchant.id} />}
-            {tab === "Payroll & Employees" && <PayrollAndEmployees merchantId={merchant.id} />}
+            {tab === "Payroll & Employees" && <PayrollAndEmployees key={merchant.id} merchantId={merchant.id} />}
             {tab === "Customers & Loyalty" && <CustomersAndLoyalty merchantId={merchant.id} />}
             {tab === "Business Accounting" && <BusinessAccounting merchantId={merchant.id} />}
             {custodyMode === "UNAVAILABLE" && CUSTODIAL_TABS.has(tab) &&
