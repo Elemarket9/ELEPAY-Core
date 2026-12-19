@@ -1,5 +1,5 @@
 import { RestaurantSetup } from "./RestaurantSetup";
-import { MarketplaceFinance } from "./MarketplaceFinance";
+import { MarketplaceFinance, Settlements } from "./MarketplaceFinance";
 import { kitchenPairingLink } from "./restaurantSetupLinks";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
@@ -304,7 +304,7 @@ export function MerchantDashboard({ onMarketplaceWorkspace }: { onMarketplaceWor
             {custodyMode === null && CUSTODIAL_TABS.has(tab) && <p role="status">Checking merchant payment settings…</p>}
             {isMarketplace && custodyMode === "NON_CUSTODIAL" && <p className="notice">Payment tools are unavailable in this custody mode.</p>}
             {custodial && tab === "Transactions" && <Transactions id={merchant.id} />}
-            {custodial && tab === "Settlements" && <Rows id={merchant.id} path="settlements" columns={["reference", "amount", "lines", "createdAt"]} />}
+            {custodial && tab === "Settlements" && <Settlements path={`/v1/merchants/${encodeURIComponent(merchant.id)}/settlements`} />}
             {custodial && tab === "Refunds" && <MerchantRefunds id={merchant.id} />}
             {custodial && tab === "Disputes" && <Rows id={merchant.id} path="disputes" columns={["checkout", "line", "amount", "reason", "status"]} />}
             {custodial && tab === "Payouts" && <Payouts key={merchant.id} id={merchant.id} canManage={merchant.role === "owner" || merchant.role === "admin"} />}

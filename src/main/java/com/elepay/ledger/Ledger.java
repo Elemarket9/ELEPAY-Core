@@ -716,6 +716,20 @@ public class Ledger {
                 .list();
     }
 
+    /** Read the journal currency for single-currency postings; never guess for incomplete or mixed entries. */
+    public Map<UUID, String> singleCurrencies(Collection<UUID> transactionIds) {
+        if (transactionIds.isEmpty()) return Map.of();
+        Map<UUID, String> currencies = new HashMap<>();
+        db.sql("""
+                SELECT transaction_id, min(currency::text) AS currency FROM journal_entry
+                WHERE transaction_id IN (:transactions)
+                GROUP BY transaction_id HAVING count(DISTINCT currency) = 1""")
+                .param("transactions", transactionIds)
+                .query((rs, i) -> Map.entry(rs.getObject("transaction_id", UUID.class), rs.getString("currency").trim()))
+                .list().forEach(entry -> currencies.put(entry.getKey(), entry.getValue()));
+        return currencies;
+    }
+
     /** Integrity summary: projection drift and global balance per currency. */
     public record Integrity(long accountsWithDrift, Map<String, Long> netByCurrency, long unbalancedTransactions) {
         public boolean ok() {

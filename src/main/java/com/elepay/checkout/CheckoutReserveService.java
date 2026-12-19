@@ -152,7 +152,9 @@ class CheckoutReserveService {
         outbox.publish("settlement", reference, "settlement.completed", Map.of("settlement", reference,
                 "merchantId", merchant.toString(), "amount", total, "lines", lines,
                 "currency", currency), Set.of(merchant));
-        return settlementBatch(id);
+        OffsetDateTime createdAt = db.sql("SELECT created_at FROM settlement_batch WHERE id = :id")
+                .param("id", id).query(OffsetDateTime.class).single();
+        return new SettlementBatch(id, reference, merchant, total, lines, posted.transactionId(), createdAt, currency);
     }
 
     private List<SettlementBatch> settleCheckouts(boolean force, UUID onlyMerchant, UUID onlyCheckout) {
@@ -282,11 +284,18 @@ class CheckoutReserveService {
         return new ArrayList<>(byBatch.values());
     }
 
-    SettlementBatch settlementBatch(UUID id) {
-        return db.sql("SELECT id, reference, merchant_id, amount, lines, journal_tx, created_at FROM settlement_batch WHERE id = :id")
-                .param("id", id).query((rs, i) -> new SettlementBatch(rs.getObject(1, UUID.class), rs.getString(2),
+    List<SettlementBatch> merchantSettlements(UUID merchantId) {
+        List<SettlementBatch> batches = db.sql("""
+                SELECT id, reference, merchant_id, amount, lines, journal_tx, created_at
+                FROM settlement_batch WHERE merchant_id = :merchant
+                ORDER BY created_at DESC, id DESC LIMIT 200""")
+                .param("merchant", merchantId)
+                .query((rs, i) -> new SettlementBatch(rs.getObject(1, UUID.class), rs.getString(2),
                         rs.getObject(3, UUID.class), rs.getLong(4), rs.getInt(5), rs.getObject(6, UUID.class),
-                        rs.getObject(7, OffsetDateTime.class))).single();
+                        rs.getObject(7, OffsetDateTime.class), null)).list();
+        var currencies = ledger.singleCurrencies(batches.stream().map(SettlementBatch::journalTx).toList());
+        return batches.stream().map(b -> new SettlementBatch(b.id(), b.reference(), b.merchantId(), b.amount(),
+                b.lines(), b.journalTx(), b.createdAt(), currencies.get(b.journalTx()))).toList();
     }
 
     @Transactional

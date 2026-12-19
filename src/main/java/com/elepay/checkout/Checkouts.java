@@ -378,8 +378,7 @@ class Checkouts {
     @Transactional(readOnly = true)
     public List<CheckoutService.SettlementBatch> settlements(@PathVariable UUID merchantId) {
         access.require(merchantId, FINANCE_VIEW);
-        return db.sql("SELECT id FROM settlement_batch WHERE merchant_id = :m ORDER BY created_at DESC LIMIT 200")
-                .param("m", merchantId).query(UUID.class).list().stream().map(checkouts::settlementBatch).toList();
+        return checkouts.merchantSettlements(merchantId);
     }
 
     @GetMapping("/disputes")

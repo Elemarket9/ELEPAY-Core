@@ -17,7 +17,7 @@ export interface CollectedCheckout {
   reference: string; status: string; subtotal: number; totalPaid: number | null;
   method: string | null; createdAt: string; lines: Allocation[];
 }
-interface Settlement { reference: string; amount: number; lines: number; createdAt: string }
+interface Settlement { reference: string; amount: number; currency?: string | null; lines: number; createdAt: string }
 interface Payout { reference: string; amount: number; status: string; createdAt: string }
 interface Refund { reference: string; checkout: string; line: number; amount: number; status: string }
 
@@ -171,13 +171,21 @@ function Checkouts({ scope, checks = false }: { scope: ReturnType<typeof marketp
   </section>;
 }
 
-function Settlements({ path }: { path: string }) {
+export function formatSettlementAmount(amount: number, currency?: string | null): string {
+  return currency && /^[A-Z]{3}$/.test(currency) && Number.isSafeInteger(amount)
+    ? formatMoney(amount, currency) : "Currency unavailable";
+}
+
+export function Settlements({ path, marketplace = false }: { path: string; marketplace?: boolean }) {
   const q = useApiQuery<Settlement[]>(path);
-  return <section className="panel"><h2>Marketplace settlements</h2>
-    <p className="muted">Settlement batches for this marketplace account only. Seller settlement status for individual allocations is under Split transactions.</p>
+  return <section className="panel"><h2>{marketplace ? "Marketplace settlements" : "Settlements"}</h2>
+    <p className="muted">{marketplace
+      ? "Settlement batches for this marketplace account only. Seller allocation status is under Split transactions."
+      : "Settlement moves funds to your available ELEPAY balance. It does not send a payout to your bank or mobile money account."}</p>
     <State query={q} />
-    {q.data && <Table columns={["Batch", "Amount", "Allocations", "Created"]} count={q.data.length} empty="No marketplace settlement batches yet.">
-      {q.data.map(row => <tr key={row.reference}><td>{row.reference}</td><td>{money(row.amount)}</td><td>{row.lines}</td><td>{date(row.createdAt)}</td></tr>)}
+    {q.data && <Table columns={["Batch", "Amount", "Entries", "Created"]} count={q.data.length} empty="No settlement batches yet.">
+      {q.data.map(row => <tr key={row.reference}><td>{row.reference}</td><td>{formatSettlementAmount(row.amount, row.currency)}</td>
+        <td>{row.lines}</td><td>{date(row.createdAt)}</td></tr>)}
     </Table>}
   </section>;
 }
@@ -234,7 +242,7 @@ export function MarketplaceFinance({ marketplace, workspaces, onSwitch, onOpenPa
         {tab === "Overview" && <Overview scope={scope} />}
         {tab === "Subaccounts" && <Subaccounts scope={scope} />}
         {tab === "Split transactions" && <Checkouts key={tab} scope={scope} />}
-        {tab === "Settlements" && <Settlements path={scope.settlements} />}
+        {tab === "Settlements" && <Settlements path={scope.settlements} marketplace />}
         {tab === "Payouts" && <Payouts path={scope.payouts} />}
         {tab === "Refunds" && <Refunds path={scope.refunds} />}
         {tab === "Reconciliation" && <Checkouts key={tab} scope={scope} checks />}
