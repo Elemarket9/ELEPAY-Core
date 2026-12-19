@@ -248,7 +248,6 @@ const TAX_KEY = (merchantId: string) => `elepay.pos.taxPercent.${merchantId}`;
 
 export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const [catalog, reloadCatalog, loadError] = useLoad<CatalogRow[]>(`/v1/inventory/catalog/merchant/${merchant.id}`, []);
-  const [tables, reloadTables] = useLoad<PosDiningTable[]>(`/v1/restaurant/tables/merchant/${merchant.id}`, []);
   const [moduleDisabled, setModuleDisabled] = useState(false);
   const disablePos = useCallback(() => setModuleDisabled(true), []);
 
@@ -260,6 +259,10 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [cart, setCart] = useState<PosCartLine[]>([]);
   const [orderType, setOrderType] = useState<OrderType>("STANDARD");
+  const tablesQuery = useApiQuery<PosDiningTable[]>(orderType === "DINE_IN"
+    ? `/v1/restaurant/tables/merchant/${merchant.id}` : null);
+  const tables = tablesQuery.data ?? [];
+  const reloadTables = tablesQuery.reload;
   const [tableId, setTableId] = useState<string>("");
   const [tableOrder, setTableOrder] = useState<PosOrder | null>(null);
   const [tableCash, setTableCash] = useState("");
@@ -992,7 +995,7 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
             {orderType === "DINE_IN" && (
               <label style={{ margin: 0 }}>
                 Table
-                <select value={tableId} disabled={!!order || busy} onChange={(e) => { setTableOrder(null); setTableId(e.target.value); }}>
+                <select value={tableId} disabled={!!order || busy || tablesQuery.loading || !!tablesQuery.error} onChange={(e) => { setTableOrder(null); setTableId(e.target.value); }}>
                   <option value="">-- Select a table to continue --</option>
                   {tables.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -1003,6 +1006,15 @@ export function PosRegister({ merchant }: { merchant: MerchantRef }) {
               </label>
             )}
           </div>
+
+          {orderType === "DINE_IN" && (
+            <div className="flex-row" style={{ marginBottom: "0.75rem" }}>
+              <button type="button" className="small secondary" disabled={busy || tablesQuery.loading}
+                onClick={() => { setTableOrder(null); setTableCash(""); reloadTables(); }}>Refresh tables</button>
+              {tablesQuery.loading && <span className="small muted" role="status">Loading current tables…</span>}
+              {tablesQuery.error && <span className="small" role="alert">Could not refresh tables. Try again.</span>}
+            </div>
+          )}
 
           {parkedNotice && <p className="notice ok" role="status">
             Order <strong>{parkedNotice.orderNumber}</strong> stayed open on table {parkedNotice.tableNumber}. Select that table and load its bill to continue.
