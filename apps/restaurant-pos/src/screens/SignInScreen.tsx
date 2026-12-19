@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { colors, ElepayClient, getMobileConfig, isDevSignInEnabled, radius, serverUrlProblem, spacing } from "@elepay/mobile-core";
+import { colors, ElepayClient, getMobileConfig, isDevSignInEnabled, pendingSignInCodes, pendingSignInNotice, radius, serverUrlProblem, spacing, unverifiedCodes } from "@elepay/mobile-core";
 
 interface Props {
   initialBaseUrl: string;
@@ -34,6 +34,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
   const [maskedPhone, setMaskedPhone] = useState<string | null>(null);
   const [emailCode, setEmailCode] = useState("");
   const [smsCode, setSmsCode] = useState("");
+  const [codeProgress, setCodeProgress] = useState(unverifiedCodes);
 
   const [subject, setSubject] = useState("");
   const [bearerToken, setBearerToken] = useState("");
@@ -42,6 +43,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
 
   async function submit() {
+    if (busy) return;
     const cleanUrl = baseUrl.trim();
     const urlProblem = serverUrlProblem(cleanUrl, __DEV__);
     if (urlProblem) {
@@ -54,14 +56,15 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
     try {
       const client = new ElepayClient(cleanUrl);
       if (challengeId) {
-        if (emailCode.trim().length !== 6 || smsCode.trim().length !== 6) {
-          throw new Error("Enter both the 6-digit email code and the 6-digit SMS code.");
-        }
-        const res = await client.verifyEmailAndSms(challengeId, emailCode, smsCode);
+        const codes = pendingSignInCodes(emailCode, smsCode, codeProgress);
+        const res = await client.verifyEmailAndSms(challengeId, codes.email, codes.sms);
         if (res.verified && res.accessToken) {
           onSignedIn(client.getBaseUrl(), res.accessToken);
         } else {
-          setNotice("One channel verified — enter the remaining code to finish signing in.");
+          setCodeProgress({ emailVerified: res.emailVerified, smsVerified: res.smsVerified });
+          if (res.emailVerified) setEmailCode("");
+          if (res.smsVerified) setSmsCode("");
+          setNotice(pendingSignInNotice(res));
         }
       } else if (mode === "login") {
         if (!identifier.trim() || !password) {
@@ -69,6 +72,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
         }
         const ch = await client.loginWithPassword(identifier.trim(), password);
         setChallengeId(ch.challengeId);
+        setCodeProgress({ emailVerified: ch.emailVerified, smsVerified: ch.smsVerified });
         setMaskedEmail(ch.maskedEmail);
         setMaskedPhone(ch.maskedPhone);
         setEmailCode("");
@@ -85,6 +89,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
           password,
         });
         setChallengeId(ch.challengeId);
+        setCodeProgress({ emailVerified: ch.emailVerified, smsVerified: ch.smsVerified });
         setMaskedEmail(ch.maskedEmail);
         setMaskedPhone(ch.maskedPhone);
         setEmailCode("");
@@ -115,7 +120,11 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
     setNotice(null);
     try {
       const client = new ElepayClient(baseUrl.trim());
-      await client.resendVerificationCodes(challengeId);
+      const ch = await client.resendVerificationCodes(challengeId);
+      setChallengeId(ch.challengeId);
+      setCodeProgress({ emailVerified: ch.emailVerified, smsVerified: ch.smsVerified });
+      setMaskedEmail(ch.maskedEmail);
+      setMaskedPhone(ch.maskedPhone);
       setEmailCode("");
       setSmsCode("");
       setNotice("Fresh verification codes sent to your email and SMS.");
@@ -128,6 +137,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
 
   function resetChallenge() {
     setChallengeId(null);
+    setCodeProgress(unverifiedCodes);
     setEmailCode("");
     setSmsCode("");
     setError(null);
@@ -179,26 +189,28 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
           {challengeId ? (
             <>
               <Text style={styles.verifyHint}>
-                Enter the 6-digit codes sent to {maskedEmail ?? "your email"} and {maskedPhone ?? "your phone"}.
+                Both codes sent to {maskedEmail ?? "your email"} and {maskedPhone ?? "your phone"} are required. You can verify them one at a time.
               </Text>
-              <Text style={styles.label}>Email Verification Code</Text>
+              <Text style={styles.label}>{codeProgress.emailVerified ? "Email verified" : "Email Verification Code"}</Text>
               <TextInput
                 style={styles.input}
                 value={emailCode}
+                editable={!busy && !codeProgress.emailVerified}
                 onChangeText={(v) => setEmailCode(v.replace(/\D/g, "").slice(0, 6))}
                 keyboardType="number-pad"
                 maxLength={6}
-                placeholder="6-digit email code"
+                placeholder={codeProgress.emailVerified ? "Verified" : "6-digit email code"}
                 placeholderTextColor={colors.subtle}
               />
-              <Text style={styles.label}>SMS Verification Code</Text>
+              <Text style={styles.label}>{codeProgress.smsVerified ? "SMS verified" : "SMS Verification Code"}</Text>
               <TextInput
                 style={styles.input}
                 value={smsCode}
+                editable={!busy && !codeProgress.smsVerified}
                 onChangeText={(v) => setSmsCode(v.replace(/\D/g, "").slice(0, 6))}
                 keyboardType="number-pad"
                 maxLength={6}
-                placeholder="6-digit SMS code"
+                placeholder={codeProgress.smsVerified ? "Verified" : "6-digit SMS code"}
                 placeholderTextColor={colors.subtle}
               />
               <View style={styles.linkRow}>
@@ -317,7 +329,7 @@ export function SignInScreen({ initialBaseUrl, onSignedIn }: Props) {
             ) : (
               <Text style={styles.primaryBtnText}>
                 {challengeId
-                  ? "Verify & Open POS"
+                  ? "Verify codes"
                   : mode === "login"
                     ? "Continue with Email & SMS Code"
                     : mode === "register"

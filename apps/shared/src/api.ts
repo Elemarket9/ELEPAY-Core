@@ -271,7 +271,7 @@ export class ElepayClient {
     });
   }
 
-  /** Verifies both Email and SMS 6-digit codes and stores the issued Bearer token when complete. */
+  /** Submits one or both codes and stores the Bearer token only after sign-in completes. */
   async verifyEmailAndSms(
     challengeId: string,
     emailCode: string,
@@ -280,6 +280,7 @@ export class ElepayClient {
     verified: boolean;
     emailVerified: boolean;
     smsVerified: boolean;
+    securityKeyRequired?: boolean;
     accessToken: string | null;
     tokenType: string | null;
     expiresInSeconds: number;
@@ -288,6 +289,7 @@ export class ElepayClient {
       verified: boolean;
       emailVerified: boolean;
       smsVerified: boolean;
+      securityKeyRequired?: boolean;
       accessToken: string | null;
       tokenType: string | null;
       expiresInSeconds: number;

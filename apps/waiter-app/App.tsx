@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
-import { ApiError, ElepayClient, MerchantView, defaultServerUrl, formatMoney, getMobileConfig, newKey, serverUrlProblem } from "@elepay/mobile-core";
+import { ApiError, ElepayClient, MerchantView, defaultServerUrl, formatMoney, getMobileConfig, newKey, pendingSignInCodes, pendingSignInNotice, serverUrlProblem, unverifiedCodes } from "@elepay/mobile-core";
 import {
   ColleagueOrder,
   GuestRequest,
@@ -257,6 +257,7 @@ function Root() {
   const [maskedPhone,setMaskedPhone]=useState<string|null>(null);
   const [emailCode,setEmailCode]=useState("");
   const [smsCode,setSmsCode]=useState("");
+  const [codeProgress,setCodeProgress]=useState(unverifiedCodes);
   const [token,setToken]=useState("");
   const [session,setSession]=useState<{url:string;token:string}|null>(null);
   const [merchant,setMerchant]=useState<MerchantView|null>(null);
@@ -271,7 +272,7 @@ function Root() {
     const next={url:endpoint,token:accessToken};const c=new ElepayClient(next.url,next.token);
     const memberships=await c.call<MerchantView[]>("/v1/merchants");
     if(!memberships.some(m=>m.role==="waiter"))throw new Error("No waiter membership.");
-    await SecureStore.setItemAsync(SESSION,JSON.stringify(next));setSession(next);setToken("");setPassword("");setChallengeId(null);setEmailCode("");setSmsCode("");setNotice("");
+    await SecureStore.setItemAsync(SESSION,JSON.stringify(next));setSession(next);setToken("");setPassword("");setChallengeId(null);setCodeProgress(unverifiedCodes);setEmailCode("");setSmsCode("");setNotice("");
   }
   async function login(){
     if(busy)return;setBusy(true);setError("");setNotice("");
@@ -281,14 +282,19 @@ function Root() {
       if(urlProblem)throw new Error(urlProblem);
       const c=new ElepayClient(endpoint);
       if(challengeId){
-        if(emailCode.trim().length!==6||smsCode.trim().length!==6)throw new Error("Enter both the 6-digit email code and 6-digit SMS code.");
-        const res=await c.verifyEmailAndSms(challengeId,emailCode,smsCode);
-        if(!res.verified||!res.accessToken){setNotice("One channel verified — enter the remaining code.");return;}
+        const codes=pendingSignInCodes(emailCode,smsCode,codeProgress);
+        const res=await c.verifyEmailAndSms(challengeId,codes.email,codes.sms);
+        if(!res.verified||!res.accessToken){
+          setCodeProgress({emailVerified:res.emailVerified,smsVerified:res.smsVerified});
+          if(res.emailVerified)setEmailCode("");
+          if(res.smsVerified)setSmsCode("");
+          setNotice(pendingSignInNotice(res));return;
+        }
         await completeSession(endpoint,res.accessToken);
       }else if(authMode==="login"){
         if(!identifier.trim()||!password)throw new Error("Enter your email or phone number and password.");
         const ch=await c.loginWithPassword(identifier.trim(),password);
-        setChallengeId(ch.challengeId);setMaskedEmail(ch.maskedEmail);setMaskedPhone(ch.maskedPhone);setEmailCode("");setSmsCode("");
+        setChallengeId(ch.challengeId);setCodeProgress({emailVerified:ch.emailVerified,smsVerified:ch.smsVerified});setMaskedEmail(ch.maskedEmail);setMaskedPhone(ch.maskedPhone);setEmailCode("");setSmsCode("");
         setNotice("Verification codes sent to your email and SMS.");
       }else{
         if(!token.trim())throw new Error("Enter a valid staff access token.");
@@ -298,7 +304,7 @@ function Root() {
   }
   async function resend(){
     if(!challengeId||busy)return;setBusy(true);setError("");setNotice("");
-    try{const c=new ElepayClient(url.trim().replace(/\/+$/,""));await c.resendVerificationCodes(challengeId);setEmailCode("");setSmsCode("");setNotice("Fresh Email & SMS codes sent.");}
+    try{const c=new ElepayClient(url.trim().replace(/\/+$/,""));const ch=await c.resendVerificationCodes(challengeId);setChallengeId(ch.challengeId);setCodeProgress({emailVerified:ch.emailVerified,smsVerified:ch.smsVerified});setMaskedEmail(ch.maskedEmail);setMaskedPhone(ch.maskedPhone);setEmailCode("");setSmsCode("");setNotice("Fresh Email & SMS codes sent.");}
     catch(e){setError(message(e));}finally{setBusy(false);}
   }
   async function logout(){try{await SecureStore.deleteItemAsync(SESSION);setSession(null);setMerchant(null);setMerchants([]);setError("");}catch(e){Alert.alert("Sign-out failed",message(e));}}
@@ -308,11 +314,11 @@ function Root() {
       <TextInput style={s.input} accessibilityLabel="Server URL" autoCapitalize="none" autoCorrect={false} editable={!challengeId} placeholder={getMobileConfig().apiUrl || "https://"} value={url} onChangeText={setUrl}/>
       {!challengeId&&<View style={s.row}><Button label={authMode==="login"?"Email & SMS Login ✓":"Email & SMS Login"} onPress={()=>{setAuthMode("login");setError("");}}/><Button label={authMode==="token"?"Staff Token ✓":"Staff Token"} onPress={()=>{setAuthMode("token");setError("");}}/></View>}
       {challengeId?<>
-        <Text>Enter the 6-digit codes sent to {maskedEmail??"email"} and {maskedPhone??"SMS"}.</Text>
-        <TextInput style={s.input} accessibilityLabel="Email code" keyboardType="number-pad" maxLength={6} placeholder="6-digit email code" value={emailCode} onChangeText={v=>setEmailCode(v.replace(/\D/g,"").slice(0,6))}/>
-        <TextInput style={s.input} accessibilityLabel="SMS code" keyboardType="number-pad" maxLength={6} placeholder="6-digit SMS code" value={smsCode} onChangeText={v=>setSmsCode(v.replace(/\D/g,"").slice(0,6))}/>
-        <Button label={busy?"Verifying…":"Verify & Sign in"} disabled={busy} onPress={()=>void login()}/>
-        <View style={s.row}><Button label="Resend codes" disabled={busy} onPress={()=>void resend()}/><Button label="Back" disabled={busy} onPress={()=>{setChallengeId(null);setError("");setNotice("");}}/></View>
+        <Text>Both codes sent to {maskedEmail??"your email"} and {maskedPhone??"your phone"} are required. You can verify them one at a time.</Text>
+        <TextInput style={s.input} accessibilityLabel="Email code" keyboardType="number-pad" maxLength={6} editable={!busy&&!codeProgress.emailVerified} placeholder={codeProgress.emailVerified?"Email verified":"6-digit email code"} value={emailCode} onChangeText={v=>setEmailCode(v.replace(/\D/g,"").slice(0,6))}/>
+        <TextInput style={s.input} accessibilityLabel="SMS code" keyboardType="number-pad" maxLength={6} editable={!busy&&!codeProgress.smsVerified} placeholder={codeProgress.smsVerified?"SMS verified":"6-digit SMS code"} value={smsCode} onChangeText={v=>setSmsCode(v.replace(/\D/g,"").slice(0,6))}/>
+        <Button label={busy?"Verifying…":"Verify codes"} disabled={busy} onPress={()=>void login()}/>
+        <View style={s.row}><Button label="Resend codes" disabled={busy} onPress={()=>void resend()}/><Button label="Back" disabled={busy} onPress={()=>{setChallengeId(null);setCodeProgress(unverifiedCodes);setEmailCode("");setSmsCode("");setError("");setNotice("");}}/></View>
       </>:authMode==="login"?<>
         <TextInput style={s.input} accessibilityLabel="Email or phone" autoCapitalize="none" autoCorrect={false} placeholder="Email or phone (024...)" value={identifier} onChangeText={setIdentifier}/>
         <TextInput style={s.input} accessibilityLabel="Password" secureTextEntry placeholder="Password" value={password} onChangeText={setPassword}/>
