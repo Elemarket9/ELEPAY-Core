@@ -6,7 +6,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -132,7 +131,7 @@ public class PosReceiptService {
             sb.append(String.format("%-25s %12s\n", "Tip:", formatMinorUnits(order.tipPesewas())));
         }
         sb.append("========================================\n");
-        sb.append(String.format("%-25s %12s %s\n", "TOTAL DUE:", formatMinorUnits(order.totalPesewas()), defaultCurrency));
+        sb.append(String.format("%-25s %12s %s\n", "TOTAL PAID:", formatMinorUnits(order.paidPesewas()), defaultCurrency));
         sb.append("========================================\n");
 
         sb.append("PAYMENTS:\n");

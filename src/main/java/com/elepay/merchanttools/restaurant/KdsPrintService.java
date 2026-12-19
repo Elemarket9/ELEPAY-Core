@@ -95,7 +95,7 @@ public class KdsPrintService {
 
     private record ReceiptOrderHead(String orderNumber, UUID branchId, long subtotalPesewas, long discountPesewas,
                                     long taxPesewas, long tipPesewas, long totalPesewas, long paidPesewas,
-                                    long changePesewas, String orderType, OffsetDateTime createdAt) {}
+                                    long changePesewas, String status, String orderType, OffsetDateTime createdAt) {}
 
     /** Print jobs for a newly created ticket: printing stations always, screen stations whose screen is down. */
     @Transactional
@@ -165,7 +165,7 @@ public class KdsPrintService {
                 .param("s", stationId).param("t", ticketId).param("content", content).update();
     }
 
-    /** Enqueues a customer receipt print job to be claimed by a cashier terminal in the order's branch. */
+    /** Enqueues a paid-order receipt for a cashier terminal in the order's branch. */
     @Transactional
     public PrintJob enqueueReceipt(UUID merchantId, UUID orderId, boolean reprint, Integer paperWidth) {
         int width = paperWidth == null ? 42 : paperWidth;
@@ -174,12 +174,16 @@ public class KdsPrintService {
         }
         ReceiptOrderHead order = db.sql("""
             SELECT order_number, branch_id, subtotal_pesewas, discount_pesewas, tax_pesewas, tip_pesewas,
-                   total_pesewas, paid_pesewas, change_pesewas, order_type, created_at
+                   total_pesewas, paid_pesewas, change_pesewas, status, order_type, created_at
             FROM pos_order
             WHERE id = :orderId AND merchant_id = :merchantId
             """).param("orderId", orderId).param("merchantId", merchantId)
                 .query(ReceiptOrderHead.class).optional()
                 .orElseThrow(() -> ApiException.notFound("Order not found"));
+
+        if (!"PAID".equals(order.status())) {
+            throw ApiException.conflict("order_unpaid", "Payment is not complete; print a table bill instead.");
+        }
 
         List<ReceiptText.Line> lines = db.sql("""
             SELECT quantity, item_name, total_pesewas

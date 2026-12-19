@@ -185,8 +185,11 @@ public class PosCommerceTest extends PostgresTestBase {
         assertThat(receipt.receiptNumber()).startsWith("REC-");
         assertThat(receipt.digitalReceiptUrl()).as("no invented receipt page").isNull();
         assertThat(receipt.escposFormattedText()).contains("POS MART").doesNotContain("ELEPAY COMMERCE");
-        assertThat(receipt.escposFormattedText()).contains("TOTAL DUE:");
-        assertThat(receipt.escposFormattedText()).contains("CHANGE GIVEN:");
+        assertThat(receipt.escposFormattedText().lines().toList())
+                .anyMatch(line -> line.matches("TOTAL PAID: +30[.]00 +GHS"))
+                .anyMatch(line -> line.matches("CHANGE GIVEN: +5[.]00 +GHS"));
+        assertThat(receipt.escposFormattedText()).doesNotContain("TOTAL DUE:", "35.00");
+        assertThat(receiptService.generateReceipt(order.id()).id()).isEqualTo(receipt.id());
     }
 
     @Test
