@@ -349,6 +349,25 @@ public class PosCashierService {
         return getShift(shiftId).orElseThrow();
     }
 
+    @Transactional
+    void recordOnlineCash(UUID terminalId, UUID merchantId, long amountPesewas) {
+        // Update the open drawer in the tender transaction. If close wins the row lock,
+        // the OPEN predicate is rechecked and the tender must roll back.
+        int updated = db.sql("""
+                UPDATE pos_shift
+                SET expected_cash_pesewas = expected_cash_pesewas + :amount
+                WHERE id = (
+                    SELECT id FROM pos_shift
+                    WHERE terminal_id = :terminal AND merchant_id = :merchant AND status = 'OPEN'
+                    ORDER BY shift_start DESC LIMIT 1
+                ) AND status = 'OPEN'
+                """).param("amount", amountPesewas).param("terminal", terminalId)
+                .param("merchant", merchantId).update();
+        if (updated != 1) {
+            throw ApiException.conflict("shift_required", "Open a cashier shift on this terminal before taking cash");
+        }
+    }
+
     /**
      * Adds cash from a synced offline sale to the latest shift of the cashier who took it on this till. If that shift
      * is already closed, its expected cash and discrepancy are corrected: the cash was in the drawer when it was

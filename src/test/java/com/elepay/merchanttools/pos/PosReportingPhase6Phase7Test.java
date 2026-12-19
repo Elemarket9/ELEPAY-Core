@@ -250,15 +250,7 @@ class PosReportingPhase6Phase7Test extends PostgresTestBase {
                 merchantId, "Kwame Cashier", "1234", "BG-" + UUID.randomUUID().toString().substring(0, 6));
 
         // Overnight shift on Branch A closes during the report day (expected 15,000; counted 14,700).
-        var shiftA = cashierService.openShift(terminalA.id(), cashier.id(), merchantId, 10_000L, "Morning");
-        cashierService.recordCashTender(shiftA.id(), 5_000L);
-        cashierService.closeShift(shiftA.id(), 14_700L, "Shortage");
-        db.sql("UPDATE pos_shift SET shift_start = :ts, shift_end = :endTs WHERE id = :id")
-                .param("ts", middayAccra.minusHours(16))
-                .param("endTs", middayAccra.plusHours(4))
-                .param("id", shiftA.id())
-                .update();
-
+        var shiftA = cashierService.openShift(terminalA.id(), cashier.id(), merchantId, 5_200L, "Morning");
         // Open shift on Branch B (opening 20,000, still OPEN)
         var shiftB = cashierService.openShift(terminalB.id(), cashier.id(), merchantId, 20_000L, "Evening");
         db.sql("UPDATE pos_shift SET shift_start = :ts WHERE id = :id")
@@ -276,6 +268,14 @@ class PosReportingPhase6Phase7Test extends PostgresTestBase {
                 1_000L, 500L, 300L, "DINE_IN");
         orderService.addTenderPayment(order1.id(), TenderType.CASH, 9_800L, "CASH-R1");
         setOrderAndPaymentTimestamp(order1.id(), middayAccra);
+
+        cashierService.closeShift(shiftA.id(), 14_700L, "Shortage");
+        db.sql("UPDATE pos_shift SET shift_start = :ts, shift_end = :endTs WHERE id = :id")
+                .param("ts", middayAccra.minusHours(16))
+                .param("endTs", middayAccra.plusHours(4))
+                .param("id", shiftA.id())
+                .update();
+
 
         // Order 2 (Branch A, TAKEAWAY, PAID via MOMO at 23:59:59Z — still belongs to 2026-06-15!)
         var order2 = orderService.createOrder(
@@ -313,6 +313,10 @@ class PosReportingPhase6Phase7Test extends PostgresTestBase {
                 .param("ts", middayAccra)
                 .param("id", voidedOrder.id())
                 .update();
+
+        var nextShift = cashierService.openShift(terminalA.id(), cashier.id(), merchantId, 0L, "Next day");
+        db.sql("UPDATE pos_shift SET shift_start = :ts WHERE id = :id")
+                .param("ts", nextDayMidnightAccra).param("id", nextShift.id()).update();
 
         // Order 5 (Next Accra business day: 2026-06-16T00:00:00Z — MUST NOT appear in 2026-06-15 report!)
         var nextDayOrder = orderService.createOrder(
