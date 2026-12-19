@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { allocationCheck, filterSubaccounts, formatSettlementAmount, MarketplaceFinance, marketplaceFinanceScope, type Allocation } from "./MarketplaceFinance";
+import { allocationCheck, filterSubaccounts, formatRecordedAmount, MarketplaceFinance, marketplaceFinanceScope, type Allocation } from "./MarketplaceFinance";
 
 describe("Marketplace Finance", () => {
   it("offers its own navigation without POS, payroll or Developer controls", () => {
@@ -31,11 +31,11 @@ describe("Marketplace Finance", () => {
     expect(allocationCheck({ subtotal: 12000, lines: [line(11999.9)] })).toBe("unavailable");
   });
 
-  it("uses the posted settlement currency instead of assuming cedis", () => {
-    expect(formatSettlementAmount(9_500, "USD")).toBe("US$95.00");
-    expect(formatSettlementAmount(9_500, "GHS")).toBe("GH₵95.00");
-    expect(formatSettlementAmount(9_500, null)).toBe("Currency unavailable");
-    expect(formatSettlementAmount(9_500, "unknown")).toBe("Currency unavailable");
+  it("uses the recorded currency for settlements and checkout amounts instead of assuming cedis", () => {
+    expect(formatRecordedAmount(9_500, "USD")).toBe("US$95.00");
+    expect(formatRecordedAmount(9_500, "GHS")).toBe("GH₵95.00");
+    expect(formatRecordedAmount(9_500, null)).toBe("Currency unavailable");
+    expect(formatRecordedAmount(9_500, "unknown")).toBe("Currency unavailable");
   });
 
   it("filters only the returned linked accounts by name, ID or status", () => {

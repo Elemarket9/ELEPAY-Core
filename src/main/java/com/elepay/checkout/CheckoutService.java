@@ -105,7 +105,7 @@ class CheckoutService {
     record Checkout(UUID id, String reference, UUID collectorId, String collectorName, UUID branchId, String status,
                     long subtotal, String description, String paymentMethod, long customerFee, Long totalPaid,
                     UUID customerId, UUID journalTx, OffsetDateTime expiresAt, OffsetDateTime paidAt,
-                    OffsetDateTime createdAt, OffsetDateTime deliveryDeadline, List<Allocation> allocations) {}
+                    OffsetDateTime createdAt, OffsetDateTime deliveryDeadline, List<Allocation> allocations, String currency) {}
 
     /** One row of a marketplace's commission grid. */
     record FeeRule(String category, int commissionBps, long commissionMin, long processingFee, int reserveBps) {

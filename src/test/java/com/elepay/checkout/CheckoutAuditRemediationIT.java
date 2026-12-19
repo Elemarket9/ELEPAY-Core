@@ -279,6 +279,23 @@ class CheckoutAuditRemediationIT extends PostgresTestBase {
         assertThat(listed.body().get(0).get("currency").asString()).isEqualTo("USD");
         assertThat(listed.body().get(0).get("amount").asLong()).isEqualTo(9_500L);
 
+        String merchantCheckout = "/v1/merchants/" + marketplace + "/checkouts";
+        var checkoutList = api.call("GET", merchantCheckout, mpOwner, null, null);
+        assertThat(checkoutList.status()).isEqualTo(200);
+        assertThat(checkoutList.body().get(0).get("reference").asString()).isEqualTo(ref);
+        assertThat(checkoutList.body().get(0).get("currency").asString()).isEqualTo("USD");
+        var collectorDetail = api.call("GET", merchantCheckout + "/" + ref, mpOwner, null, null);
+        assertThat(collectorDetail.status()).isEqualTo(200);
+        assertThat(collectorDetail.body().get("currency").asString()).isEqualTo("USD");
+        assertThat(collectorDetail.body().get("totalPaid").asLong()).isEqualTo(10_000L);
+
+        var sellerDetail = api.call("GET", "/v1/merchants/" + seller + "/checkouts/" + ref, sellerOwner, null, null);
+        assertThat(sellerDetail.status()).isEqualTo(200);
+        assertThat(sellerDetail.body().get("currency").asString()).isEqualTo("USD");
+        assertThat(sellerDetail.body().get("totalPaid").isNull()).isTrue();
+        assertThat(sellerDetail.body().get("lines")).hasSize(1);
+
+
         assertThat(ledger.balance(Ledger.code("merchant", seller, "available", "USD"))).isEqualTo(9_500L);
         assertThat(ledger.balance("system:revenue:USD")).isEqualTo(revUsdBefore + 500L);
         assertThat(ledger.integrity().ok()).isTrue();
