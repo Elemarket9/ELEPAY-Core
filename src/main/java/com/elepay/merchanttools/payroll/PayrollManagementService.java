@@ -3,7 +3,9 @@ package com.elepay.merchanttools.payroll;
 import com.elepay.merchanttools.accounting.MerchantGeneralLedgerService;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.function.Consumer;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -309,15 +311,22 @@ public class PayrollManagementService {
      */
     @Transactional
     public PayrollRunSummary recordPayoutSubmission(UUID merchantId, UUID runId, String payoutBatchReference) {
+        return recordPayoutSubmission(merchantId, runId, payoutBatchReference, slips -> {});
+    }
+
+    @Transactional
+    public PayrollRunSummary recordPayoutSubmission(UUID merchantId, UUID runId, String payoutBatchReference,
+                                                     Consumer<List<PayslipItem>> validateNewBatch) {
         if (payoutBatchReference == null || !payoutBatchReference.matches("[A-Za-z0-9_.:-]{3,64}"))
             throw new IllegalArgumentException("A real payout batch reference is required");
-        var run = db.sql("""
+        record LockedRun(PayrollRunSummary summary, String batchReference) {}
+        var locked = db.sql("""
             SELECT id, merchant_id, period_month, period_year, total_gross_pesewas, total_employee_ssnit_pesewas,
                    total_employer_ssnit_pesewas, total_tier3_pesewas, total_paye_tax_pesewas, total_net_pay_pesewas,
-                   status, initiated_by, approved_by, executed_at
+                   status, initiated_by, approved_by, executed_at, payout_batch_reference
             FROM payroll_run WHERE id = ? AND merchant_id = ? FOR UPDATE
         """).params(runId, merchantId)
-        .query((rs, rowNum) -> new PayrollRunSummary(
+        .query((rs, rowNum) -> new LockedRun(new PayrollRunSummary(
                 rs.getObject("id", UUID.class),
                 rs.getObject("merchant_id", UUID.class),
                 rs.getInt("period_month"),
@@ -333,11 +342,20 @@ public class PayrollManagementService {
                 rs.getString("approved_by"),
                 rs.getObject("executed_at", OffsetDateTime.class),
                 List.of()
-        )).single();
+        ), rs.getString("payout_batch_reference"))).single();
+        var run = locked.summary();
+
+        // A replay acknowledges the original handoff, not the payout's current delivery status.
+        if ("PAYMENT_SUBMITTED".equals(run.status()) && payoutBatchReference.equals(locked.batchReference())) {
+            return submittedSummary(run, run.executedAt());
+        }
 
         if (!"APPROVED".equals(run.status())) {
             throw new IllegalStateException("Payroll run must be APPROVED before submitting it to payouts (current: " + run.status() + ")");
         }
+
+        // Validate only a new handoff, after holding the run lock. No revalidation or journal write on replay.
+        validateNewBatch.accept(listPayslipsForRun(runId));
 
         Integer alreadyLinkedRun = db.sql("""
                 SELECT COUNT(*) FROM payroll_run
@@ -357,7 +375,7 @@ public class PayrollManagementService {
             throw new IllegalStateException("Payout batch reference " + payoutBatchReference + " is already linked to another payroll run");
         }
 
-        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime now = OffsetDateTime.now().truncatedTo(ChronoUnit.MICROS);
         int moved;
         try {
             moved = db.sql("""
@@ -438,11 +456,14 @@ public class PayrollManagementService {
             ));
         }
 
-        var updatedPayslips = listPayslipsForRun(runId);
+        return submittedSummary(run, now);
+    }
+
+    private PayrollRunSummary submittedSummary(PayrollRunSummary run, OffsetDateTime executedAt) {
         return new PayrollRunSummary(run.id(), run.merchantId(), run.periodMonth(), run.periodYear(),
                 run.totalGrossPesewas(), run.totalEmployeeSsnitPesewas(), run.totalEmployerSsnitPesewas(),
                 run.totalTier3Pesewas(), run.totalPayeTaxPesewas(), run.totalNetPayPesewas(),
-                "PAYMENT_SUBMITTED", run.initiatedBy(), run.approvedBy(), now, updatedPayslips);
+                "PAYMENT_SUBMITTED", run.initiatedBy(), run.approvedBy(), executedAt, listPayslipsForRun(run.id()));
     }
 
     public List<PayslipItem> listPayslipsForRun(UUID runId) {

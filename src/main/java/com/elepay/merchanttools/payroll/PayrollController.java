@@ -134,23 +134,21 @@ public class PayrollController {
         String reference = req.payoutBatchReference() == null ? "" : req.payoutBatchReference().strip();
         UUID batchId = payouts.batchId("merchant", merchantId, reference)
                 .orElseThrow(() -> ApiException.unprocessable("payout_batch_not_found", "No payout batch with that reference for this merchant"));
-        Payouts.Batch batch = payouts.batch(batchId);
-        List<PayrollManagementService.PayslipItem> slips = payroll.listPayslipsForRun(runId);
-        validatePayoutBatch(batch, slips);
         try {
-            return payroll.recordPayoutSubmission(merchantId, runId, batch.reference());
+            return payroll.recordPayoutSubmission(merchantId, runId, reference,
+                    slips -> validatePayoutBatch(payouts.batch(batchId), slips));
         } catch (IllegalStateException | IllegalArgumentException e) {
             throw ApiException.conflict("payroll_state", e.getMessage());
         } catch (DataIntegrityViolationException e) {
             throw ApiException.conflict("payroll_state",
-                    "Payout batch reference " + batch.reference() + " is already linked to another payroll run");
+                    "Payout batch reference " + reference + " is already linked to another payroll run");
         }
     }
 
     private record PayoutTarget(String destinationKey, long amountPesewas) {}
 
     /**
-     * Validates that a payout batch is fully completed (all items succeeded, zero failed/pending/submitted),
+     * Validates that every payout has been submitted or completed with no failed items, the batch
      * has the exact total and item count, and matches every payroll payslip 1-to-1 by normalized recipient
      * destination and net pay amount.
      */
