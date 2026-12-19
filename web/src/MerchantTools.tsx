@@ -80,7 +80,7 @@ export interface CatalogRow {
   trackInventory: boolean; onHand: number; reorderPoint: number;
 }
 interface Category { id: string; name: string }
-interface Warehouse { id: string; code: string; name: string }
+interface Warehouse { id: string; code: string; name: string; isActive: boolean }
 /** A paid till sale whose stock was not taken off (see StockService.UnrecordedSale). */
 export interface UnrecordedSale { orderId: string; problem: string; branchId: string | null; itemsJson: string; createdAt: string }
 
@@ -106,16 +106,35 @@ function itemLabel(r: CatalogRow) {
   return r.variantName && r.variantName !== "Standard" ? `${r.productName} (${r.variantName})` : r.productName;
 }
 
-/** The merchant's stock location; created once as "Main store" if the merchant has none yet. */
-async function mainWarehouse(merchantId: string): Promise<Warehouse> {
-  const list = await api<Warehouse[]>(`/v1/inventory/warehouses/merchant/${merchantId}`);
-  if (list.length) return list[0];
+/** One active location can be selected automatically; multiple locations need an explicit choice. */
+export function stockLocation(warehouses: Warehouse[] | null, selected: string): string | null {
+  const active = warehouses?.filter((w) => w.isActive) ?? [];
+  if (selected) return active.find((w) => w.id === selected)?.id ?? null;
+  return active.length === 1 ? active[0].id : null;
+}
+
+function StockLocationField({ warehouses, value, onChange, disabled }: {
+  warehouses: Warehouse[]; value: string; onChange: (id: string) => void; disabled: boolean;
+}) {
+  return <label>Stock location<select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} required>
+    <option value="">Choose where to update stock</option>
+    {warehouses.filter((w) => w.isActive).map((w) => <option key={w.id} value={w.id}>{w.name} ({w.code})</option>)}
+  </select></label>;
+}
+
+async function createFirstWarehouse(merchantId: string): Promise<Warehouse> {
   return api<Warehouse>("/v1/inventory/warehouses", { body: { merchantId, code: "MAIN", name: "Main store", address: null } });
 }
 
 export function InventoryAndStock({ merchantId }: { merchantId: string }) {
   const [rows, reload, loadError, loading] = useLoad<CatalogRow[]>(`/v1/inventory/catalog/merchant/${merchantId}`, []);
   const [categories, reloadCategories] = useLoad<Category[]>(`/v1/inventory/categories/merchant/${merchantId}`, []);
+  const warehouses = useApiQuery<Warehouse[]>(`/v1/inventory/warehouses/merchant/${merchantId}`);
+  const [openingWarehouseId, setOpeningWarehouseId] = useState("");
+  const [adjustWarehouseId, setAdjustWarehouseId] = useState("");
+  const openingLocation = stockLocation(warehouses.data, openingWarehouseId);
+  const adjustmentLocation = stockLocation(warehouses.data, adjustWarehouseId);
+  const firstLocation = warehouses.data?.length === 0;
   const [unrecorded] = useLoad<UnrecordedSale[]>(`/v1/inventory/stock/unrecorded-sales/${merchantId}`, []);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -129,7 +148,8 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
   const low = rows.filter((r) => r.trackInventory && Number(r.onHand) <= Number(r.reorderPoint));
 
   async function addProduct(e: React.FormEvent) {
-    e.preventDefault(); setError(null); setNotice(null);
+    e.preventDefault(); if (busy) return; setError(null); setNotice(null);
+    if (!openingLocation && !firstLocation) { setError("Choose an active stock location"); return; }
     const price = money(form.price), cost = form.cost ? money(form.cost) : 0;
     const stock = form.stock ? Number(form.stock) : 0, reorder = form.reorder ? Number(form.reorder) : 0;
     if (!price) { setError("Enter a selling price like 25.00"); return; }
@@ -137,6 +157,8 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
     if (!Number.isFinite(stock) || stock < 0 || !Number.isFinite(reorder) || reorder < 0) { setError("Stock and reorder level must be zero or more"); return; }
     setBusy(true);
     try {
+      const warehouseId = openingLocation ?? (await createFirstWarehouse(merchantId)).id;
+      if (firstLocation) warehouses.reload();
       let categoryId: string | null = null;
       const catName = form.category.trim();
       if (catName) {
@@ -147,10 +169,9 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
       const sku = form.sku.trim() || `SKU-${newKey().slice(0, 8).toUpperCase()}`;
       const variant = await api<{ id: string }>("/v1/inventory/variants", { body: { merchantId, productId: product.id, sku,
         barcode: form.barcode.trim() || null, variantName: "Standard", attributesJson: "{}", costPricePesewas: cost, retailPricePesewas: price, trackInventory: true } });
-      const wh = await mainWarehouse(merchantId);
-      if (stock > 0) await api("/v1/inventory/stock/adjust", { body: { warehouseId: wh.id, variantId: variant.id, quantityChange: stock,
+      if (stock > 0) await api("/v1/inventory/stock/adjust", { body: { warehouseId, variantId: variant.id, quantityChange: stock,
         movementType: "RECEIVED", referenceId: null, notes: "Opening stock" } });
-      await api("/v1/inventory/stock/reorder-point", { body: { warehouseId: wh.id, variantId: variant.id, reorderPoint: reorder } });
+      await api("/v1/inventory/stock/reorder-point", { body: { warehouseId, variantId: variant.id, reorderPoint: reorder } });
       setForm({ name: "", category: "", sku: "", barcode: "", cost: "", price: "", stock: "", reorder: "" });
       setAdding(false); setNotice(`${form.name.trim()} added.`);
       await Promise.all([reload(), reloadCategories()]);
@@ -158,14 +179,13 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
   }
 
   async function saveAdjustment(e: React.FormEvent) {
-    e.preventDefault(); if (!adjust) return; setError(null);
+    e.preventDefault(); if (!adjust || busy || !adjustmentLocation) return; setError(null); setNotice(null);
     const qty = Number(adjust.qty);
     if (!Number.isFinite(qty) || qty <= 0) { setError("Enter a quantity greater than zero"); return; }
     const change = adjust.reason === "RECEIVED" ? qty : -qty;
     setBusy(true);
     try {
-      const wh = await mainWarehouse(merchantId);
-      await api("/v1/inventory/stock/adjust", { body: { warehouseId: wh.id, variantId: adjust.row.variantId,
+      await api("/v1/inventory/stock/adjust", { body: { warehouseId: adjustmentLocation, variantId: adjust.row.variantId,
         quantityChange: change, movementType: adjust.reason, referenceId: null, notes: null } });
       setNotice(`Stock updated for ${itemLabel(adjust.row)}.`); setAdjust(null); await reload();
     } catch (err) { setError(message(err)); } finally { setBusy(false); }
@@ -175,11 +195,15 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
     <div>
       <div className="flex-between">
         <h3>Inventory &amp; stock</h3>
-        <button onClick={() => { setAdding(!adding); setError(null); }}>{adding ? "Close" : "Add product"}</button>
+        <button disabled={busy} onClick={() => { setAdding(!adding); setOpeningWarehouseId(""); setError(null); }}>{adding ? "Close" : "Add product"}</button>
       </div>
       {loadError && <p className="error">{loadError}</p>}
       {error && <p className="error">{error}</p>}
       {notice && <p className="notice ok">{notice}</p>}
+      {(adding || adjust) && warehouses.loading && <p role="status">Loading stock locations…</p>}
+      {(adding || adjust) && warehouses.error && <p className="error" role="alert">Stock locations unavailable. <button type="button" className="small secondary" onClick={warehouses.reload}>Retry</button></p>}
+      {(adding || adjust) && warehouses.data && !warehouses.data.some((w) => w.isActive) && (!firstLocation || !adding) &&
+        <p className="notice warn">No active stock location is available.</p>}
       {unrecorded.length > 0 && (
         <div className="notice warn" role="alert">
           <p>{unrecorded.length === 1 ? "1 paid sale" : `${unrecorded.length} paid sales`} did not reduce your stock. Check these items and use Update stock to correct them.</p>
@@ -200,13 +224,16 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
             <label>Barcode (optional)<input value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} maxLength={64} /></label>
           </div>
           <datalist id="inv-categories">{categories.map((c) => <option key={c.id} value={c.name} />)}</datalist>
-          <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save product"}</button>
+          {firstLocation && <p className="muted">Opening stock will start in your new Main store.</p>}
+          {warehouses.data && !firstLocation && <StockLocationField warehouses={warehouses.data} value={openingLocation ?? ""}
+            onChange={setOpeningWarehouseId} disabled={busy} />}
+          <button type="submit" disabled={busy || (!openingLocation && !firstLocation)}>{busy ? "Saving…" : "Save product"}</button>
         </form>
       )}
       <input placeholder="Search by name, SKU, barcode or category" value={search} onChange={(e) => setSearch(e.target.value)} style={{ margin: ".8rem 0" }} />
       {loading ? <p className="muted">Loading…</p> : rows.length === 0 ? <p className="muted">No products yet. Add your first product to start tracking stock and selling at the register.</p> : (
         <table className="grid">
-          <thead><tr><th>Product</th><th>Category</th><th>SKU</th><th>Price</th><th>Cost</th><th>In stock</th><th /></tr></thead>
+          <thead><tr><th>Product</th><th>Category</th><th>SKU</th><th>Price</th><th>Cost</th><th>Available across locations</th><th /></tr></thead>
           <tbody>
             {shown.map((r) => (
               <tr key={r.variantId}>
@@ -216,7 +243,7 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
                 <td>{formatMoney(r.retailPricePesewas)}</td>
                 <td className="small">{formatMoney(r.costPricePesewas)}</td>
                 <td>{Number(r.onHand)}{r.trackInventory && Number(r.onHand) <= Number(r.reorderPoint) && <span className="tag warn" style={{ marginLeft: ".4rem" }}>low</span>}</td>
-                <td><button className="secondary small" onClick={() => setAdjust({ row: r, qty: "", reason: "RECEIVED" })}>Update stock</button></td>
+                <td><button className="secondary small" disabled={busy} onClick={() => { setAdjustWarehouseId(""); setAdjust({ row: r, qty: "", reason: "RECEIVED" }); }}>Update stock</button></td>
               </tr>
             ))}
           </tbody>
@@ -224,7 +251,9 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
       )}
       {adjust && (
         <form className="panel" onSubmit={saveAdjustment} style={{ marginTop: "1rem" }}>
-          <h4>Update stock: {itemLabel(adjust.row)} (now {Number(adjust.row.onHand)})</h4>
+          <h4>Update stock: {itemLabel(adjust.row)}</h4>
+          {warehouses.data && <StockLocationField warehouses={warehouses.data} value={adjustmentLocation ?? ""}
+            onChange={setAdjustWarehouseId} disabled={busy} />}
           <label>What happened
             <select value={adjust.reason} onChange={(e) => setAdjust({ ...adjust, reason: e.target.value as typeof adjust.reason })}>
               <option value="RECEIVED">Received new stock (adds)</option>
@@ -234,8 +263,8 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
             </select>
           </label>
           <label>Quantity<input inputMode="decimal" value={adjust.qty} onChange={(e) => setAdjust({ ...adjust, qty: e.target.value })} required /></label>
-          <button type="submit" disabled={busy}>Save</button>
-          <button type="button" className="secondary" onClick={() => setAdjust(null)}>Cancel</button>
+          <button type="submit" disabled={busy || !adjustmentLocation}>Save</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => setAdjust(null)}>Cancel</button>
         </form>
       )}
     </div>
