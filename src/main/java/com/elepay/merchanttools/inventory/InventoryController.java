@@ -2,6 +2,7 @@ package com.elepay.merchanttools.inventory;
 
 import com.elepay.common.ApiException;
 import com.elepay.common.Idempotency;
+import com.elepay.common.IdempotencyKeyPolicy;
 import com.elepay.merchanttools.MerchantToolAccess;
 import static com.elepay.merchanttools.MerchantToolAccess.Resource.*;
 import java.math.BigDecimal;
@@ -24,6 +25,7 @@ public class InventoryController {
     private final StockTransferService transferService;
     private final PurchaseOrderService poService;
     private final Idempotency idempotency;
+    private final IdempotencyKeyPolicy keyPolicy;
 
     public InventoryController(
             MerchantToolAccess access,
@@ -33,7 +35,8 @@ public class InventoryController {
             BatchTrackingService batchService,
             StockTransferService transferService,
             PurchaseOrderService poService,
-            Idempotency idempotency
+            Idempotency idempotency,
+            IdempotencyKeyPolicy keyPolicy
     ) {
         this.access = access;
         this.warehouseService = warehouseService;
@@ -43,6 +46,7 @@ public class InventoryController {
         this.transferService = transferService;
         this.poService = poService;
         this.idempotency = idempotency;
+        this.keyPolicy = keyPolicy;
     }
 
     // Warehouse endpoints
@@ -156,7 +160,9 @@ public class InventoryController {
         java.util.function.Supplier<StockService.Stock> apply = () -> stockService.adjustStock(
                 req.warehouseId(), req.variantId(), req.quantityChange(),
                 req.movementType(), req.referenceId(), req.notes());
-        // Older integrations may omit the header. A keyed adjustment and its stock movement commit together.
+        // Older integrations may omit the header for now (see IdempotencyKeyPolicy). A keyed adjustment and its
+        // stock movement commit together.
+        key = keyPolicy.check(key, "stock-adjustment", merchant);
         return key == null ? apply.get() : idempotency.execute(
                 "stock-adjustment:" + merchant, key, req, StockService.Stock.class, apply);
     }
