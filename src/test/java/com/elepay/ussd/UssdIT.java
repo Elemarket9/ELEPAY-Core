@@ -97,6 +97,27 @@ class UssdIT extends PostgresTestBase {
     }
 
     @Test
+    void canCorrectAnInvalidSendAmountWithoutChoosingTheRecipientAgain() {
+        String session = UUID.randomUUID().toString();
+        step(session, "start", "");
+        step(session, "continue", "2");
+        assertThat(step(session, "continue", "0" + recipientPhone.substring(3)).path("message").asString())
+                .contains("Kojo R***");
+        for (String amount : List.of("0", "3.456", "-1")) {
+            JsonNode retry = step(session, "continue", amount);
+            assertThat(retry.path("end").asBoolean()).isFalse();
+            assertThat(retry.path("message").asString()).contains("Invalid amount");
+        }
+        assertThat(step(session, "continue", "3.50").path("message").asString())
+                .contains("GHS 3.50").contains("Kojo R***").contains("Enter PIN");
+        assertThat(ledger.balance(Ledger.code("customer", recipient, "available", "GHS"))).isZero();
+        assertThat(step(session, "continue", "4826").path("message").asString())
+                .startsWith("Sent GHS 3.50 to Kojo R***");
+        assertThat(ledger.balance(Ledger.code("customer", recipient, "available", "GHS"))).isEqualTo(350L);
+        assertThat(ledger.balance(Ledger.code("customer", customer, "available", "GHS"))).isEqualTo(9_650L);
+    }
+
+    @Test
     void payMerchantCodeAndInsufficientFundsEndsCleanly() {
         String owner = api.token("shop-" + UUID.randomUUID());
         JsonNode m = api.call("POST", "/v1/merchants", owner, null, Map.of("legalName", "Kiosk", "tradingName", "Auntie Kiosk",
@@ -106,7 +127,11 @@ class UssdIT extends PostgresTestBase {
         step(s, "start", "");
         step(s, "continue", "3");
         assertThat(step(s, "continue", m.get("merchantCode").asString()).get("message").asString()).contains("Auntie Kiosk");
-        assertThat(step(s, "continue", "5").get("message").asString()).contains("GHS 5.00");
+        JsonNode retry = step(s, "continue", "5.001");
+        assertThat(retry.path("end").asBoolean()).isFalse();
+        assertThat(retry.path("message").asString()).contains("Invalid amount");
+        assertThat(step(s, "continue", "5").get("message").asString()).contains("GHS 5.00").contains("Auntie Kiosk");
+        assertThat(ledger.balance(Ledger.code("customer", customer, "available", "GHS"))).isEqualTo(10_000);
         assertThat(step(s, "continue", "4826").get("message").asString()).startsWith("Paid GHS 5.00 to Auntie Kiosk");
         assertThat(ledger.balance(Ledger.code("merchant", UUID.fromString(m.get("id").asString()), "pending", "GHS"))).isEqualTo(500);
 
