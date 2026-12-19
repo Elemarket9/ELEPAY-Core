@@ -1,5 +1,5 @@
 import { RestaurantSetup } from "./RestaurantSetup";
-import { MarketplaceFinance, Settlements } from "./MarketplaceFinance";
+import { formatRecordedAmount, MarketplaceFinance, Settlements } from "./MarketplaceFinance";
 import { kitchenPairingLink } from "./restaurantSetupLinks";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
@@ -1652,6 +1652,7 @@ interface MerchantRefundRow extends RefundState {
   checkout: string;
   line: number;
   amount: number;
+  currency?: string | null;
   reason: string | null;
 }
 
@@ -1718,7 +1719,7 @@ function MerchantRefunds({ id }: { id: string }) {
                   <td className="mono small">{r.reference}</td>
                   <td className="mono small">{r.checkout}</td>
                   <td>{r.line + 1}</td>
-                  <td className="num mono">{formatMoney(Number(r.amount))}</td>
+                  <td className="num mono">{formatRecordedAmount(Number(r.amount), r.currency)}</td>
                   <td><span className={`tag ${String(r.status).toLowerCase()}`}>{r.status}</span></td>
                   <td>{r.reason ?? "—"}</td>
                   <td className="num">

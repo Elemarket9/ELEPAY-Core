@@ -183,6 +183,10 @@ class CheckoutAuditRemediationIT extends PostgresTestBase {
                 .param("r", ref).query(Long.class).single();
         assertThat(reserveReleased).isEqualTo(1_000L);
         assertThat(ledger.integrity().ok()).isTrue();
+
+        var refunds = api.call("GET", "/v1/merchants/" + marketplace + "/refunds", mpOwner, null, null);
+        assertThat(refunds.status()).isEqualTo(200);
+        assertThat(refunds.body().get(0).get("currency").asString()).isEqualTo("GHS");
     }
 
     @Test
@@ -278,6 +282,21 @@ class CheckoutAuditRemediationIT extends PostgresTestBase {
         assertThat(listed.body()).hasSize(1);
         assertThat(listed.body().get(0).get("currency").asString()).isEqualTo("USD");
         assertThat(listed.body().get(0).get("amount").asLong()).isEqualTo(9_500L);
+
+        // A refund on a USD checkout is listed in dollars for both the marketplace and the seller.
+        db.sql("""
+                INSERT INTO refund (id, reference, checkout_id, line, amount, fee_returned, destination, status,
+                                    journal_tx, created_by)
+                VALUES (:id, :ref, :checkout, 0, 2500, 0, 'wallet', 'completed', :tx, 'test')""")
+                .param("id", UUID.randomUUID()).param("ref", "RF-" + ref).param("checkout", checkoutId)
+                .param("tx", posted.transactionId()).update();
+        for (var view : List.of(Map.entry(marketplace, mpOwner), Map.entry(seller, sellerOwner))) {
+            var refunds = api.call("GET", "/v1/merchants/" + view.getKey() + "/refunds", view.getValue(), null, null);
+            assertThat(refunds.status()).isEqualTo(200);
+            assertThat(refunds.body().get(0).get("reference").asString()).isEqualTo("RF-" + ref);
+            assertThat(refunds.body().get(0).get("currency").asString()).isEqualTo("USD");
+            assertThat(refunds.body().get(0).get("amount").asLong()).isEqualTo(2_500L);
+        }
 
         String merchantCheckout = "/v1/merchants/" + marketplace + "/checkouts";
         var checkoutList = api.call("GET", merchantCheckout, mpOwner, null, null);

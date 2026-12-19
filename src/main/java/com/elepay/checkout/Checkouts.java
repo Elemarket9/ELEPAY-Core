@@ -368,7 +368,8 @@ class Checkouts {
         access.require(merchantId, FINANCE_VIEW);
         return db.sql("""
                 SELECT r.id, r.reference, c.reference AS checkout, r.line, r.amount, r.fee_returned,
-                       r.platform_fee_returned, r.destination, r.status, r.reason, r.created_at
+                       r.platform_fee_returned, r.destination, r.status, r.reason, r.created_at,
+                       trim(c.currency) AS currency
                 FROM refund r JOIN checkout c ON c.id = r.checkout_id
                 JOIN checkout_allocation a ON a.checkout_id = r.checkout_id AND a.line = r.line
                 WHERE a.merchant_id = :m OR c.collector_id = :m ORDER BY r.created_at DESC LIMIT 200""")
