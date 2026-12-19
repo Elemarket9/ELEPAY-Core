@@ -100,7 +100,7 @@ public final class ReceiptText {
             addSpread(out, "Tip", curr + " " + money(r.tipPesewas()), width);
         }
         out.add(rule);
-        addSpread(out, "TOTAL", curr + " " + money(r.totalPesewas()), width);
+        addSpread(out, "TOTAL PAID", curr + " " + money(r.paidPesewas()), width);
         out.add(rule);
 
         if (r.payments() != null && !r.payments().isEmpty()) {
