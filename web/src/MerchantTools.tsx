@@ -2080,6 +2080,8 @@ interface Balances { currency: string; pending: number; available: number; reser
 interface ProfitAndLoss { fromDate: string; toDate: string; totalRevenuePesewas: number; totalCogsPesewas: number; grossProfitPesewas: number;
   totalOperatingExpensePesewas: number; netProfitPesewas: number }
 interface BalanceSheet { asOfDate: string; totalAssetsPesewas: number; totalLiabilitiesPesewas: number; totalEquityPesewas: number; netIncomePesewas: number; isBalanced: boolean }
+interface CurrencyTotals { currency: string; lines: number; sales: number; refunded: number; elepayFees: number; marketplaceFees: number; net: number }
+interface SalesSummary { fromDate: string; toDate: string; totals: CurrencyTotals[] }
 interface TrialBalance { asOfDate: string; lines: { accountCode: string; accountName: string; debitBalancePesewas: number; creditBalancePesewas: number }[];
   totalDebitPesewas: number; totalCreditPesewas: number; isBalanced: boolean }
 
@@ -2091,6 +2093,7 @@ export function accountingReportPaths(merchantId: string, from: string, to: stri
     pl: `${base}/profit-and-loss?from=${from}&to=${to}`,
     bs: `${base}/balance-sheet?asOf=${to}`,
     tb: `${base}/trial-balance?asOf=${to}`,
+    sales: `/v1/merchants/${encodeURIComponent(merchantId)}/transactions/summary?from=${from}&to=${to}`,
   };
 }
 
@@ -2103,6 +2106,8 @@ export function BusinessAccounting({ merchantId, openTransactions }: { merchantI
   const profit = useApiQuery<ProfitAndLoss>(paths?.pl ?? null);
   const sheet = useApiQuery<BalanceSheet>(paths?.bs ?? null);
   const trial = useApiQuery<TrialBalance>(paths?.tb ?? null);
+  const salesQuery = useApiQuery<SalesSummary>(paths?.sales ?? null);
+  const sales = salesQuery.data?.fromDate === from && salesQuery.data?.toDate === to ? salesQuery.data : null;
   const balances = balancesQuery.data;
   const pl = profit.data?.fromDate === from && profit.data?.toDate === to ? profit.data : null;
   const bs = sheet.data?.asOfDate === to ? sheet.data : null;
@@ -2134,6 +2139,20 @@ export function BusinessAccounting({ merchantId, openTransactions }: { merchantI
         <label>To<input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} /></label>
       </div>
       {!paths && <p role="status">Choose a valid start and end date.</p>}
+      {paths && <section className="panel">
+        <h4>ELEPAY sales paid from {from} to {to}</h4>
+        <p className="small muted">Every sale paid to you through ELEPAY on these dates, by payment date. Refunds and fees are for those same sales.</p>
+        {salesQuery.loading && <p role="status">Loading sales for these dates…</p>}
+        {salesQuery.error && <p role="alert">Couldn't load sales for these dates. <button type="button" className="secondary small" onClick={salesQuery.reload}>Retry sales</button></p>}
+        {sales && sales.totals.length === 0 && <p className="muted">No ELEPAY sales were paid on these dates.</p>}
+        {sales?.totals.map((t) => <table key={t.currency} className="lines"><tbody>
+          <tr><td>Sales collected ({t.currency})</td><td className="num">{formatMoney(t.sales, t.currency)}</td></tr>
+          <tr><td>Refunded to customers</td><td className="num">-{formatMoney(t.refunded, t.currency)}</td></tr>
+          <tr><td>ELEPAY fees</td><td className="num">-{formatMoney(t.elepayFees, t.currency)}</td></tr>
+          {t.marketplaceFees !== 0 && <tr><td>Marketplace commission and processing fees</td><td className="num">-{formatMoney(t.marketplaceFees, t.currency)}</td></tr>}
+          <tr className="total"><td>Net received</td><td className="num">{formatMoney(t.net, t.currency)}</td></tr>
+        </tbody></table>)}
+      </section>}
       {paths && reportsLoading && <p role="status">Loading accounting reports…</p>}
       {paths && !reportsLoading && !ready && <p role="alert">Couldn't load the accounting reports for these dates. <button type="button" className="secondary small" onClick={retryReports}>Retry reports</button></p>}
       {paths && pl && bs && tb && <>
