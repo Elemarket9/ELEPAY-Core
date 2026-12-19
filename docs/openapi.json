@@ -2069,6 +2069,38 @@
         },
         "type" : "object"
       },
+      "CurrencyTotals" : {
+        "properties" : {
+          "currency" : {
+            "type" : "string"
+          },
+          "elepayFees" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "lines" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "marketplaceFees" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "net" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "refunded" : {
+            "format" : "int64",
+            "type" : "integer"
+          },
+          "sales" : {
+            "format" : "int64",
+            "type" : "integer"
+          }
+        },
+        "type" : "object"
+      },
       "CustodianConfigRequest" : {
         "properties" : {
           "dailyOutflowCapPesewas" : {
@@ -10535,6 +10567,25 @@
         },
         "type" : "object"
       },
+      "TransactionSummary" : {
+        "properties" : {
+          "fromDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "toDate" : {
+            "format" : "date",
+            "type" : "string"
+          },
+          "totals" : {
+            "items" : {
+              "$ref" : "#/components/schemas/CurrencyTotals"
+            },
+            "type" : "array"
+          }
+        },
+        "type" : "object"
+      },
       "Transfer" : {
         "properties" : {
           "amount" : {
@@ -17095,6 +17146,49 @@
                     "$ref" : "#/components/schemas/Line"
                   },
                   "type" : "array"
+                }
+              }
+            },
+            "description" : "OK"
+          }
+        },
+        "tags" : [ "checkouts" ]
+      }
+    },
+    "/v1/merchants/{merchantId}/transactions/summary" : {
+      "get" : {
+        "operationId" : "transactionSummary",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "merchantId",
+          "required" : true,
+          "schema" : {
+            "format" : "uuid",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "from",
+          "required" : true,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        }, {
+          "in" : "query",
+          "name" : "to",
+          "required" : true,
+          "schema" : {
+            "format" : "date",
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TransactionSummary"
                 }
               }
             },

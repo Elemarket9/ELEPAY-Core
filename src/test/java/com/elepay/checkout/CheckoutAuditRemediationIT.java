@@ -163,6 +163,72 @@ class CheckoutAuditRemediationIT extends PostgresTestBase {
     }
 
     @Test
+    @DisplayName("Period sales totals cover every sale paid in the dates, by currency, net of refunds and fees")
+    void transactionSummaryTotalsTheWholePeriodByCurrency() {
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        UUID ghs = UUID.randomUUID(), usd = UUID.randomUUID(), old = UUID.randomUUID(), open = UUID.randomUUID();
+        insertSummaryCheckout(ghs, "paid", "GHS", "now()");
+        insertSummaryCheckout(usd, "paid", "USD", "now()");
+        insertSummaryCheckout(old, "paid", "GHS", "now() - interval '40 days'");
+        insertSummaryCheckout(open, "open", "GHS", "NULL");
+        db.sql("""
+                INSERT INTO checkout_allocation (checkout_id, line, merchant_id, kind, amount, merchant_fee, refunded,
+                    refunded_fee, commission, processing_fee, refunded_platform_fee, pending_amount)
+                VALUES (:ghs, 0, :seller, 'sale', 10000, 200, 1000, 20, 300, 100, 0, 0),
+                       (:usd, 0, :seller, 'sale', 5000, 0, 0, 0, 0, 0, 0, 0),
+                       (:old, 0, :seller, 'sale', 7000, 0, 0, 0, 0, 0, 0, 0),
+                       (:open, 0, :seller, 'sale', 9000, 0, 0, 0, 0, 0, 0, 0)""")
+                .param("ghs", ghs).param("usd", usd).param("old", old).param("open", open).param("seller", seller)
+                .update();
+        // 150 more GHS sales today: more than the latest-100 transaction list, all counted in the period.
+        for (int i = 0; i < 150; i++) {
+            UUID extra = UUID.randomUUID();
+            insertSummaryCheckout(extra, "paid", "GHS", "now()");
+            db.sql("""
+                    INSERT INTO checkout_allocation (checkout_id, line, merchant_id, kind, amount, merchant_fee, pending_amount)
+                    VALUES (:id, 0, :seller, 'sale', 100, 0, 0)""").param("id", extra).param("seller", seller).update();
+        }
+
+        String path = "/v1/merchants/" + seller + "/transactions/summary?from=" + today.minusDays(1) + "&to=" + today.plusDays(1);
+        var summary = api.call("GET", path, sellerOwner, null, null);
+        assertThat(summary.status()).as("%s", summary.body()).isEqualTo(200);
+        assertThat(summary.body().get("fromDate").asString()).isEqualTo(today.minusDays(1).toString());
+        var totals = summary.body().get("totals");
+        assertThat(totals).hasSize(2);
+        var cedis = totals.get(0);
+        assertThat(cedis.get("currency").asString()).isEqualTo("GHS");
+        assertThat(cedis.get("lines").asLong()).isEqualTo(151L);
+        assertThat(cedis.get("sales").asLong()).isEqualTo(25_000L);
+        assertThat(cedis.get("refunded").asLong()).isEqualTo(1_000L);
+        assertThat(cedis.get("elepayFees").asLong()).isEqualTo(180L);
+        assertThat(cedis.get("marketplaceFees").asLong()).isEqualTo(400L);
+        assertThat(cedis.get("net").asLong()).isEqualTo(23_420L);
+        var dollars = totals.get(1);
+        assertThat(dollars.get("currency").asString()).isEqualTo("USD");
+        assertThat(dollars.get("sales").asLong()).isEqualTo(5_000L);
+        assertThat(dollars.get("net").asLong()).isEqualTo(5_000L);
+
+        String earlier = "/v1/merchants/" + seller + "/transactions/summary?from=" + today.minusDays(45)
+                + "&to=" + today.minusDays(30);
+        var before = api.call("GET", earlier, sellerOwner, null, null);
+        assertThat(before.status()).isEqualTo(200);
+        assertThat(before.body().get("totals")).hasSize(1);
+        assertThat(before.body().get("totals").get(0).get("sales").asLong()).isEqualTo(7_000L);
+
+        assertThat(api.call("GET", "/v1/merchants/" + seller + "/transactions/summary?from=" + today
+                + "&to=" + today.minusDays(1), sellerOwner, null, null).status()).isEqualTo(400);
+        assertThat(api.call("GET", path, api.token("stranger-" + UUID.randomUUID()), null, null).status())
+                .isIn(403, 404);
+    }
+
+    private void insertSummaryCheckout(UUID id, String status, String currency, String paidAt) {
+        db.sql("INSERT INTO checkout (id, reference, collector_id, status, subtotal, currency, expires_at, paid_at, created_by) "
+                + "VALUES (:id, :ref, :collector, :status, 1, :currency, now() + interval '1 day', " + paidAt + ", 'test')")
+                .param("id", id).param("ref", "SUM-" + id).param("collector", marketplace).param("status", status)
+                .param("currency", currency).update();
+    }
+
+    @Test
     @DisplayName("Finding 2: Full refund on unsettled allocation with reserveBps > 0 and available == 0 succeeds")
     void testFullRefundPullsFromReservedWhenAvailableIsZero() {
         String ref = createPaidReserveCheckout(5_000L, 2000); // 4,000 pending, 1,000 reserved, 0 available

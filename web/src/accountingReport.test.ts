@@ -7,6 +7,7 @@ describe("merchant accounting reports", () => {
       pl: "/v1/accounting/merchant/merchant/profit-and-loss?from=2026-12-01&to=2026-12-19",
       bs: "/v1/accounting/merchant/merchant/balance-sheet?asOf=2026-12-19",
       tb: "/v1/accounting/merchant/merchant/trial-balance?asOf=2026-12-19",
+      sales: "/v1/merchants/merchant/transactions/summary?from=2026-12-01&to=2026-12-19",
     });
   });
 
