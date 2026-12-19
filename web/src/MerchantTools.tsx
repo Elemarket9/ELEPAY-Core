@@ -126,6 +126,37 @@ async function createFirstWarehouse(merchantId: string): Promise<Warehouse> {
   return api<Warehouse>("/v1/inventory/warehouses", { body: { merchantId, code: "MAIN", name: "Main store", address: null } });
 }
 
+/**
+ * One "Add product" attempt. Each step keeps its own retry key, and finished steps keep their result, so a retry
+ * after a lost response finishes the product without a second product, variant or opening stock movement.
+ */
+export interface NewProductDraft {
+  sku: string;
+  productKey: string; variantKey: string; stockKey: string;
+  categoryId?: string | null; productId?: string; variantId?: string; stockDone?: boolean; done?: boolean;
+  /** Steps sent without a clear answer; their inputs must not change before the retry. */
+  pending: { product?: boolean; variant?: boolean; stock?: boolean };
+}
+
+export function newProductDraft(makeKey: () => string): NewProductDraft {
+  return { sku: `SKU-${makeKey().slice(0, 8).toUpperCase()}`, productKey: makeKey(), variantKey: makeKey(),
+    stockKey: makeKey(), pending: {} };
+}
+
+/** True when a write may have been saved even though no success response arrived. */
+function uncertainWrite(err: unknown): boolean {
+  return !(err instanceof ApiError) || err.status === 408 || err.status >= 500
+    || err.code === "invalid_response" || err.code === "idempotency_in_progress";
+}
+
+/** Which "Add product" inputs are fixed by steps that were saved or may have been saved. */
+export function lockedProductFields(draft: NewProductDraft | null) {
+  const product = !!draft && (!!draft.productId || !!draft.pending.product);
+  const variant = !!draft && (!!draft.variantId || !!draft.pending.variant);
+  const stock = !!draft && (!!draft.stockDone || !!draft.pending.stock);
+  return { product, variant, stock, started: product || variant || stock };
+}
+
 export function InventoryAndStock({ merchantId }: { merchantId: string }) {
   const [rows, reload, loadError, loading] = useLoad<CatalogRow[]>(`/v1/inventory/catalog/merchant/${merchantId}`, []);
   const [categories, reloadCategories] = useLoad<Category[]>(`/v1/inventory/categories/merchant/${merchantId}`, []);
@@ -144,6 +175,8 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
   const [adjust, setAdjust] = useState<{ row: CatalogRow; qty: string; key: string; reason: "RECEIVED" | "DAMAGED" | "LOST" | "ADJUSTMENT" } | null>(null);
   const [busy, setBusy] = useState(false);
   const [adjustmentUnconfirmed, setAdjustmentUnconfirmed] = useState(false);
+  const [productDraft, setProductDraft] = useState<NewProductDraft | null>(null);
+  const locked = lockedProductFields(productDraft);
 
   const shown = rows.filter((r) => `${itemLabel(r)} ${r.sku} ${r.barcode ?? ""} ${r.categoryName ?? ""}`.toLowerCase().includes(search.toLowerCase()));
   const low = rows.filter((r) => r.trackInventory && Number(r.onHand) <= Number(r.reorderPoint));
@@ -156,27 +189,56 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
     if (!price) { setError("Enter a selling price like 25.00"); return; }
     if (cost === null) { setError("Enter a cost price like 12.50, or leave it empty"); return; }
     if (!Number.isFinite(stock) || stock < 0 || !Number.isFinite(reorder) || reorder < 0) { setError("Stock and reorder level must be zero or more"); return; }
+    // Copy the draft so each finished step is kept even if a later step fails.
+    const draft: NewProductDraft = productDraft ? { ...productDraft, pending: { ...productDraft.pending } } : newProductDraft(newKey);
+    const keep = () => setProductDraft({ ...draft, pending: { ...draft.pending } });
+    let step: "product" | "variant" | "stock" | null = null;
     setBusy(true);
     try {
       const warehouseId = openingLocation ?? (await createFirstWarehouse(merchantId)).id;
       if (firstLocation) warehouses.reload();
-      let categoryId: string | null = null;
-      const catName = form.category.trim();
-      if (catName) {
-        const existing = categories.find((c) => c.name.toLowerCase() === catName.toLowerCase());
-        categoryId = existing ? existing.id : (await api<Category>("/v1/inventory/categories", { body: { merchantId, name: catName } })).id;
+      if (draft.categoryId === undefined) {
+        const catName = form.category.trim();
+        const existing = catName ? categories.find((c) => c.name.toLowerCase() === catName.toLowerCase()) : undefined;
+        draft.categoryId = !catName ? null : existing ? existing.id
+          : (await api<Category>("/v1/inventory/categories", { body: { merchantId, name: catName } })).id;
       }
-      const product = await api<{ id: string }>("/v1/inventory/products", { body: { merchantId, categoryId, name: form.name.trim(), description: null, brand: null } });
-      const sku = form.sku.trim() || `SKU-${newKey().slice(0, 8).toUpperCase()}`;
-      const variant = await api<{ id: string }>("/v1/inventory/variants", { body: { merchantId, productId: product.id, sku,
-        barcode: form.barcode.trim() || null, variantName: "Standard", attributesJson: "{}", costPricePesewas: cost, retailPricePesewas: price, trackInventory: true } });
-      if (stock > 0) await api("/v1/inventory/stock/adjust", { body: { warehouseId, variantId: variant.id, quantityChange: stock,
-        movementType: "RECEIVED", referenceId: null, notes: "Opening stock" } });
-      await api("/v1/inventory/stock/reorder-point", { body: { warehouseId, variantId: variant.id, reorderPoint: reorder } });
+      if (!draft.productId) {
+        step = "product"; draft.pending.product = true;
+        draft.productId = (await api<{ id: string }>("/v1/inventory/products", { body: { merchantId, categoryId: draft.categoryId,
+          name: form.name.trim(), description: null, brand: null }, idempotencyKey: draft.productKey })).id;
+        draft.pending.product = false;
+      }
+      if (!draft.variantId) {
+        step = "variant"; draft.pending.variant = true;
+        draft.variantId = (await api<{ id: string }>("/v1/inventory/variants", { body: { merchantId, productId: draft.productId,
+          sku: form.sku.trim() || draft.sku, barcode: form.barcode.trim() || null, variantName: "Standard", attributesJson: "{}",
+          costPricePesewas: cost, retailPricePesewas: price, trackInventory: true }, idempotencyKey: draft.variantKey })).id;
+        draft.pending.variant = false;
+      }
+      if (stock > 0 && !draft.stockDone) {
+        step = "stock"; draft.pending.stock = true;
+        await api("/v1/inventory/stock/adjust", { body: { warehouseId, variantId: draft.variantId, quantityChange: stock,
+          movementType: "RECEIVED", referenceId: null, notes: "Opening stock" }, idempotencyKey: draft.stockKey });
+        draft.stockDone = true; draft.pending.stock = false;
+      }
+      step = null;
+      // Setting a reorder level replaces the value, so repeating it is harmless.
+      await api("/v1/inventory/stock/reorder-point", { body: { warehouseId, variantId: draft.variantId, reorderPoint: reorder } });
+      setProductDraft(null);
       setForm({ name: "", category: "", sku: "", barcode: "", cost: "", price: "", stock: "", reorder: "" });
       setAdding(false); setNotice(`${form.name.trim()} added.`);
       await Promise.all([reload(), reloadCategories()]);
-    } catch (err) { setError(message(err)); } finally { setBusy(false); }
+    } catch (err) {
+      if (firstLocation) warehouses.reload();
+      // A refused step was not saved: its inputs can change and it can be sent again.
+      if (step && !uncertainWrite(err)) draft.pending[step] = false;
+      const started = lockedProductFields(draft).started;
+      if (started) keep(); else setProductDraft(null);
+      setError(started
+        ? `${message(err)} Parts of ${form.name.trim()} are saved. Fix anything still editable and retry to finish this product, rather than adding it again.`
+        : message(err));
+    } finally { setBusy(false); }
   }
 
   async function saveAdjustment(e: React.FormEvent) {
@@ -207,7 +269,7 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
     <div>
       <div className="flex-between">
         <h3>Inventory &amp; stock</h3>
-        <button disabled={busy || adjustmentUnconfirmed} onClick={() => { setAdding(!adding); setOpeningWarehouseId(""); setError(null); }}>{adding ? "Close" : "Add product"}</button>
+        <button disabled={busy || adjustmentUnconfirmed || locked.started} onClick={() => { setAdding(!adding); setProductDraft(null); setOpeningWarehouseId(""); setError(null); }}>{adding ? "Close" : "Add product"}</button>
       </div>
       {loadError && <p className="error">{loadError}</p>}
       {error && <p className="error">{error}</p>}
@@ -226,20 +288,20 @@ export function InventoryAndStock({ merchantId }: { merchantId: string }) {
       {adding && (
         <form className="panel" onSubmit={addProduct}>
           <div className="grid-2">
-            <label>Product name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={128} /></label>
-            <label>Category<input list="inv-categories" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="e.g. Drinks" /></label>
-            <label>Selling price ({config.defaultCurrencySymbol})<input inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></label>
-            <label>Cost price ({config.defaultCurrencySymbol})<input inputMode="decimal" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></label>
-            <label>Opening stock<input inputMode="decimal" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} placeholder="0" /></label>
+            <label>Product name<input value={form.name} disabled={busy || locked.product} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={128} /></label>
+            <label>Category<input list="inv-categories" value={form.category} disabled={busy || locked.product} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="e.g. Drinks" /></label>
+            <label>Selling price ({config.defaultCurrencySymbol})<input inputMode="decimal" value={form.price} disabled={busy || locked.variant} onChange={(e) => setForm({ ...form, price: e.target.value })} required /></label>
+            <label>Cost price ({config.defaultCurrencySymbol})<input inputMode="decimal" value={form.cost} disabled={busy || locked.variant} onChange={(e) => setForm({ ...form, cost: e.target.value })} /></label>
+            <label>Opening stock<input inputMode="decimal" value={form.stock} disabled={busy || locked.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} placeholder="0" /></label>
             <label>Warn me when stock is at or below<input inputMode="decimal" value={form.reorder} onChange={(e) => setForm({ ...form, reorder: e.target.value })} placeholder="0" /></label>
-            <label>SKU (optional)<input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} maxLength={64} /></label>
-            <label>Barcode (optional)<input value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} maxLength={64} /></label>
+            <label>SKU (optional)<input value={form.sku} disabled={busy || locked.variant} onChange={(e) => setForm({ ...form, sku: e.target.value })} maxLength={64} /></label>
+            <label>Barcode (optional)<input value={form.barcode} disabled={busy || locked.variant} onChange={(e) => setForm({ ...form, barcode: e.target.value })} maxLength={64} /></label>
           </div>
           <datalist id="inv-categories">{categories.map((c) => <option key={c.id} value={c.name} />)}</datalist>
           {firstLocation && <p className="muted">Opening stock will start in your new Main store.</p>}
           {warehouses.data && !firstLocation && <StockLocationField warehouses={warehouses.data} value={openingLocation ?? ""}
-            onChange={setOpeningWarehouseId} disabled={busy} />}
-          <button type="submit" disabled={busy || adjustmentUnconfirmed || (!openingLocation && !firstLocation)}>{busy ? "Saving…" : "Save product"}</button>
+            onChange={setOpeningWarehouseId} disabled={busy || locked.stock} />}
+          <button type="submit" disabled={busy || adjustmentUnconfirmed || (!openingLocation && !firstLocation)}>{busy ? "Saving…" : locked.started ? "Finish saving product" : "Save product"}</button>
         </form>
       )}
       <input placeholder="Search by name, SKU, barcode or category" value={search} onChange={(e) => setSearch(e.target.value)} style={{ margin: ".8rem 0" }} />

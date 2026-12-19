@@ -73,10 +73,16 @@ public class InventoryController {
     public record CreateProductRequest(UUID merchantId, UUID categoryId, String name, String description, String brand) {}
 
     @PostMapping("/products")
-    public ProductCatalogService.Product createProduct(@RequestBody CreateProductRequest req) {
+    @Transactional
+    public ProductCatalogService.Product createProduct(@RequestBody CreateProductRequest req,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         access.manage(req.merchantId());
         if (req.categoryId() != null) access.belongs(req.merchantId(), CATEGORY, req.categoryId());
-        return catalogService.createProduct(req.merchantId(), req.categoryId(), req.name(), req.description(), req.brand());
+        java.util.function.Supplier<ProductCatalogService.Product> create = () -> catalogService.createProduct(
+                req.merchantId(), req.categoryId(), req.name(), req.description(), req.brand());
+        // A keyed retry after a lost response returns the product already created instead of a duplicate.
+        return key == null ? create.get() : idempotency.execute(
+                "product-create:" + req.merchantId(), key, req, ProductCatalogService.Product.class, create);
     }
 
     public record CreateVariantRequest(
@@ -86,14 +92,17 @@ public class InventoryController {
     ) {}
 
     @PostMapping("/variants")
-    public ProductCatalogService.Variant createVariant(@RequestBody CreateVariantRequest req) {
+    @Transactional
+    public ProductCatalogService.Variant createVariant(@RequestBody CreateVariantRequest req,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         access.manage(req.merchantId());
         access.belongs(req.merchantId(), PRODUCT, req.productId());
-        return catalogService.createVariant(
+        java.util.function.Supplier<ProductCatalogService.Variant> create = () -> catalogService.createVariant(
                 req.merchantId(), req.productId(), req.sku(), req.barcode(),
                 req.variantName(), req.attributesJson(), req.costPricePesewas(),
-                req.retailPricePesewas(), req.trackInventory()
-        );
+                req.retailPricePesewas(), req.trackInventory());
+        return key == null ? create.get() : idempotency.execute(
+                "variant-create:" + req.merchantId(), key, req, ProductCatalogService.Variant.class, create);
     }
 
     @GetMapping("/categories/merchant/{merchantId}")
