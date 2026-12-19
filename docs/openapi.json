@@ -13608,6 +13608,14 @@
     "/v1/inventory/products" : {
       "post" : {
         "operationId" : "createProduct",
+        "parameters" : [ {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
         "requestBody" : {
           "content" : {
             "application/json" : {
@@ -14044,6 +14052,14 @@
     "/v1/inventory/variants" : {
       "post" : {
         "operationId" : "createVariant",
+        "parameters" : [ {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
         "requestBody" : {
           "content" : {
             "application/json" : {
