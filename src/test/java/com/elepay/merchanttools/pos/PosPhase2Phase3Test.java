@@ -8,12 +8,19 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,6 +47,9 @@ public class PosPhase2Phase3Test extends PostgresTestBase {
 
     @Autowired
     private JdbcClient db;
+
+    @Autowired
+    private TransactionTemplate transaction;
 
     private UUID merchantId;
     private UUID terminalId;
@@ -76,6 +86,7 @@ public class PosPhase2Phase3Test extends PostgresTestBase {
     @Test
     @DisplayName("Phase 2: Add-on items create separate KDS rounds and auto-ticket on PAID skips already-fired items")
     void addOnItemsAndMultiRoundKdsFiring() {
+        cashierService.openShift(terminalId, cashier.id(), merchantId, 0L, "Service shift");
         var order = orderService.createOrder(
                 merchantId, null, terminalId, cashier.id(), null,
                 List.of(new PosOrderService.OrderItemInput(
@@ -203,6 +214,70 @@ public class PosPhase2Phase3Test extends PostgresTestBase {
         assertThat(voids).hasSize(2);
         assertThat(voids).anyMatch(v -> "ITEM".equals(v.voidScope()) && !v.wasFired() && v.amountPesewas() == 1500L);
         assertThat(voids).anyMatch(v -> "ITEM".equals(v.voidScope()) && v.wasFired() && v.amountPesewas() == 4000L);
+    }
+
+    @Test
+    void cashCannotCommitWithoutTheDrawerWhenCloseWins() throws Exception {
+        var shift = cashierService.openShift(terminalId, cashier.id(), merchantId, 10_000L, null);
+        var order = orderService.createOrder(merchantId, null, terminalId, cashier.id(), null,
+                List.of(new PosOrderService.OrderItemInput(null, "Rice", BigDecimal.ONE, 2_000L,
+                        0L, 0L, null, null, null, null)), 0L, 0L, 0L, "STANDARD");
+        var started = new CountDownLatch(1);
+        var pending = new AtomicReference<Future<PosOrderService.PosOrder>>();
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            transaction.executeWithoutResult(status -> {
+                cashierService.closeShift(shift.id(), 10_000L, null);
+                pending.set(worker.submit(() -> {
+                    started.countDown();
+                    return orderService.addTenderPayment(order.id(), TenderType.CASH, 2_000L, null);
+                }));
+                try {
+                    assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            });
+            assertThatThrownBy(() -> pending.get().get(10, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(ApiException.class)
+                    .satisfies(e -> assertThat(((ApiException) e.getCause()).code()).isEqualTo("shift_required"));
+        }
+        assertThat(orderService.getOrder(order.id()).orElseThrow().paidPesewas()).isZero();
+        assertThat(orderService.listTenderPayments(order.id())).isEmpty();
+        assertThat(cashierService.getShift(shift.id()).orElseThrow().expectedCashPesewas()).isEqualTo(10_000L);
+    }
+
+    @Test
+    void cashPaymentResponseCanBeRecoveredAfterDrawerClose() {
+        var api = new TestApi(port);
+        String owner = api.token("owner-cash-replay-" + UUID.randomUUID());
+        String ops = api.token("ops-cash-replay-" + UUID.randomUUID(), "ops");
+        var created = api.call("POST", "/v1/merchants", owner, null, Map.of(
+                "legalName", "Cash replay restaurant", "tradingName", "Cash replay", "kind", "merchant",
+                "contactPhone", TestApi.uniquePhone()));
+        assertThat(created.status()).isEqualTo(200);
+        UUID merchant = UUID.fromString(created.body().get("id").asString());
+        assertThat(api.call("POST", "/v1/ops/merchants/" + merchant + "/review", ops, null,
+                Map.of("decision", "approve")).status()).isEqualTo(200);
+        var terminal = terminalService.registerTerminal(merchant, null, "REPLAY-" + UUID.randomUUID(), "PAX");
+        var staff = cashierService.registerCashier(merchant, "Test cashier", "2222", "REPLAY");
+        var shift = cashierService.openShift(terminal.id(), staff.id(), merchant, 10_000L, null);
+        var order = orderService.createOrder(merchant, null, terminal.id(), staff.id(), null,
+                List.of(new PosOrderService.OrderItemInput(null, "Rice", BigDecimal.ONE, 2_000L,
+                        0L, 0L, null, null, null, null)), 0L, 0L, 0L, "STANDARD");
+        String path = "/v1/pos/orders/" + order.id() + "/payments";
+        String key = UUID.randomUUID().toString();
+        var cash = Map.of("tenderType", "CASH", "amountPesewas", 2_000L);
+        var paid = api.call("POST", path, owner, key, cash);
+        assertThat(paid.status()).isEqualTo(200);
+        assertThat(paid.body().path("status").asString()).isEqualTo("PAID");
+        var closed = cashierService.closeShift(shift.id(), 12_000L, null);
+        assertThat(closed.cashDiscrepancyPesewas()).isZero();
+        var replay = api.call("POST", path, owner, key, cash);
+        assertThat(replay.status()).isEqualTo(200);
+        assertThat(replay.body().path("paidPesewas").asLong()).isEqualTo(2_000L);
+        assertThat(orderService.listTenderPayments(order.id())).hasSize(1);
     }
 
     @Test

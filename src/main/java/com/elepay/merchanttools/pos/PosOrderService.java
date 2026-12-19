@@ -1342,11 +1342,15 @@ public class PosOrderService {
 
         // Update active shift ONLY for CASH (external tenders are excluded from shift cash drawer)
         if (tenderType == TenderType.CASH && order.terminalId() != null) {
-            if (OFFLINE_ORDER_TYPE.equals(order.orderType()) && order.cashierId() != null) {
-                cashierService.recordOfflineCash(order.terminalId(), order.cashierId(), applied);
+            if (OFFLINE_ORDER_TYPE.equals(order.orderType())) {
+                if (order.cashierId() != null) {
+                    cashierService.recordOfflineCash(order.terminalId(), order.cashierId(), applied);
+                } else {
+                    cashierService.getActiveShift(order.terminalId())
+                            .ifPresent(shift -> cashierService.recordCashTender(shift.id(), applied));
+                }
             } else {
-                cashierService.getActiveShift(order.terminalId())
-                        .ifPresent(shift -> cashierService.recordCashTender(shift.id(), applied));
+                cashierService.recordOnlineCash(order.terminalId(), order.merchantId(), applied);
             }
         }
 

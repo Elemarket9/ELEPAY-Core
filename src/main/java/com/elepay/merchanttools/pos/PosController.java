@@ -524,16 +524,12 @@ public class PosController {
             throw ApiException.unprocessable("digital_payment_use_tenders",
                     "Use POST /v1/pos/orders/{orderId}/tenders (mobile money/GhQR/Card) or /nfc-tap for ELEPAY digital payments");
         tenderPolicy.require(req.tenderType());
-        // Live cash at a till must land in an open drawer, or the shift close cannot detect missing cash.
-        // (Offline replays are reconciled through /v1/pos/sync and are not subject to this check.)
-        if (req.tenderType() == TenderType.CASH && order.terminalId() != null
-                && cashierService.getActiveShift(order.terminalId()).isEmpty()) {
-            throw ApiException.conflict("shift_required", "Open a cashier shift on this terminal before taking cash");
-        }
         return idempotency.execute("pos-cash:" + order.merchantId() + ":" + orderId, key, req,
-                PosOrderService.PosOrder.class,
-                () -> orderService.addTenderPayment(orderId, req.tenderType(), req.amountPesewas(),
-                        req.reference(), req.splitKey()));
+                PosOrderService.PosOrder.class, () -> {
+                    requireOpenDrawerForCash(order, req.tenderType());
+                    return orderService.addTenderPayment(orderId, req.tenderType(), req.amountPesewas(),
+                            req.reference(), req.splitKey());
+                });
     }
 
     public record RegisterCashRequest(UUID terminalId, UUID cashierId, long amountPesewas) {}
@@ -574,14 +570,21 @@ public class PosController {
             throw ApiException.badRequest("tender_required", "Tender type is required");
         }
         tenderPolicy.require(req.tenderType());
-        if (req.tenderType() == TenderType.CASH && order.terminalId() != null
+        String actor = com.elepay.identity.Actor.current().subject();
+        return idempotency.execute("pos-tender:" + order.merchantId() + ":" + orderId, key, req,
+                PosOrderService.TenderResult.class, () -> {
+                    requireOpenDrawerForCash(order, req.tenderType());
+                    return orderService.initiateTender(orderId, req, actor);
+                });
+    }
+
+    private void requireOpenDrawerForCash(PosOrderService.PosOrder order, TenderType type) {
+        // Only a new request needs an open drawer; a saved replay returns its committed result.
+        // The order service checks again when the new tender actually updates the drawer.
+        if (type == TenderType.CASH && order.terminalId() != null
                 && cashierService.getActiveShift(order.terminalId()).isEmpty()) {
             throw ApiException.conflict("shift_required", "Open a cashier shift on this terminal before taking cash");
         }
-        String actor = com.elepay.identity.Actor.current().subject();
-        return idempotency.execute("pos-tender:" + order.merchantId() + ":" + orderId, key, req,
-                PosOrderService.TenderResult.class,
-                () -> orderService.initiateTender(orderId, req, actor));
     }
 
     @PostMapping("/orders/{orderId}/digital-checkout")
