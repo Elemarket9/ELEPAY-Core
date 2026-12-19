@@ -1,4 +1,5 @@
 import { RestaurantSetup } from "./RestaurantSetup";
+import { MerchantDisputes } from "./MerchantDisputes";
 import { formatRecordedAmount, MarketplaceFinance, Settlements } from "./MarketplaceFinance";
 import { kitchenPairingLink } from "./restaurantSetupLinks";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -307,7 +308,7 @@ export function MerchantDashboard({ callerSubject, onMarketplaceWorkspace }: { c
             {custodial && tab === "Transactions" && <Transactions id={merchant.id} />}
             {custodial && tab === "Settlements" && <Settlements path={`/v1/merchants/${encodeURIComponent(merchant.id)}/settlements`} />}
             {custodial && tab === "Refunds" && <MerchantRefunds id={merchant.id} />}
-            {custodial && tab === "Disputes" && <Rows id={merchant.id} path="disputes" columns={["checkout", "line", "amount", "reason", "status"]} />}
+            {custodial && tab === "Disputes" && <MerchantDisputes key={merchant.id} merchantId={merchant.id} />}
             {custodial && tab === "Payouts" && <Payouts key={merchant.id} id={merchant.id} canManage={merchant.role === "owner" || merchant.role === "admin"} />}
             {custodial && tab === "Collect" && <Collect merchant={merchant} />}
           </section>
@@ -1607,43 +1608,6 @@ function StationRoutes({ merchantId, stations }: { merchantId: string; stations:
     <button type="submit" disabled={!valid || saving}>{saving ? "Saving…" : "Save station route"}</button>
     {result && <p role={result.ok ? "status" : "alert"}>{result.text}</p>}
   </form>;
-}
-
-function Rows({ id, path, columns }: { id: string; path: string; columns: string[] }) {
-  const [rows, setRows] = useState<Record<string, unknown>[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setErr(null);
-    api<Record<string, unknown>[]>(`/v1/merchants/${id}/${path}`)
-      .then((res) => { if (!cancelled) setRows(res); })
-      .catch((e) => { if (!cancelled) setErr(e instanceof Error ? e.message : String(e)); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [id, path]);
-  if (err) return <p className="notice error" role="alert">{err}</p>;
-  return (
-    <div className="table-wrap">
-      <table className="grid">
-        <thead><tr>{columns.map((c) => <th key={c} className={c === "amount" ? "num" : ""}>{c === "createdAt" ? "Created at" : c}</th>)}</tr></thead>
-        <tbody>
-          {loading && (
-            <tr><td colSpan={columns.length} className="muted" style={{ textAlign: "center", padding: "1.5rem" }}>Loading {path}…</td></tr>
-          )}
-          {!loading && rows.length === 0 && (
-            <tr><td colSpan={columns.length} className="muted" style={{ textAlign: "center", padding: "1.5rem" }}>No {path} found.</td></tr>
-          )}
-          {!loading && rows.map((r, i) => <tr key={i}>{columns.map((c) => (
-            <td key={c} className={c === "amount" ? "num mono" : c === "reference" || c === "checkout" ? "mono small" : ""}>
-              {c === "amount" ? formatMoney(Number(r[c])) : c === "status" ? <span className={`tag ${String(r[c]).toLowerCase()}`}>{String(r[c] ?? "")}</span> : String(r[c] ?? "")}
-            </td>
-          ))}</tr>)}
-        </tbody>
-      </table>
-    </div>
-  );
 }
 
 interface MerchantRefundRow extends RefundState {
