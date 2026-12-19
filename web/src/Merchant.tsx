@@ -298,7 +298,8 @@ export function MerchantDashboard({ onMarketplaceWorkspace }: { onMarketplaceWor
             {tab === "Invoices & Quotes" && <InvoicesAndQuotes key={merchant.id} merchantId={merchant.id} />}
             {tab === "Payroll & Employees" && <PayrollAndEmployees key={merchant.id} merchantId={merchant.id} />}
             {tab === "Customers & Loyalty" && <CustomersAndLoyalty key={merchant.id} merchantId={merchant.id} />}
-            {tab === "Business Accounting" && <BusinessAccounting merchantId={merchant.id} />}
+            {tab === "Business Accounting" && <BusinessAccounting key={merchant.id} merchantId={merchant.id}
+              openTransactions={custodial ? () => setTab("Transactions") : undefined} />}
             {custodyMode === "UNAVAILABLE" && CUSTODIAL_TABS.has(tab) &&
               <p role="alert">Merchant payment settings could not load. Refresh to try again.</p>}
             {custodyMode === null && CUSTODIAL_TABS.has(tab) && <p role="status">Checking merchant payment settings…</p>}

@@ -1972,84 +1972,103 @@ export function PayrollAndEmployees({ merchantId }: { merchantId: string }) {
 
 // =============================================================================================== Business accounting
 
-interface Balances { pending: number; available: number; reserved: number }
-interface TxLine { kind: string; amount: number; fee: number; refunded: number; paidAt: string | null }
+interface Balances { currency: string; pending: number; available: number; reserved: number }
 interface ProfitAndLoss { fromDate: string; toDate: string; totalRevenuePesewas: number; totalCogsPesewas: number; grossProfitPesewas: number;
   totalOperatingExpensePesewas: number; netProfitPesewas: number }
 interface BalanceSheet { asOfDate: string; totalAssetsPesewas: number; totalLiabilitiesPesewas: number; totalEquityPesewas: number; netIncomePesewas: number; isBalanced: boolean }
-interface TrialBalance { lines: { accountCode: string; accountName: string; category: string; debitBalancePesewas: number; creditBalancePesewas: number }[];
+interface TrialBalance { asOfDate: string; lines: { accountCode: string; accountName: string; debitBalancePesewas: number; creditBalancePesewas: number }[];
   totalDebitPesewas: number; totalCreditPesewas: number; isBalanced: boolean }
 
-export function BusinessAccounting({ merchantId }: { merchantId: string }) {
+export function accountingReportPaths(merchantId: string, from: string, to: string) {
+  const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (!isDate(from) || !isDate(to) || from > to) return null;
+  const base = `/v1/accounting/merchant/${encodeURIComponent(merchantId)}`;
+  return {
+    pl: `${base}/profit-and-loss?from=${from}&to=${to}`,
+    bs: `${base}/balance-sheet?asOf=${to}`,
+    tb: `${base}/trial-balance?asOf=${to}`,
+  };
+}
+
+export function BusinessAccounting({ merchantId, openTransactions }: { merchantId: string; openTransactions?: () => void }) {
   const today = new Date().toISOString().slice(0, 10);
   const [from, setFrom] = useState(today.slice(0, 8) + "01");
   const [to, setTo] = useState(today);
-  const [balances, , balError] = useLoad<Balances | null>(`/v1/merchants/${merchantId}/balances`, null);
-  const [lines, , txError] = useLoad<TxLine[]>(`/v1/merchants/${merchantId}/transactions`, []);
-  const [pl, , plError] = useLoad<ProfitAndLoss | null>(`/v1/accounting/merchant/${merchantId}/profit-and-loss?from=${from}&to=${to}`, null);
-  const [bs, , bsError] = useLoad<BalanceSheet | null>(`/v1/accounting/merchant/${merchantId}/balance-sheet?asOf=${to}`, null);
-  const [tb, , tbError] = useLoad<TrialBalance | null>(`/v1/accounting/merchant/${merchantId}/trial-balance?asOf=${to}`, null);
-
-  const inPeriod = lines.filter((l) => l.paidAt && l.paidAt.slice(0, 10) >= from && l.paidAt.slice(0, 10) <= to);
-  const sales = inPeriod.filter((l) => l.kind === "sale" || l.kind === "delivery").reduce((t, l) => t + l.amount, 0);
-  const refunds = inPeriod.reduce((t, l) => t + l.refunded, 0);
-  const fees = inPeriod.reduce((t, l) => t + l.fee, 0);
-  const error = balError ?? txError ?? plError ?? bsError ?? tbError;
-  const accounts = (tb?.lines ?? []).filter((l) => l.debitBalancePesewas !== 0 || l.creditBalancePesewas !== 0);
+  const paths = accountingReportPaths(merchantId, from, to);
+  const balancesQuery = useApiQuery<Balances>(`/v1/merchants/${encodeURIComponent(merchantId)}/balances`);
+  const profit = useApiQuery<ProfitAndLoss>(paths?.pl ?? null);
+  const sheet = useApiQuery<BalanceSheet>(paths?.bs ?? null);
+  const trial = useApiQuery<TrialBalance>(paths?.tb ?? null);
+  const balances = balancesQuery.data;
+  const pl = profit.data?.fromDate === from && profit.data?.toDate === to ? profit.data : null;
+  const bs = sheet.data?.asOfDate === to ? sheet.data : null;
+  const tb = trial.data?.asOfDate === to ? trial.data : null;
+  const reportsLoading = profit.loading || sheet.loading || trial.loading;
+  const ready = !!(pl && bs && tb);
+  const accounts = tb?.lines.filter(l => l.debitBalancePesewas !== 0 || l.creditBalancePesewas !== 0) ?? [];
+  const bookMoney = (minor: number) => formatMoney(minor, "GHS");
+  const retryReports = () => { profit.reload(); sheet.reload(); trial.reload(); };
 
   return (
     <div>
+      <section className="panel">
+        <h3>Current ELEPAY balances</h3>
+        <p className="small muted">These are current payment balances, not historical figures for the dates below.</p>
+        {balancesQuery.loading && <p role="status">Loading payment balances…</p>}
+        {balancesQuery.error && <p role="alert">Couldn't load payment balances. <button type="button" className="secondary small" onClick={balancesQuery.reload}>Retry balances</button></p>}
+        {balances && <table className="lines"><tbody>
+          <tr><td>Available to withdraw now</td><td className="num">{formatMoney(balances.available, balances.currency)}</td></tr>
+          <tr><td>Waiting for settlement</td><td className="num">{formatMoney(balances.pending, balances.currency)}</td></tr>
+          <tr><td>Held</td><td className="num">{formatMoney(balances.reserved, balances.currency)}</td></tr>
+        </tbody></table>}
+        {openTransactions && <button type="button" className="secondary small" onClick={openTransactions}>View recent transactions</button>}
+      </section>
+      <h3>Your books</h3>
+      <p className="small muted">These reports use posted journal entries, including invoices, invoice payments and payroll. Checkout transactions aren't automatically posted to your books.</p>
       <div className="flex-row">
-        <label>From<input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label>To<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
+        <label>From<input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
+        <label>To<input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} /></label>
       </div>
-      {error && <p className="error">{error}</p>}
-      <div className="grid-2">
-        <section className="panel">
-          <h3>ELEPAY payments</h3>
-          <p className="small muted">Money collected through ELEPAY in this period.</p>
-          <table className="lines"><tbody>
-            <tr><td>Sales collected</td><td className="num">{formatMoney(sales)}</td></tr>
-            <tr><td>Refunded to customers</td><td className="num">-{formatMoney(refunds)}</td></tr>
-            <tr><td>ELEPAY fees</td><td className="num">-{formatMoney(fees)}</td></tr>
-            <tr className="total"><td>Net received</td><td className="num">{formatMoney(sales - refunds - fees)}</td></tr>
-          </tbody></table>
-          {balances && <table className="lines" style={{ marginTop: ".8rem" }}><tbody>
-            <tr><td>Available to withdraw now</td><td className="num">{formatMoney(balances.available)}</td></tr>
-            <tr><td>Waiting for settlement</td><td className="num">{formatMoney(balances.pending)}</td></tr>
-            <tr><td>Held (disputes, payouts in progress)</td><td className="num">{formatMoney(balances.reserved)}</td></tr>
-          </tbody></table>}
-        </section>
-        <section className="panel">
-          <h3>Your books</h3>
-          <p className="small muted">From entries posted in ELEPAY: invoices, invoice payments and payroll. Sales collected through ELEPAY are not posted here automatically.</p>
-          {pl && <table className="lines"><tbody>
-            <tr><td>Revenue</td><td className="num">{formatMoney(pl.totalRevenuePesewas)}</td></tr>
-            <tr><td>Cost of goods sold</td><td className="num">-{formatMoney(pl.totalCogsPesewas)}</td></tr>
-            <tr className="total"><td>Gross profit</td><td className="num">{formatMoney(pl.grossProfitPesewas)}</td></tr>
-            <tr><td>Operating expenses</td><td className="num">-{formatMoney(pl.totalOperatingExpensePesewas)}</td></tr>
-            <tr className="total"><td>Net profit before tax</td><td className="num">{formatMoney(pl.netProfitPesewas)}</td></tr>
-          </tbody></table>}
-          {bs && <table className="lines" style={{ marginTop: ".8rem" }}><tbody>
-            <tr><td>Assets</td><td className="num">{formatMoney(bs.totalAssetsPesewas)}</td></tr>
-            <tr><td>Liabilities</td><td className="num">{formatMoney(bs.totalLiabilitiesPesewas)}</td></tr>
-            <tr><td>Equity (incl. profit to date)</td><td className="num">{formatMoney(bs.totalEquityPesewas + bs.netIncomePesewas)}</td></tr>
-            {!bs.isBalanced && <tr><td colSpan={2} className="error">The books do not balance; check recent entries.</td></tr>}
-          </tbody></table>}
-        </section>
-      </div>
-      <h3>Account balances on {to}</h3>
-      {accounts.length === 0 ? <p className="muted">No entries posted yet.</p> : (
-        <table className="grid">
-          <thead><tr><th>Code</th><th>Account</th><th>Debit</th><th>Credit</th></tr></thead>
-          <tbody>
-            {accounts.map((l) => <tr key={l.accountCode}><td className="mono">{l.accountCode}</td><td>{l.accountName}</td>
-              <td className="num">{l.debitBalancePesewas ? formatMoney(l.debitBalancePesewas) : ""}</td><td className="num">{l.creditBalancePesewas ? formatMoney(l.creditBalancePesewas) : ""}</td></tr>)}
-            {tb && <tr className="total"><td colSpan={2}>Total</td><td className="num">{formatMoney(tb.totalDebitPesewas)}</td><td className="num">{formatMoney(tb.totalCreditPesewas)}</td></tr>}
-          </tbody>
-        </table>
-      )}
-      <button className="secondary" style={{ marginTop: "1rem" }} onClick={() => window.print()}>Print</button>
+      {!paths && <p role="status">Choose a valid start and end date.</p>}
+      {paths && reportsLoading && <p role="status">Loading accounting reports…</p>}
+      {paths && !reportsLoading && !ready && <p role="alert">Couldn't load the accounting reports for these dates. <button type="button" className="secondary small" onClick={retryReports}>Retry reports</button></p>}
+      {paths && pl && bs && tb && <>
+        <div className="grid-2">
+          <section className="panel">
+            <h4>Profit and loss: {from} to {to}</h4>
+            <table className="lines"><tbody>
+              <tr><td>Revenue</td><td className="num">{bookMoney(pl.totalRevenuePesewas)}</td></tr>
+              <tr><td>Cost of goods sold</td><td className="num">{bookMoney(pl.totalCogsPesewas)}</td></tr>
+              <tr className="total"><td>Gross profit</td><td className="num">{bookMoney(pl.grossProfitPesewas)}</td></tr>
+              <tr><td>Operating expenses</td><td className="num">{bookMoney(pl.totalOperatingExpensePesewas)}</td></tr>
+              <tr className="total"><td>Net profit before tax</td><td className="num">{bookMoney(pl.netProfitPesewas)}</td></tr>
+            </tbody></table>
+          </section>
+          <section className="panel">
+            <h4>Balance sheet as of {to}</h4>
+            <table className="lines"><tbody>
+              <tr><td>Assets</td><td className="num">{bookMoney(bs.totalAssetsPesewas)}</td></tr>
+              <tr><td>Liabilities</td><td className="num">{bookMoney(bs.totalLiabilitiesPesewas)}</td></tr>
+              <tr><td>Equity (incl. profit to date)</td><td className="num">{bookMoney(bs.totalEquityPesewas + bs.netIncomePesewas)}</td></tr>
+              {!bs.isBalanced && <tr><td colSpan={2} className="error">The books do not balance; check recent entries.</td></tr>}
+            </tbody></table>
+          </section>
+        </div>
+        <h4>Trial balance as of {to}</h4>
+        {!tb.isBalanced && <p className="error" role="alert">Trial balance debits and credits do not match.</p>}
+        {accounts.length === 0 ? <p className="muted">No non-zero account balances on this date.</p> : (
+          <table className="grid">
+            <thead><tr><th>Code</th><th>Account</th><th>Debit</th><th>Credit</th></tr></thead>
+            <tbody>
+              {accounts.map(l => <tr key={l.accountCode}><td className="mono">{l.accountCode}</td><td>{l.accountName}</td>
+                <td className="num">{l.debitBalancePesewas ? bookMoney(l.debitBalancePesewas) : ""}</td>
+                <td className="num">{l.creditBalancePesewas ? bookMoney(l.creditBalancePesewas) : ""}</td></tr>)}
+              <tr className="total"><td colSpan={2}>Total</td><td className="num">{bookMoney(tb.totalDebitPesewas)}</td><td className="num">{bookMoney(tb.totalCreditPesewas)}</td></tr>
+            </tbody>
+          </table>
+        )}
+        <button type="button" className="secondary" style={{ marginTop: "1rem" }} onClick={() => window.print()}>Print</button>
+      </>}
     </div>
   );
 }
