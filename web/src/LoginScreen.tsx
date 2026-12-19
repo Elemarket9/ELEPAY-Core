@@ -17,6 +17,7 @@ import { config } from "./config";
 import { SecurityKeysPanel } from "./SecurityKeysPanel";
 import { BrandMark, IconKey, IconLock } from "./ui/Icons";
 import { getAssertion } from "./webauthn";
+import { verificationCodeSubmission } from "./verificationCodes";
 
 type Mode = "login" | "register" | "verify" | "securityKey" | "keySetup" | "forgot" | "reset";
 
@@ -123,17 +124,14 @@ export function LoginScreen({
     if (!challenge) return;
     setError(null);
     setNotice(null);
-    if (!emailVerified && emailCode.trim().length !== 6) {
-      setError("Enter the 6-digit code sent to your email.");
-      return;
-    }
-    if (!smsVerified && smsCode.trim().length !== 6) {
-      setError("Enter the 6-digit code sent via SMS.");
+    const codes = verificationCodeSubmission(emailCode, smsCode, emailVerified, smsVerified);
+    if ("error" in codes) {
+      setError(codes.error);
       return;
     }
     setBusy(true);
     try {
-      const res = await verifyEmailAndSms(challenge.challengeId, emailCode, smsCode);
+      const res = await verifyEmailAndSms(challenge.challengeId, codes.email, codes.sms);
       setEmailVerified(res.emailVerified);
       setSmsVerified(res.smsVerified);
       if (res.securityKeyRequired) {
@@ -457,7 +455,7 @@ export function LoginScreen({
         {mode === "verify" && challenge && (
           <form onSubmit={(e) => void handleVerify(e)}>
             <p className="small muted" style={{ marginTop: 0 }}>
-              For your security, ELEPAY requires both your <strong>email</strong> and <strong>SMS</strong> verification codes.
+              Sign-in requires both your <strong>email</strong> and <strong>SMS</strong> codes. You can verify them one at a time.
               {secondsLeft > 0 ? ` Expires in ${mins}:${secs}.` : " Codes expired — request new ones."}
             </p>
             <label>
@@ -474,7 +472,6 @@ export function LoginScreen({
                 disabled={emailVerified || busy}
                 onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 placeholder="6-digit email code"
-                required={!emailVerified}
               />
             </label>
             <label>
@@ -491,11 +488,10 @@ export function LoginScreen({
                 disabled={smsVerified || busy}
                 onChange={(e) => setSmsCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 placeholder="6-digit SMS code"
-                required={!smsVerified}
               />
             </label>
             <button type="submit" className="large full-width" disabled={busy} style={{ marginTop: "0.5rem" }}>
-              {busy ? "Verifying…" : "Verify & Sign In"}
+              {busy ? "Verifying…" : "Verify codes"}
             </button>
             <div style={{ display: "flex", justifyContent: "space-between", marginTop: "0.75rem" }}>
               <button type="button" className="link small" disabled={busy} onClick={() => void handleResend()}>
