@@ -96,7 +96,9 @@ describe("Stress-test remediation regressions (WEB-1..WEB-7)", () => {
 
   it("WEB-5: CustomersAndLoyalty and InvoicesAndQuotes guard against double-submit with busy state and stable idempotency keys", () => {
     const tools = src("MerchantTools.tsx");
-    expect(tools).toContain("paymentKeyRef");
+    expect(tools).toContain("paymentSending.current");
+    expect(tools).toContain("readPendingInvoicePayment");
+    expect(tools).toContain("idempotencyKey: attempt.key");
     expect(tools).toContain("actionKeyRef");
     // CustomersAndLoyalty should not mint a brand-new key inline on each purchase/redeem click
     expect(tools).not.toContain("/purchases`, { body: { amountPesewas: amount }, idempotencyKey: newKey() }");

@@ -266,7 +266,7 @@ function App() {
   if (path === "/merchant/waiter") return <>{header}<SignedIn onAuthChange={setSessionProfile}>{sessionProfile?.subject && sessionProfile.subject !== "authenticated"
     ? <WaiterWorkspace key={sessionProfile.subject} subject={sessionProfile.subject} />
     : <main className="narrow"><p role="alert">Could not load your waiter account. Reload or sign in again.</p></main>}</SignedIn></>;
-  if (path.startsWith("/merchant")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><MerchantDashboard onMarketplaceWorkspace={setMarketplaceWorkspace} /></SignedIn></>;
+  if (path.startsWith("/merchant")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><MerchantDashboard callerSubject={sessionProfile?.subject} onMarketplaceWorkspace={setMarketplaceWorkspace} /></SignedIn></>;
   if (path.startsWith("/developer")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><DeveloperPortal /></SignedIn></>;
   if (path.startsWith("/ops")) return <>{header}<SignedIn roles={["ops"]} onAuthChange={setSessionProfile}><OpsConsole /></SignedIn></>;
   if (path.startsWith("/app")) return <>{header}<SignedIn onAuthChange={setSessionProfile}><Wallet /></SignedIn></>;

@@ -3,6 +3,10 @@ import { api, ApiError, newKey } from "./api";
 import { config } from "./config";
 import { useApiQuery } from "./useApiQuery";
 import { InvoicePreview } from "./InvoicePreview";
+import {
+  clearPendingInvoicePayment, invoicePaymentNotRecorded, invoicePaymentStorageKey, readPendingInvoicePayment,
+  type InvoicePaymentMethod, type PendingInvoicePayment,
+} from "./invoicePaymentRetry";
 import { formatMoney, parseMoney } from "./money";
 import {
   buildPosOrderPayload,
@@ -1523,7 +1527,7 @@ interface Invoice { id: string; invoiceNumber: string; customerName: string; iss
 interface Quote { id: string; quoteNumber: string; customerName: string; issueDate: string; expiryDate: string; totalPesewas: number; status: string; convertedInvoiceId: string | null }
 interface DocLine { description: string; quantity: string; price: string; tax: string }
 
-export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
+export function InvoicesAndQuotes({ merchantId, callerSubject }: { merchantId: string; callerSubject?: string }) {
   const invoicesQuery = useApiQuery<Invoice[]>(`/v1/invoicing/invoices/merchant/${merchantId}`);
   const quotesQuery = useApiQuery<Quote[]>(`/v1/invoicing/quotes/merchant/${merchantId}`);
   const invoices = invoicesQuery.data ?? [];
@@ -1535,12 +1539,26 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
   const [lines, setLines] = useState<DocLine[]>([{ description: "", quantity: "1", price: "", tax: config.defaultTaxPercent }]);
   const [invoiceView, setInvoiceView] = useState<{ merchantId: string; invoiceId: string } | null>(null);
   const invoiceViewTrigger = useRef<HTMLButtonElement | null>(null);
-  const [payment, setPayment] = useState<{ invoice: Invoice; amount: string; method: "CASH" | "BANK" | "MOMO" } | null>(null);
+  const [payment, setPayment] = useState<{ invoice: Invoice; amount: string; method: InvoicePaymentMethod } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const createKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const [createUnconfirmed, setCreateUnconfirmed] = useState(false);
-  const paymentKeyRef = useRef<{ sig: string; key: string } | null>(null);
+  const paymentScope = callerSubject && callerSubject !== "authenticated"
+    ? invoicePaymentStorageKey(merchantId, callerSubject) : null;
+  const [recovery, setRecovery] = useState<PendingInvoicePayment | null>(null);
+  const [retryStorage, setRetryStorage] = useState<"loading" | "ready" | "unavailable">("loading");
+  const paymentSending = useRef(false);
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+  const recoveryInvoice = recovery && invoices.find((inv) => inv.id === recovery.invoiceId);
+  useEffect(() => {
+    try {
+      setRecovery(paymentScope ? readPendingInvoicePayment(window.sessionStorage, paymentScope) : null);
+      setRetryStorage(paymentScope ? "ready" : "unavailable");
+    } catch {
+      setRetryStorage("unavailable");
+    }
+  }, [paymentScope]);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -1583,26 +1601,79 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
     finally { setBusy(false); }
   }
 
-  async function recordPayment(e: React.FormEvent) {
-    e.preventDefault(); if (!payment || busy || createUnconfirmed) return; setError(null);
-    const amount = money(payment.amount);
-    if (!amount) { setError("Enter the amount received"); return; }
-    const sig = `${payment.invoice.id}:${amount}:${payment.method}`;
-    if (paymentKeyRef.current?.sig !== sig) {
-      paymentKeyRef.current = { sig, key: newKey() };
-    }
-    setBusy(true);
+  async function recordPayment(e: React.FormEvent, retry = false) {
+    e.preventDefault();
+    if (!paymentScope || retryStorage !== "ready" || busy || paymentSending.current || createUnconfirmed) return;
+    setError(null);
+    setPaymentNotice(null);
+
+    let attempt: PendingInvoicePayment;
     try {
-      await api(`/v1/invoicing/invoices/${payment.invoice.id}/payments`, {
-        body: { amountPesewas: amount, method: payment.method },
-        idempotencyKey: paymentKeyRef.current.key,
+      const saved = readPendingInvoicePayment(window.sessionStorage, paymentScope);
+      if (saved && (!retry || saved.key !== recovery?.key)) {
+        setRecovery(saved);
+        setPayment(null);
+        return;
+      }
+      if (retry) {
+        if (!saved) {
+          setRecovery(null);
+          reloadInvoices();
+          return;
+        }
+        if (!recoveryInvoice) return;
+        attempt = saved;
+      } else {
+        if (!payment || recovery) return;
+        const amountPesewas = money(payment.amount);
+        if (!amountPesewas) { setError("Enter the amount received"); return; }
+        attempt = { invoiceId: payment.invoice.id, amountPesewas, method: payment.method, key: newKey() };
+        // Save before sending: a reload can happen before fetch tells us the outcome.
+        window.sessionStorage.setItem(paymentScope, JSON.stringify(attempt));
+      }
+    } catch {
+      setRetryStorage("unavailable");
+      return;
+    }
+
+    paymentSending.current = true;
+    setBusy(true);
+    const clearAttempt = () => {
+      try {
+        clearPendingInvoicePayment(window.sessionStorage, paymentScope, attempt.key);
+        setRecovery(null);
+      } catch {
+        setRetryStorage("unavailable");
+      }
+    };
+    try {
+      const response = await api<{ id: string; paidAmountPesewas: number }>(`/v1/invoicing/invoices/${attempt.invoiceId}/payments`, {
+        body: { amountPesewas: attempt.amountPesewas, method: attempt.method },
+        idempotencyKey: attempt.key,
       });
-      paymentKeyRef.current = null;
-      if (invoiceView?.invoiceId === payment.invoice.id) setInvoiceView(null);
+      if (response?.id !== attempt.invoiceId || !Number.isSafeInteger(response.paidAmountPesewas)
+        || response.paidAmountPesewas < attempt.amountPesewas) {
+        throw new Error("Invoice receipt was not confirmed.");
+      }
+      clearAttempt();
+      if (invoiceView?.invoiceId === attempt.invoiceId) setInvoiceView(null);
       setPayment(null);
+      setPaymentNotice("Invoice payment recorded.");
       reloadInvoices();
-    } catch (err) { setError(message(err)); }
-    finally { setBusy(false); }
+    } catch (err) {
+      if (invoicePaymentNotRecorded(err)) {
+        clearAttempt();
+        setError(message(err));
+        reloadInvoices();
+      } else {
+        setRecovery(attempt);
+        setPayment(null);
+        setError("Couldn't confirm whether the payment was recorded. Retry the saved payment instead of recording it again.");
+      }
+    } finally {
+      paymentSending.current = false;
+      setBusy(false);
+    }
   }
 
   const statusTag = (s: string) => s === "PAID" ? "active" : s === "PARTIALLY_PAID" || s === "ISSUED" || s === "DRAFT" ? "pending" : s === "CONVERTED" ? "info" : "failed";
@@ -1643,6 +1714,21 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
         </form>
       )}
       <h3>Invoices</h3>
+      {paymentNotice && <p className="notice" role="status">{paymentNotice}</p>}
+      {retryStorage === "unavailable" && <p className="notice error" role="alert">
+        Payment recording is unavailable because this tab cannot keep a recovery record for your account. Check the invoice before recording the payment elsewhere.
+      </p>}
+      {recovery && <form className="panel" onSubmit={(e) => void recordPayment(e, true)}>
+        <h4>Unconfirmed invoice payment{recoveryInvoice ? ` for ${recoveryInvoice.invoiceNumber}` : ""}</h4>
+        {recoveryInvoice && <p>{formatMoney(recovery.amountPesewas, recoveryInvoice.currency)} · {
+          { CASH: "Cash", BANK: "Bank transfer", MOMO: "Mobile money" }[recovery.method]
+        }</p>}
+        <p className="muted">Retry sends the original amount and method. Do not enter another payment for the same receipt.</p>
+        {!recoveryInvoice && !invoicesQuery.loading && <p className="muted">The invoice is unavailable. Refresh invoices before retrying.</p>}
+        <button type="submit" disabled={busy || createUnconfirmed || retryStorage !== "ready" || !recoveryInvoice}>
+          {busy ? "Saving…" : "Retry saved payment"}
+        </button>
+      </form>}
       {invoicesQuery.loading ? <p className="muted" role="status">Loading invoices…</p> : invoicesQuery.error ? <p className="notice error" role="alert">Invoices unavailable. {invoicesQuery.error}</p> : invoices.length === 0 ? <p className="muted">No invoices yet.</p> : (
         <table className="grid">
           <thead><tr><th>Number</th><th>Customer</th><th>Due</th><th>Total</th><th>Paid</th><th>Status</th><th /></tr></thead>
@@ -1651,20 +1737,20 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
               <td className="mono">{inv.invoiceNumber}</td><td>{inv.customerName}</td><td className="small">{inv.dueDate}</td>
               <td>{formatMoney(inv.totalPesewas, inv.currency)}</td><td>{formatMoney(inv.paidAmountPesewas, inv.currency)}</td>
               <td><span className={`tag ${statusTag(inv.status)}`}>{inv.status.replace("_", " ").toLowerCase()}</span></td>
-              <td><button type="button" className="secondary small" onClick={(event) => { invoiceViewTrigger.current = event.currentTarget; setInvoiceView({ merchantId, invoiceId: inv.id }); }}>View invoice</button>{" "}{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" disabled={busy || createUnconfirmed} onClick={() => { paymentKeyRef.current = null; setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" }); }}>Record payment</button>}</td>
+              <td><button type="button" className="secondary small" onClick={(event) => { invoiceViewTrigger.current = event.currentTarget; setInvoiceView({ merchantId, invoiceId: inv.id }); }}>View invoice</button>{" "}{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" disabled={busy || createUnconfirmed || !!recovery || retryStorage !== "ready"} onClick={() => { setPaymentNotice(null); setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" }); }}>Record payment</button>}</td>
             </tr>))}</tbody>
         </table>
       )}
       {invoiceView?.merchantId === merchantId && <InvoicePreview key={invoiceView.invoiceId} invoiceId={invoiceView.invoiceId} onClose={() => { setInvoiceView(null); invoiceViewTrigger.current?.focus(); }} />}
-      {payment && (
-        <form className="panel" onSubmit={recordPayment} style={{ marginTop: "1rem" }}>
+      {payment && !recovery && (
+        <form className="panel" onSubmit={(e) => void recordPayment(e)} style={{ marginTop: "1rem" }}>
           <h4>Payment received for {payment.invoice.invoiceNumber}</h4>
           <p className="small muted">Record money you already received. ELEPAY does not collect invoice payments for you yet.</p>
-          <label>Amount ({payment.invoice.currency})<input inputMode="decimal" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
-          <label>Received by<select value={payment.method} onChange={(e) => setPayment({ ...payment, method: e.target.value as "CASH" | "BANK" | "MOMO" })}>
+          <label>Amount ({payment.invoice.currency})<input disabled={busy} inputMode="decimal" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
+          <label>Received by<select disabled={busy} value={payment.method} onChange={(e) => setPayment({ ...payment, method: e.target.value as InvoicePaymentMethod })}>
             <option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="MOMO">Mobile money</option></select></label>
-          <button type="submit" disabled={busy || createUnconfirmed}>{busy ? "Saving…" : "Save payment"}</button>
-          <button type="button" className="secondary" disabled={busy || createUnconfirmed} onClick={() => { paymentKeyRef.current = null; setPayment(null); }}>Cancel</button>
+          <button type="submit" disabled={busy || createUnconfirmed || retryStorage !== "ready"}>{busy ? "Saving…" : "Save payment"}</button>
+          <button type="button" className="secondary" disabled={busy || createUnconfirmed} onClick={() => setPayment(null)}>Cancel</button>
         </form>
       )}
       <h3>Quotes</h3>
