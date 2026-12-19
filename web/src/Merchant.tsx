@@ -292,7 +292,7 @@ export function MerchantDashboard({ onMarketplaceWorkspace }: { onMarketplaceWor
             {tab === "Orders & Receipts" && <OrdersAndReceipts merchantId={merchant.id} />}
             {tab === "End of Day" && <EndOfDayReconciliation key={merchant.id} merchantId={merchant.id} />}
             {tab === "Traction" && <TractionReportView merchantId={merchant.id} />}
-            {tab === "Inventory & Stock" && <InventoryAndStock merchantId={merchant.id} />}
+            {tab === "Inventory & Stock" && <InventoryAndStock key={merchant.id} merchantId={merchant.id} />}
             {tab === "Restaurant & KDS" && <RestaurantAndKds key={merchant.id} merchantId={merchant.id}
               canManage={merchant.role === "owner" || merchant.role === "admin"} openRegister={() => setTab("POS Register")} />}
             {tab === "Invoices & Quotes" && <InvoicesAndQuotes key={merchant.id} merchantId={merchant.id} />}
