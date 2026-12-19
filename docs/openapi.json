@@ -14079,6 +14079,14 @@
     "/v1/invoicing/invoices" : {
       "post" : {
         "operationId" : "createInvoice",
+        "parameters" : [ {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
         "requestBody" : {
           "content" : {
             "application/json" : {
@@ -14208,6 +14216,14 @@
     "/v1/invoicing/quotes" : {
       "post" : {
         "operationId" : "createQuote",
+        "parameters" : [ {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
         "requestBody" : {
           "content" : {
             "application/json" : {

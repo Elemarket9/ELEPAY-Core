@@ -1538,11 +1538,13 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
   const [payment, setPayment] = useState<{ invoice: Invoice; amount: string; method: "CASH" | "BANK" | "MOMO" } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const createKeyRef = useRef<{ sig: string; key: string } | null>(null);
+  const [createUnconfirmed, setCreateUnconfirmed] = useState(false);
   const paymentKeyRef = useRef<{ sig: string; key: string } | null>(null);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || !creating) return;
     setError(null);
     const items = [];
     for (const l of lines) {
@@ -1550,17 +1552,30 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
       if (!l.description.trim() || !price || !(qty > 0) || !(tax >= 0 && tax <= 100)) { setError("Each line needs a description, quantity, price and a tax % from 0 to 100"); return; }
       items.push({ description: l.description.trim(), quantity: qty, unitPricePesewas: price, taxRateBps: Math.round(tax * 100), discountPesewas: 0 });
     }
+    const path = creating === "invoice" ? "/v1/invoicing/invoices" : "/v1/invoicing/quotes";
+    const body = { merchantId, customerName: customer.name.trim(), customerPhone: customer.phone.trim() || null,
+      customerEmail: customer.email.trim() || null, customerTin: null, issueDate: null, dueDate: customer.due || null, items, notes: null };
+    const sig = path + JSON.stringify(body);
+    if (createKeyRef.current?.sig !== sig) createKeyRef.current = { sig, key: newKey() };
     setBusy(true);
     try {
-      await api(creating === "invoice" ? "/v1/invoicing/invoices" : "/v1/invoicing/quotes", { body: { merchantId, customerName: customer.name,
-        customerPhone: customer.phone || null, customerEmail: customer.email || null, customerTin: null, issueDate: null, dueDate: customer.due || null, items, notes: null } });
+      await api(path, { body, idempotencyKey: createKeyRef.current.key });
+      createKeyRef.current = null;
+      setCreateUnconfirmed(false);
       setCreating(null); setCustomer({ name: "", phone: "", email: "", due: "" }); setLines([{ description: "", quantity: "1", price: "", tax: config.defaultTaxPercent }]);
       reloadInvoices(); reloadQuotes();
-    } catch (err) { setError(message(err)); } finally { setBusy(false); }
+    } catch (err) {
+      const uncertain = !(err instanceof ApiError) || err.status === 408 || err.status >= 500
+        || err.code === "invalid_response" || err.code === "idempotency_in_progress";
+      if (uncertain || createUnconfirmed) {
+        setCreateUnconfirmed(true);
+        setError(`Couldn't confirm whether the ${creating} was saved. Retry the same request rather than creating another.`);
+      } else setError(message(err));
+    } finally { setBusy(false); }
   }
 
   async function convert(q: Quote) {
-    if (busy) return;
+    if (busy || createUnconfirmed) return;
     setError(null);
     setBusy(true);
     try { await api(`/v1/invoicing/quotes/${q.id}/convert`, { body: {} }); reloadInvoices(); reloadQuotes(); }
@@ -1569,7 +1584,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
   }
 
   async function recordPayment(e: React.FormEvent) {
-    e.preventDefault(); if (!payment || busy) return; setError(null);
+    e.preventDefault(); if (!payment || busy || createUnconfirmed) return; setError(null);
     const amount = money(payment.amount);
     if (!amount) { setError("Enter the amount received"); return; }
     const sig = `${payment.invoice.id}:${amount}:${payment.method}`;
@@ -1595,14 +1610,15 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
   return (
     <div>
       <div className="flex-row">
-        <button onClick={() => setCreating("invoice")}>New invoice</button>
-        <button className="secondary" onClick={() => setCreating("quote")}>New quote</button>
+        <button disabled={busy || createUnconfirmed} onClick={() => { createKeyRef.current = null; setCreating("invoice"); }}>New invoice</button>
+        <button className="secondary" disabled={busy || createUnconfirmed} onClick={() => { createKeyRef.current = null; setCreating("quote"); }}>New quote</button>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <button type="button" className="small secondary" disabled={busy || invoicesQuery.loading || quotesQuery.loading} onClick={() => { reloadInvoices(); reloadQuotes(); }}>Refresh invoices and quotes</button>
       {creating && (
         <form className="panel" onSubmit={create} style={{ marginTop: "1rem" }}>
           <h4>{creating === "invoice" ? "New invoice" : "New quote"}</h4>
+          <fieldset disabled={busy || createUnconfirmed} style={{ border: 0, margin: 0, padding: 0 }}>
           <div className="grid-2">
             <label>Customer name<input value={customer.name} onChange={(e) => setCustomer({ ...customer, name: e.target.value })} required /></label>
             <label>Phone<input value={customer.phone} onChange={(e) => setCustomer({ ...customer, phone: e.target.value })} /></label>
@@ -1620,8 +1636,10 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
           ))}
           <p className="small muted">Columns: description · quantity · unit price ({config.defaultCurrencySymbol}) · tax %</p>
           <button type="button" className="secondary" onClick={() => setLines([...lines, { description: "", quantity: "1", price: "", tax: config.defaultTaxPercent }])}>Add line</button>
-          <button type="submit" disabled={busy}>Save</button>
-          <button type="button" className="secondary" onClick={() => setCreating(null)}>Cancel</button>
+          </fieldset>
+          <button type="submit" disabled={busy}>{busy ? "Saving…" : createUnconfirmed ? "Retry save" : "Save"}</button>
+          <button type="button" className="secondary" disabled={busy || createUnconfirmed}
+            onClick={() => { createKeyRef.current = null; setCreating(null); }}>Cancel</button>
         </form>
       )}
       <h3>Invoices</h3>
@@ -1633,7 +1651,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
               <td className="mono">{inv.invoiceNumber}</td><td>{inv.customerName}</td><td className="small">{inv.dueDate}</td>
               <td>{formatMoney(inv.totalPesewas, inv.currency)}</td><td>{formatMoney(inv.paidAmountPesewas, inv.currency)}</td>
               <td><span className={`tag ${statusTag(inv.status)}`}>{inv.status.replace("_", " ").toLowerCase()}</span></td>
-              <td><button type="button" className="secondary small" onClick={(event) => { invoiceViewTrigger.current = event.currentTarget; setInvoiceView({ merchantId, invoiceId: inv.id }); }}>View invoice</button>{" "}{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" disabled={busy} onClick={() => { paymentKeyRef.current = null; setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" }); }}>Record payment</button>}</td>
+              <td><button type="button" className="secondary small" onClick={(event) => { invoiceViewTrigger.current = event.currentTarget; setInvoiceView({ merchantId, invoiceId: inv.id }); }}>View invoice</button>{" "}{inv.status !== "PAID" && inv.status !== "VOID" && <button className="secondary small" disabled={busy || createUnconfirmed} onClick={() => { paymentKeyRef.current = null; setPayment({ invoice: inv, amount: ((inv.totalPesewas - inv.paidAmountPesewas) / 100).toFixed(2), method: "CASH" }); }}>Record payment</button>}</td>
             </tr>))}</tbody>
         </table>
       )}
@@ -1645,8 +1663,8 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
           <label>Amount ({payment.invoice.currency})<input inputMode="decimal" value={payment.amount} onChange={(e) => setPayment({ ...payment, amount: e.target.value })} /></label>
           <label>Received by<select value={payment.method} onChange={(e) => setPayment({ ...payment, method: e.target.value as "CASH" | "BANK" | "MOMO" })}>
             <option value="CASH">Cash</option><option value="BANK">Bank transfer</option><option value="MOMO">Mobile money</option></select></label>
-          <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save payment"}</button>
-          <button type="button" className="secondary" disabled={busy} onClick={() => { paymentKeyRef.current = null; setPayment(null); }}>Cancel</button>
+          <button type="submit" disabled={busy || createUnconfirmed}>{busy ? "Saving…" : "Save payment"}</button>
+          <button type="button" className="secondary" disabled={busy || createUnconfirmed} onClick={() => { paymentKeyRef.current = null; setPayment(null); }}>Cancel</button>
         </form>
       )}
       <h3>Quotes</h3>
@@ -1657,7 +1675,7 @@ export function InvoicesAndQuotes({ merchantId }: { merchantId: string }) {
             <tr key={q.id}>
               <td className="mono">{q.quoteNumber}</td><td>{q.customerName}</td><td className="small">{q.expiryDate}</td>
               <td>{formatMoney(q.totalPesewas)}</td><td><span className={`tag ${statusTag(q.status)}`}>{q.status.toLowerCase()}</span></td>
-              <td>{!q.convertedInvoiceId && !["CONVERTED", "DECLINED", "EXPIRED"].includes(q.status.toUpperCase()) && <button className="secondary small" disabled={busy} onClick={() => void convert(q)}>Turn into invoice</button>}</td>
+              <td>{!q.convertedInvoiceId && !["CONVERTED", "DECLINED", "EXPIRED"].includes(q.status.toUpperCase()) && <button className="secondary small" disabled={busy || createUnconfirmed} onClick={() => void convert(q)}>Turn into invoice</button>}</td>
             </tr>))}</tbody>
         </table>
       )}
