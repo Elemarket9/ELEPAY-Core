@@ -270,7 +270,14 @@ class CheckoutAuditRemediationIT extends PostgresTestBase {
                 VALUES (:id, 0, :m, 'sale', 'USD item', 10000, 500, 9500, 500, false)""")
                 .param("id", checkoutId).param("m", seller).update();
 
-        checkoutService.settleDue(true, seller, checkoutId);
+        var batches = checkoutService.settleDue(true, seller, checkoutId);
+        assertThat(batches).hasSize(1);
+        assertThat(batches.getFirst().currency()).isEqualTo("USD");
+        var listed = api.call("GET", "/v1/merchants/" + seller + "/settlements", sellerOwner, null, null);
+        assertThat(listed.status()).isEqualTo(200);
+        assertThat(listed.body()).hasSize(1);
+        assertThat(listed.body().get(0).get("currency").asString()).isEqualTo("USD");
+        assertThat(listed.body().get(0).get("amount").asLong()).isEqualTo(9_500L);
 
         assertThat(ledger.balance(Ledger.code("merchant", seller, "available", "USD"))).isEqualTo(9_500L);
         assertThat(ledger.balance("system:revenue:USD")).isEqualTo(revUsdBefore + 500L);

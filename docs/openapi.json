@@ -9126,6 +9126,9 @@
             "format" : "date-time",
             "type" : "string"
           },
+          "currency" : {
+            "type" : "string"
+          },
           "id" : {
             "format" : "uuid",
             "type" : "string"

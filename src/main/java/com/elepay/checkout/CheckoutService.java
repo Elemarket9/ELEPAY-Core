@@ -151,7 +151,7 @@ class CheckoutService {
                    UUID resolutionTx, String refund) {}
 
     record SettlementBatch(UUID id, String reference, UUID merchantId, long amount, int lines, UUID journalTx,
-                           OffsetDateTime createdAt) {}
+                           OffsetDateTime createdAt, String currency) {}
 
     record FeeSchedule(UUID marketplaceId, int deliveryConfirmDays, int reserveBps, int version, List<FeeRule> rules) {
         FeeSchedule(UUID marketplaceId, int deliveryConfirmDays, List<FeeRule> rules) {
@@ -294,8 +294,8 @@ class CheckoutService {
         return reserves.settleDue(force, onlyMerchant, onlyCheckout);
     }
 
-    SettlementBatch settlementBatch(UUID id) {
-        return reserves.settlementBatch(id);
+    List<SettlementBatch> merchantSettlements(UUID merchantId) {
+        return reserves.merchantSettlements(merchantId);
     }
 
     ReserveRelease releaseReserve(UUID merchantId, String reference, int line, long amount, String reason, String actor) {

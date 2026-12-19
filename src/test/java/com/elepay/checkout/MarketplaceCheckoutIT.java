@@ -197,7 +197,9 @@ class MarketplaceCheckoutIT extends PostgresTestBase {
         assertThat(ledger.integrity().ok()).isTrue();
 
         // Each merchant sees only its own settlements; refunds and settlement changes are audited.
-        assertThat(api.call("GET", "/v1/merchants/" + merchantA + "/settlements", aOwner, null, null).body()).hasSize(1);
+        var settlements = api.call("GET", "/v1/merchants/" + merchantA + "/settlements", aOwner, null, null).body();
+        assertThat(settlements).hasSize(1);
+        assertThat(settlements.get(0).get("currency").asString()).isEqualTo("GHS");
         assertThat(api.call("GET", "/v1/merchants/" + merchantA + "/settlements", bOwner, null, null).status()).isEqualTo(404);
         assertThat(db.sql("SELECT count(*) FROM audit_log WHERE action = 'refund.created' AND subject = :s")
                 .param("s", "checkout:" + reference).query(Long.class).single()).isEqualTo(1);
