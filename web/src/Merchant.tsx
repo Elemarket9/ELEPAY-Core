@@ -7,6 +7,7 @@ import { api, newKey } from "./api";
 import { safeRedirectUrl } from "./Checkout";
 import { config } from "./config";
 import { useApiQuery } from "./useApiQuery";
+import { canRequestRefund, canRetryRefund, refundRequestNotice, refundRetryNotice, type RefundState } from "./refundWorkflow";
 import { formatMoney, parseMoney } from "./money";
 import { BusinessAccounting, type CatalogRow, CustomersAndLoyalty, FloorPlanView, InventoryAndStock, InvoicesAndQuotes, PayrollAndEmployees, PosRegister } from "./MerchantTools";
 import {
@@ -1469,7 +1470,7 @@ function Transactions({ id }: { id: string }) {
 
   async function submitRefund(e: React.FormEvent) {
     e.preventDefault();
-    if (!refundTarget || busy) return;
+    if (!refundTarget || !canRequestRefund(refundTarget) || busy) return;
     const maxPesewas = refundTarget.amount - refundTarget.refunded - refundTarget.disputed;
     const validated = validateRefundInput(refundAmount, refundReason, maxPesewas);
     if ("error" in validated) {
@@ -1484,10 +1485,10 @@ function Transactions({ id }: { id: string }) {
     setMsg(null);
     setBusy(true);
     try {
-      await api(`/v1/merchants/${id}/checkouts/${refundTarget.reference}/allocations/${refundTarget.line}/refunds`,
+      const result = await api<{ reference: string; status: string }>(`/v1/merchants/${id}/checkouts/${refundTarget.reference}/allocations/${refundTarget.line}/refunds`,
         { idempotencyKey: refundKeyRef.current.key, body: { amount: validated.pesewas, reason: refundReason.trim() } });
       refundKeyRef.current = null;
-      setMsg("Refund recorded");
+      setMsg(refundRequestNotice(result.reference, result.status));
       setRefundTarget(null);
       await load();
     } catch (err) {
@@ -1515,7 +1516,7 @@ function Transactions({ id }: { id: string }) {
                 <td className="num mono muted">{formatMoney(l.fee)}</td>
                 <td className="num mono">{formatMoney(l.refunded)}</td>
                 <td><span className={`tag ${l.status === "settled" ? "active" : "pending"}`}>{l.status}</span></td>
-                <td className="num">{l.refunded + l.disputed < l.amount && <button className="small secondary" onClick={() => openRefundModal(l)}>Refund</button>}</td>
+                <td className="num">{canRequestRefund(l) && <button className="small secondary" onClick={() => openRefundModal(l)}>Refund</button>}</td>
               </tr>
             ))}
             {lines.length === 0 && (
@@ -1650,60 +1651,52 @@ function Rows({ id, path, columns }: { id: string; path: string; columns: string
   );
 }
 
-interface MerchantRefundRow {
+interface MerchantRefundRow extends RefundState {
   id: string;
   reference: string;
   checkout: string;
   line: number;
   amount: number;
-  status: string;
   reason: string | null;
 }
 
 function MerchantRefunds({ id }: { id: string }) {
-  const [rows, setRows] = useState<MerchantRefundRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: rows, loading, error, reload } = useApiQuery<MerchantRefundRow[]>(`/v1/merchants/${id}/refunds`);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  const load = async () => {
-    setLoading(true);
-    setErr(null);
-    try {
-      setRows(await api<MerchantRefundRow[]>(`/v1/merchants/${id}/refunds`));
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { void load(); }, [id]);
+  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const retryKeys = useRef(new Map<string, string>());
 
   async function retryRefund(r: MerchantRefundRow) {
-    if (busyId) return;
+    if (busyId || !canRetryRefund(r)) return;
+    const request = `${id}:${r.id}`;
+    const key = retryKeys.current.get(request) ?? newKey();
+    retryKeys.current.set(request, key);
     setBusyId(r.id);
-    setMsg(null);
-    setErr(null);
+    setNotice(null);
     try {
-      await api(`/v1/merchants/${id}/refunds/${r.id}/retry`, {
+      const result = await api<{ status: string }>(`/v1/merchants/${id}/refunds/${r.id}/retry`, {
         method: "POST",
-        idempotencyKey: newKey(),
+        idempotencyKey: key,
       });
-      setMsg(`Refund ${r.reference} resubmitted from Custodian Trust Account.`);
-      await load();
+      retryKeys.current.delete(request);
+      setNotice({ text: refundRetryNotice(r.reference, result.status), error: result.status === "failed" });
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      // A lost response might hide a committed retry. Keep its key until the server acknowledges it.
+      const message = e instanceof Error ? e.message : String(e);
+      setNotice({ text: `${message} Check the refreshed refund status before trying again.`, error: true });
     } finally {
+      reload();
       setBusyId(null);
     }
   }
 
   return (
     <div>
-      {msg && <p className="notice ok">{msg}</p>}
-      {err && <p className="notice error" role="alert">{err}</p>}
+      <button type="button" className="small secondary" disabled={loading || !!busyId}
+        onClick={() => { setNotice(null); reload(); }}>Refresh refunds</button>
+      {notice && <p className={notice.error ? "notice error" : "notice"}
+        role={notice.error ? "alert" : "status"}>{notice.text}</p>}
+      {error && <p className="notice error" role="alert">{error}</p>}
       <div className="table-wrap">
         <table className="grid">
           <thead>
@@ -1721,11 +1714,10 @@ function MerchantRefunds({ id }: { id: string }) {
             {loading && (
               <tr><td colSpan={7} className="muted" style={{ textAlign: "center", padding: "1.5rem" }}>Loading refunds…</td></tr>
             )}
-            {!loading && rows.length === 0 && (
+            {!loading && rows?.length === 0 && (
               <tr><td colSpan={7} className="muted" style={{ textAlign: "center", padding: "1.5rem" }}>No refunds found.</td></tr>
             )}
-            {!loading && rows.map((r) => {
-              const retryable = r.status === "failed" || r.status === "returned";
+            {!loading && rows?.map((r) => {
               return (
                 <tr key={r.id ?? r.reference}>
                   <td className="mono small">{r.reference}</td>
@@ -1735,11 +1727,11 @@ function MerchantRefunds({ id }: { id: string }) {
                   <td><span className={`tag ${String(r.status).toLowerCase()}`}>{r.status}</span></td>
                   <td>{r.reason ?? "—"}</td>
                   <td className="num">
-                    {retryable && r.id ? (
+                    {canRetryRefund(r) && r.id ? (
                       <button
                         type="button"
                         className="small secondary"
-                        disabled={busyId === r.id}
+                        disabled={!!busyId}
                         onClick={() => void retryRefund(r)}
                       >
                         {busyId === r.id ? "Retrying…" : "Retry from Custodian"}
