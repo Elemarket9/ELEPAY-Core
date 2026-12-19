@@ -297,7 +297,7 @@ export function MerchantDashboard({ onMarketplaceWorkspace }: { onMarketplaceWor
               canManage={merchant.role === "owner" || merchant.role === "admin"} openRegister={() => setTab("POS Register")} />}
             {tab === "Invoices & Quotes" && <InvoicesAndQuotes key={merchant.id} merchantId={merchant.id} />}
             {tab === "Payroll & Employees" && <PayrollAndEmployees key={merchant.id} merchantId={merchant.id} />}
-            {tab === "Customers & Loyalty" && <CustomersAndLoyalty merchantId={merchant.id} />}
+            {tab === "Customers & Loyalty" && <CustomersAndLoyalty key={merchant.id} merchantId={merchant.id} />}
             {tab === "Business Accounting" && <BusinessAccounting merchantId={merchant.id} />}
             {custodyMode === "UNAVAILABLE" && CUSTODIAL_TABS.has(tab) &&
               <p role="alert">Merchant payment settings could not load. Refresh to try again.</p>}
