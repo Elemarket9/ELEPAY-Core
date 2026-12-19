@@ -7,6 +7,7 @@ import { api, newKey } from "./api";
 import { safeRedirectUrl } from "./Checkout";
 import { config } from "./config";
 import { useApiQuery } from "./useApiQuery";
+import { selectedWithdrawalDestination, withdrawalDestinationStatus } from "./withdrawalDestination";
 import { canRequestRefund, canRetryRefund, refundRequestNotice, refundRetryNotice, type RefundState } from "./refundWorkflow";
 import { formatMoney, parseMoney } from "./money";
 import { BusinessAccounting, type CatalogRow, CustomersAndLoyalty, FloorPlanView, InventoryAndStock, InvoicesAndQuotes, PayrollAndEmployees, PosRegister } from "./MerchantTools";
@@ -74,13 +75,6 @@ interface Destination {
   verification: string;
   coolingOffUntil?: string | null;
   oobVerificationStatus?: string | null;
-}
-
-function isDestinationReady(d: Destination): boolean {
-  if (d.verification !== "verified") return false;
-  if (d.coolingOffUntil && new Date(d.coolingOffUntil).getTime() > Date.now()) return false;
-  if (d.oobVerificationStatus && d.oobVerificationStatus !== "confirmed") return false;
-  return true;
 }
 
 const TABS = [
@@ -1822,9 +1816,7 @@ export function Payouts({ id, canManage = false }: { id: string; canManage?: boo
   useEffect(() => {
     const d = destinationQuery.data;
     if (!d) return;
-    setDestination((prev) => prev && d.some((x) => x.id === prev && isDestinationReady(x))
-      ? prev
-      : (d.find((x) => isDestinationReady(x))?.id ?? ""));
+    setDestination((prev) => selectedWithdrawalDestination(d, prev)?.id ?? "");
   }, [destinationQuery.data]);
 
   async function confirmDestinationOob(destId: string) {
@@ -1870,8 +1862,9 @@ export function Payouts({ id, canManage = false }: { id: string; canManage?: boo
     if (busy) return;
     setError(null);
     setMsg(null);
-    if (!destinations.some((d) => d.id === destination && isDestinationReady(d))) {
-      setError("Select a verified settlement destination before withdrawing.");
+    const target = selectedWithdrawalDestination(destinations, destination);
+    if (!target) {
+      setError("Choose a verified settlement destination before withdrawing.");
       return;
     }
     const pesewas = parseMoney(amount);
@@ -1879,13 +1872,13 @@ export function Payouts({ id, canManage = false }: { id: string; canManage?: boo
       setError("Enter a valid withdrawal amount, e.g. 50.00.");
       return;
     }
-    const sig = `${destination}:${pesewas}`;
+    const sig = `${id}:${target.id}:${pesewas}`;
     if (withdrawKeyRef.current?.sig !== sig) {
       withdrawKeyRef.current = { sig, key: newKey() };
     }
     setBusy(true);
     try {
-      await api(`/v1/merchants/${id}/withdrawals`, { idempotencyKey: withdrawKeyRef.current.key, body: { amount: pesewas, destinationId: destination } });
+      await api(`/v1/merchants/${id}/withdrawals`, { idempotencyKey: withdrawKeyRef.current.key, body: { amount: pesewas, destinationId: target.id } });
       withdrawKeyRef.current = null;
       setMsg("Withdrawal requested");
       setAmount("");
@@ -1897,6 +1890,8 @@ export function Payouts({ id, canManage = false }: { id: string; canManage?: boo
     }
   }
 
+  const now = Date.now();
+  const selectedDestination = selectedWithdrawalDestination(destinations, destination, now);
   const pendingOobDestinations = destinations.filter(
     (d) => d.oobVerificationStatus && d.oobVerificationStatus !== "confirmed",
   );
@@ -1959,31 +1954,25 @@ export function Payouts({ id, canManage = false }: { id: string; canManage?: boo
       {canManage && <AddPayoutDestination merchantId={id} onAdded={destinationQuery.reload} />}
       <section className="panel" style={{ marginBottom: "1rem" }}>
         <h3>Request Withdrawal</h3>
+        <p className="small muted">Choose the verified account that should receive this withdrawal.</p>
         {destinationQuery.loading && <p className="muted" role="status">Loading settlement destinations…</p>}
         {destinationQuery.error && <p className="notice error" role="alert">Settlement destinations unavailable. {destinationQuery.error}</p>}
         <div className="grid-2">
-          <label>Destination<select disabled={destinationQuery.loading || !!destinationQuery.error} value={destination} onChange={(e) => setDestination(e.target.value)}>
+          <label>Destination<select disabled={busy || destinationQuery.loading || !!destinationQuery.error}
+            value={selectedDestination?.id ?? ""} onChange={(e) => setDestination(e.target.value)}>
             <option value="">-- Select verified destination --</option>
             {destinations.map((d) => {
-              const ready = isDestinationReady(d);
-              const cooling = d.coolingOffUntil && new Date(d.coolingOffUntil).getTime() > Date.now();
-              const statusNote = d.verification !== "verified"
-                ? d.verification
-                : cooling
-                  ? "cooling-off active"
-                  : d.oobVerificationStatus && d.oobVerificationStatus !== "confirmed"
-                    ? `OOB ${d.oobVerificationStatus}`
-                    : d.verification;
+              const statusNote = withdrawalDestinationStatus(d, now);
               return (
-                <option key={d.id} value={d.id} disabled={!ready}>
+                <option key={d.id} value={d.id} disabled={statusNote !== "verified"}>
                   {d.type} {d.network} {d.accountNumber} — {d.accountName} ({statusNote})
                 </option>
               );
             })}
           </select></label>
-          <label>Amount ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="50.00" /></label>
+          <label>Amount ({config.defaultCurrencySymbol})<input className="mono" inputMode="decimal" disabled={busy} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="50.00" /></label>
         </div>
-        <button disabled={busy || !destinations.some((d) => d.id === destination && isDestinationReady(d))} onClick={() => void withdraw()}>
+        <button disabled={busy || !selectedDestination} onClick={() => void withdraw()}>
           <IconSend size={15} />
           {busy ? "Submitting…" : "Withdraw Funds"}
         </button>
