@@ -12,7 +12,10 @@ import com.elepay.rails.RailTransactions;
 import com.elepay.security.DualControl;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -240,6 +243,49 @@ class Checkouts {
         }).toList();
     }
 
+    record CurrencyTotals(String currency, long lines, long sales, long refunded, long elepayFees,
+                          long marketplaceFees, long net) {}
+
+    record TransactionSummary(LocalDate fromDate, LocalDate toDate, List<CurrencyTotals> totals) {}
+
+    /**
+     * Totals of the allocations paid to this merchant between two dates, inclusive, by payment date in UTC
+     * (Ghana time). Unlike {@link #transactions}, this is not limited to the latest rows, so a period total is
+     * never silently short. Amounts stay grouped by checkout currency.
+     */
+    @GetMapping("/transactions/summary")
+    @Transactional(readOnly = true)
+    public TransactionSummary transactionSummary(@PathVariable UUID merchantId, @RequestParam LocalDate from,
+                                                 @RequestParam LocalDate to) {
+        var a = access.require(merchantId, VIEW);
+        if (from.isAfter(to)) {
+            throw ApiException.badRequest("date_range_invalid", "The start date must be on or before the end date");
+        }
+        if (ChronoUnit.DAYS.between(from, to) > 366) {
+            throw ApiException.badRequest("date_range_too_long", "Choose a date range of one year or less");
+        }
+        List<CurrencyTotals> totals = db.sql("""
+                SELECT trim(c.currency) AS currency, count(*) AS lines,
+                       sum(a.amount) AS sales, sum(a.refunded) AS refunded,
+                       sum(a.merchant_fee - a.refunded_fee) AS elepay_fees,
+                       sum(a.commission + a.processing_fee - a.refunded_platform_fee) AS marketplace_fees
+                FROM checkout_allocation a JOIN checkout c ON c.id = a.checkout_id
+                WHERE a.merchant_id = :m AND c.status IN ('paid', 'processing')
+                  AND c.paid_at >= :since AND c.paid_at < :until
+                  AND (CAST(:branch AS uuid) IS NULL OR (c.collector_id = :m AND c.branch_id = CAST(:branch AS uuid)))
+                GROUP BY trim(c.currency) ORDER BY trim(c.currency)""")
+                .param("m", merchantId).param("branch", a.branchId())
+                .param("since", from.atStartOfDay().atOffset(ZoneOffset.UTC))
+                .param("until", to.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC))
+                .query((rs, i) -> {
+                    long sales = rs.getLong("sales"), refunded = rs.getLong("refunded");
+                    long elepayFees = rs.getLong("elepay_fees"), marketplaceFees = rs.getLong("marketplace_fees");
+                    return new CurrencyTotals(rs.getString("currency"), rs.getLong("lines"), sales, refunded,
+                            elepayFees, marketplaceFees, sales - refunded - elepayFees - marketplaceFees);
+                }).list();
+        return new TransactionSummary(from, to, totals);
+    }
+
     // ---- delivery ---------------------------------------------------------------------------
 
     /**
@@ -368,7 +414,8 @@ class Checkouts {
         access.require(merchantId, FINANCE_VIEW);
         return db.sql("""
                 SELECT r.id, r.reference, c.reference AS checkout, r.line, r.amount, r.fee_returned,
-                       r.platform_fee_returned, r.destination, r.status, r.reason, r.created_at
+                       r.platform_fee_returned, r.destination, r.status, r.reason, r.created_at,
+                       trim(c.currency) AS currency
                 FROM refund r JOIN checkout c ON c.id = r.checkout_id
                 JOIN checkout_allocation a ON a.checkout_id = r.checkout_id AND a.line = r.line
                 WHERE a.merchant_id = :m OR c.collector_id = :m ORDER BY r.created_at DESC LIMIT 200""")

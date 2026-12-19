@@ -18,8 +18,9 @@ export interface CollectedCheckout {
   method: string | null; createdAt: string; lines: Allocation[]; currency?: string | null;
 }
 interface Settlement { reference: string; amount: number; currency?: string | null; lines: number; createdAt: string }
+// Payouts are paid from the cedi payout balance only (Payouts.bucket uses GHS), so cedis are correct here.
 interface Payout { reference: string; amount: number; status: string; createdAt: string }
-interface Refund { reference: string; checkout: string; line: number; amount: number; status: string }
+interface Refund { reference: string; checkout: string; line: number; amount: number; currency?: string | null; status: string }
 
 export function marketplaceFinanceScope(id: string) {
   const base = `/v1/merchants/${encodeURIComponent(id)}`;
@@ -210,7 +211,7 @@ function Refunds({ path }: { path: string }) {
     <State query={q} />
     {q.data && <Table columns={["Refund", "Checkout", "Line", "Amount", "Status"]} count={q.data.length} empty="No refunds yet.">
       {q.data.map(row => <tr key={row.reference}><td>{row.reference}</td><td>{row.checkout}</td><td>{row.line + 1}</td>
-        <td>{money(row.amount)}</td><td>{label(row.status)}</td></tr>)}
+        <td>{formatRecordedAmount(row.amount, row.currency)}</td><td>{label(row.status)}</td></tr>)}
     </Table>}
   </section>;
 }

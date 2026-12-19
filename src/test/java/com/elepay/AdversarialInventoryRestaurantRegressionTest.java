@@ -98,6 +98,46 @@ class AdversarialInventoryRestaurantRegressionTest extends PostgresTestBase {
     }
 
     @Test
+    void retriedNewProductWithOpeningStockCreatesOneProductVariantAndMovement() {
+        var wh = warehouseService.createWarehouse(merchantId, branchAId, "OPEN", "Opening stock", null);
+        String productKey = UUID.randomUUID().toString(), variantKey = UUID.randomUUID().toString();
+        String stockKey = UUID.randomUUID().toString();
+        var productRequest = new java.util.HashMap<String, Object>(Map.of("merchantId", merchantId, "name", "Retry beans"));
+        var product = api.call("POST", "/v1/inventory/products", ownerToken, productKey, productRequest);
+        assertThat(product.status()).as("%s", product.body()).isEqualTo(200);
+        var productAgain = api.call("POST", "/v1/inventory/products", ownerToken, productKey, productRequest);
+        assertThat(productAgain.status()).isEqualTo(200);
+        assertThat(productAgain.body()).isEqualTo(product.body());
+        String productId = product.body().path("id").asString();
+
+        var variantRequest = Map.of("merchantId", merchantId, "productId", productId, "sku", "BEANS-" + UUID.randomUUID(),
+                "variantName", "Standard", "attributesJson", "{}", "costPricePesewas", 500,
+                "retailPricePesewas", 800, "trackInventory", true);
+        var variant = api.call("POST", "/v1/inventory/variants", ownerToken, variantKey, variantRequest);
+        assertThat(variant.status()).as("%s", variant.body()).isEqualTo(200);
+        var variantAgain = api.call("POST", "/v1/inventory/variants", ownerToken, variantKey, variantRequest);
+        assertThat(variantAgain.status()).isEqualTo(200);
+        assertThat(variantAgain.body()).isEqualTo(variant.body());
+        String variantId = variant.body().path("id").asString();
+
+        var opening = Map.of("warehouseId", wh.id(), "variantId", variantId, "quantityChange", 12,
+                "movementType", "RECEIVED", "notes", "Opening stock");
+        assertThat(api.call("POST", "/v1/inventory/stock/adjust", ownerToken, stockKey, opening).status()).isEqualTo(200);
+        var openingAgain = api.call("POST", "/v1/inventory/stock/adjust", ownerToken, stockKey, opening);
+        assertThat(openingAgain.status()).isEqualTo(200);
+        assertThat(openingAgain.body().path("quantityOnHand").asLong()).isEqualTo(12L);
+
+        assertThat(db.sql("SELECT count(*) FROM inventory_product WHERE merchant_id = :m AND name = 'Retry beans'")
+                .param("m", merchantId).query(Long.class).single()).isEqualTo(1L);
+        assertThat(db.sql("SELECT count(*) FROM inventory_variant WHERE product_id = :p")
+                .param("p", UUID.fromString(productId)).query(Long.class).single()).isEqualTo(1L);
+        assertThat(db.sql("SELECT count(*) FROM inventory_stock_movement WHERE variant_id = :v")
+                .param("v", UUID.fromString(variantId)).query(Long.class).single()).isEqualTo(1L);
+        assertThat(api.call("POST", "/v1/inventory/products", ownerToken, productKey,
+                Map.of("merchantId", merchantId, "name", "Different beans")).status()).isEqualTo(409);
+    }
+
+    @Test
     void retryAfterSavedStockAdjustmentWritesOneMovement() {
         var wh = warehouseService.createWarehouse(merchantId, branchAId, "RETRY", "Stock retries", null);
         var product = catalogService.createProduct(merchantId, null, "Rice", null, null);
