@@ -138,6 +138,31 @@ class InvoiceDocumentIT extends PostgresTestBase {
                 """).param("m", merchant).query(Long.class).single()).isEqualTo(1L);
     }
 
+    @Test
+    void keylessDocumentCreationStillWorksButIsWarnedAboutDuplicates() {
+        TestApi api = new TestApi(port);
+        String owner = "document-keyless-" + UUID.randomUUID();
+        UUID merchant = createMerchant(owner);
+        String token = api.token(owner);
+        var request = Map.of("merchantId", merchant, "customerName", "Keyless client",
+                "items", List.of(Map.of("description", "Goods", "quantity", 1, "unitPricePesewas", 10_000)));
+        for (String path : List.of("/v1/invoicing/invoices", "/v1/invoicing/quotes")) {
+            var keyless = api.http.post().uri(path).headers(h -> h.setBearerAuth(token)).body(request)
+                    .exchange((req, res) -> java.util.Map.entry(res.getStatusCode().value(),
+                            String.valueOf(res.getHeaders().getFirst("Warning"))));
+            assertThat(keyless.getKey()).isEqualTo(200);
+            assertThat(keyless.getValue()).contains("Idempotency-Key");
+            var keyed = api.http.post().uri(path).headers(h -> {
+                        h.setBearerAuth(token);
+                        h.set("Idempotency-Key", UUID.randomUUID().toString());
+                    }).body(request)
+                    .exchange((req, res) -> java.util.Map.entry(res.getStatusCode().value(),
+                            String.valueOf(res.getHeaders().getFirst("Warning"))));
+            assertThat(keyed.getKey()).isEqualTo(200);
+            assertThat(keyed.getValue()).isEqualTo("null");
+        }
+    }
+
     private UUID createMerchant(String owner) {
         UUID id = UUID.randomUUID();
         String code = String.format("%06d", Math.floorMod(id.hashCode(), 900000) + 100000);

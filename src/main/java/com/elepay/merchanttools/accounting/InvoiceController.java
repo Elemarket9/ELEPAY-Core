@@ -2,6 +2,7 @@ package com.elepay.merchanttools.accounting;
 
 import com.elepay.common.ApiException;
 import com.elepay.common.Idempotency;
+import com.elepay.common.IdempotencyKeyPolicy;
 import com.elepay.merchant.MerchantAccess;
 import com.elepay.merchanttools.MerchantToolAccess;
 import java.time.LocalDate;
@@ -23,14 +24,16 @@ public class InvoiceController {
     private final InvoiceAndQuoteService invoices;
     private final MerchantGeneralLedgerService ledger;
     private final Idempotency idempotency;
+    private final IdempotencyKeyPolicy keyPolicy;
 
     public InvoiceController(MerchantToolAccess access, MerchantAccess merchants, InvoiceAndQuoteService invoices,
-                             MerchantGeneralLedgerService ledger, Idempotency idempotency) {
+                             MerchantGeneralLedgerService ledger, Idempotency idempotency, IdempotencyKeyPolicy keyPolicy) {
         this.access = access;
         this.merchants = merchants;
         this.invoices = invoices;
         this.ledger = ledger;
         this.idempotency = idempotency;
+        this.keyPolicy = keyPolicy;
     }
 
     public record Line(String description, java.math.BigDecimal quantity, long unitPricePesewas, Integer taxRateBps,
@@ -64,7 +67,9 @@ public class InvoiceController {
             @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         access.manage(req.merchantId());
         validate(req);
-        // Older API clients can omit the key. A keyed request commits with its invoice and journal entry.
+        // Older API clients can omit the key for now (see IdempotencyKeyPolicy). A keyed request commits
+        // with its invoice and journal entry.
+        key = keyPolicy.check(key, "invoice-create", req.merchantId());
         return key == null ? issueInvoice(req) : idempotency.execute("invoice-create:" + req.merchantId(),
                 key, req, InvoiceAndQuoteService.InvoiceSummary.class, () -> issueInvoice(req));
     }
@@ -85,6 +90,7 @@ public class InvoiceController {
             @RequestHeader(value = "Idempotency-Key", required = false) String key) {
         access.manage(req.merchantId());
         validate(req);
+        key = keyPolicy.check(key, "quote-create", req.merchantId());
         return key == null ? issueQuote(req) : idempotency.execute("quote-create:" + req.merchantId(),
                 key, req, InvoiceAndQuoteService.QuoteSummary.class, () -> issueQuote(req));
     }
