@@ -380,8 +380,17 @@ public class PosCashierService {
             .query(Shift.class)
             .optional()
             .orElseThrow(() -> ApiException.notFound("Shift not found"));
+        if ("CLOSED".equals(shift.status())) {
+            // Recover a committed close whose response the register never received.
+            // An omitted note means keep the saved note, just as on the original close.
+            if (shift.closingBalancePesewas() != null && shift.closingBalancePesewas() == countedClosingCashPesewas
+                    && (notes == null || notes.equals(shift.notes()))) {
+                return shift;
+            }
+            throw ApiException.conflict("shift_already_closed", "This shift is already closed with a different cash count or notes");
+        }
         if (!"OPEN".equals(shift.status())) {
-            throw new IllegalStateException("Shift is not open: " + shift.status());
+            throw ApiException.conflict("shift_not_open", "This shift is not open");
         }
 
         long discrepancy = countedClosingCashPesewas - shift.expectedCashPesewas();
@@ -401,7 +410,7 @@ public class PosCashierService {
             .param("id", shiftId)
             .update();
         if (updated != 1) {
-            throw new IllegalStateException("Shift is already closed");
+            throw ApiException.conflict("shift_already_closed", "This shift is already closed");
         }
 
         return getShift(shiftId).orElseThrow();
