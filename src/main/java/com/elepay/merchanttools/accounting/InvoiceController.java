@@ -1,6 +1,7 @@
 package com.elepay.merchanttools.accounting;
 
 import com.elepay.common.ApiException;
+import com.elepay.common.Idempotency;
 import com.elepay.merchant.MerchantAccess;
 import com.elepay.merchanttools.MerchantToolAccess;
 import java.time.LocalDate;
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import static com.elepay.merchanttools.MerchantToolAccess.Resource.*;
@@ -20,13 +22,15 @@ public class InvoiceController {
     private final MerchantAccess merchants;
     private final InvoiceAndQuoteService invoices;
     private final MerchantGeneralLedgerService ledger;
+    private final Idempotency idempotency;
 
     public InvoiceController(MerchantToolAccess access, MerchantAccess merchants, InvoiceAndQuoteService invoices,
-                             MerchantGeneralLedgerService ledger) {
+                             MerchantGeneralLedgerService ledger, Idempotency idempotency) {
         this.access = access;
         this.merchants = merchants;
         this.invoices = invoices;
         this.ledger = ledger;
+        this.idempotency = idempotency;
     }
 
     public record Line(String description, java.math.BigDecimal quantity, long unitPricePesewas, Integer taxRateBps,
@@ -97,13 +101,21 @@ public class InvoiceController {
 
     /** Records money the merchant already received outside ELEPAY (cash, bank transfer, mobile money to their own number). */
     @PostMapping("/invoices/{invoiceId}/payments")
-    public InvoiceAndQuoteService.InvoiceSummary recordPayment(@PathVariable UUID invoiceId, @RequestBody PaymentRequest req) {
+    @Transactional
+    public InvoiceAndQuoteService.InvoiceSummary recordPayment(
+            @PathVariable UUID invoiceId, @RequestHeader("Idempotency-Key") String key, @RequestBody PaymentRequest req) {
         UUID merchantId = access.manage(INVOICE, invoiceId);
         if (req.amountPesewas() <= 0) throw ApiException.badRequest("amount_invalid", "Payment amount must be positive");
         if (req.method() == null) throw ApiException.badRequest("method_required", "Say how the payment was received");
-        ledger.initializeStandardChartOfAccounts(merchantId);
-        String account = switch (req.method()) { case CASH -> "1010"; case BANK -> "1020"; case MOMO -> "1030"; };
-        return invoices.recordPayment(merchantId, invoiceId, req.amountPesewas(), account);
+        // Store the retry result in the same transaction as the invoice balance and journal entry.
+        // Replay even after the remaining balance has changed, without booking the receipt again.
+        return idempotency.executeDomain(Idempotency.FinancialDomain.INVOICE_PAYMENT,
+                merchantId, invoiceId.toString(), key, "invoice:" + invoiceId, req,
+                InvoiceAndQuoteService.InvoiceSummary.class, () -> {
+                    ledger.initializeStandardChartOfAccounts(merchantId);
+                    String account = switch (req.method()) { case CASH -> "1010"; case BANK -> "1020"; case MOMO -> "1030"; };
+                    return invoices.recordPayment(merchantId, invoiceId, req.amountPesewas(), account);
+                });
     }
 
     private static void validate(DocumentRequest req) {

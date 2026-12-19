@@ -55,6 +55,7 @@ public class Idempotency {
         PROVIDER_CALLBACK("provider-callback", 180),
         WEBHOOK_DELIVERY("webhook-delivery", 90),
         POS_PAYMENT("pos-payment", 365),
+        INVOICE_PAYMENT("invoice-payment", 365),
         CROSS_CELL_OPERATION("cross-cell-op", 730);
 
         private final String prefix;
