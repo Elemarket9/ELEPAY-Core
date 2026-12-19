@@ -157,11 +157,13 @@ class PosMerchantStressRemediationTest extends PostgresTestBase {
 
             List<Callable<Boolean>> closeTasks = new ArrayList<>();
             for (int i = 0; i < 4; i++) {
+                long countedCash = 1000L + i;
                 closeTasks.add(() -> {
                     try {
-                        cashierService.closeShift(active.id(), 1000L, "close");
+                        cashierService.closeShift(active.id(), countedCash, "close");
                         return true;
-                    } catch (Exception e) {
+                    } catch (ApiException e) {
+                        assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
                         return false;
                     }
                 });
@@ -174,6 +176,26 @@ class PosMerchantStressRemediationTest extends PostgresTestBase {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void retryingShiftCloseRecoversTheOriginalCountWithoutEditingIt() {
+        var term = terminalService.registerTerminal(merchantId, null, "SHIFT-RETRY", "PAX");
+        var cashier = cashierService.registerCashier(merchantId, "Cashier", "2222", "SHIFT-RETRY");
+        var shift = cashierService.openShift(term.id(), cashier.id(), merchantId, 10_000L, "Opening");
+        var closed = cashierService.closeShift(shift.id(), 9_800L, "Counted drawer");
+        assertThat(closed.status()).isEqualTo("CLOSED");
+        assertThat(closed.cashDiscrepancyPesewas()).isEqualTo(-200L);
+        assertThat(cashierService.closeShift(shift.id(), 9_800L, "Counted drawer")).isEqualTo(closed);
+        assertThat(cashierService.closeShift(shift.id(), 9_800L, null)).isEqualTo(closed);
+        assertThatThrownBy(() -> cashierService.closeShift(shift.id(), 10_000L, "Counted drawer"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).status()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> cashierService.closeShift(shift.id(), 9_800L, "Different notes"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).status()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(cashierService.getShift(shift.id())).contains(closed);
+        assertThat(cashierService.getActiveShift(term.id())).isEmpty();
     }
 
     @Test
